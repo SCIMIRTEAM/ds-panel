@@ -7,9 +7,10 @@ import LoadState from '../ui/LoadState.vue'
 import PillButton from '../ui/PillButton.vue'
 import Sheet from '../ui/Sheet.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
+import Reauth from './Reauth.vue'
 import SnapshotInfo from './SnapshotInfo.vue'
 import { api, message, session } from './api'
-import { localDate, money, states, type Order } from './commerce'
+import { localDate, money, states, type Order, type Wallet } from './commerce'
 
 const props = defineProps<{ admin: boolean }>()
 const path = props.admin ? 'admin/orders' : 'orders'
@@ -22,7 +23,17 @@ const orderNo = ref('')
 const offset = ref(0)
 const current = ref<Order>()
 const open = ref(false)
-const confirm = ref(false)
+const confirm = ref<'' | 'cancel' | 'balance' | 'refund'>('')
+const titles = { cancel: '确认取消订单', balance: '余额支付', refund: '整单冲正' }
+const reason = ref('')
+const wallet = ref<Wallet>()
+const canRefund = computed(() => props.admin && has('refund.review') && current.value?.payState === 'paid')
+const badge = (o: Order) => o.payState === 'paid' ? 'normal' : o.payState === 'unpaid' ? 'unpaid' : 'suspended'
+const shortage = computed(() => {
+  if (!wallet.value || !current.value) return ''
+  const delta = BigInt(current.value.amountMinor) - BigInt(wallet.value.availableMinor)
+  return delta > 0n ? money(delta.toString(), current.value.currency) : ''
+})
 const busy = ref(false)
 const failure = ref('')
 const error = ref('')
@@ -31,7 +42,9 @@ const notice = ref('')
 function detail(item: Order) {
   current.value = item
   error.value = ''
-  confirm.value = false
+  confirm.value = ''
+  reason.value = ''
+  wallet.value = undefined
   open.value = true
 }
 async function load(start = 0) {
@@ -47,15 +60,26 @@ async function load(start = 0) {
   } catch (err) { failure.value = message(err) }
   finally { busy.value = false }
 }
-async function change(action: 'cancel' | 'pay') {
+async function checkBalance() {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    wallet.value = (await api<{ wallet: Wallet }>('me/wallet')).wallet
+    confirm.value = 'balance'
+  } catch (err) { error.value = message(err) }
+  finally { busy.value = false }
+}
+async function change(action: 'cancel' | 'pay' | 'balance' | 'refund') {
   const o = current.value
   if (!o || busy.value) return
   busy.value = true
   error.value = ''
   try {
-    await api(path + '/' + action, { id: o.id, version: o.version })
+    const body = { id: o.id, version: o.version, ...(action === 'refund' ? { reason: reason.value } : {}) }
+    await api(path + '/' + action, body, action + '-' + o.id + '-' + o.version)
     open.value = false
-    notice.value = '订单已取消'
+    notice.value = action === 'refund' ? '整单冲正已入账' : action === 'cancel' ? '订单已取消' : '余额支付成功'
   } catch (err) { error.value = message(err) }
   finally { busy.value = false }
   if (!error.value) await load(offset.value)
@@ -96,7 +120,7 @@ onMounted(async () => {
   <div v-else class="commerce-grid">
     <Card v-for="(o, i) in list" :key="o.id" :entrance="i">
       <template #title><Icon name="order" module />{{ o.name }}</template>
-      <template #action><StatusBadge :status="o.payState === 'unpaid' ? 'unpaid' : 'suspended'" :label="states[o.payState]" /></template>
+      <template #action><StatusBadge :status="badge(o)" :label="states[o.payState]" /></template>
       <span class="mono">{{ o.orderNo }}</span>
       <p v-if="admin && o.userId" class="mono secondary">用户 {{ o.userId }}</p>
       <p class="small secondary">{{ localDate(o.createdAt) }}</p>
@@ -110,23 +134,47 @@ onMounted(async () => {
     <PillButton variant="secondary" :disabled="!offset || busy" @click="load(offset - 30)">上一页</PillButton>
     <PillButton variant="secondary" :disabled="list?.length !== 30 || busy" @click="load(offset + 30)">下一页</PillButton>
   </div>
-  <Sheet v-model="open" :title="confirm ? '确认取消订单' : '订单详情'">
+  <Sheet v-model="open" :title="confirm ? titles[confirm] : '订单详情'">
     <div v-if="current" class="trade stack">
-      <StatusBadge :status="current.payState === 'unpaid' ? 'unpaid' : 'suspended'" :label="states[current.payState]" />
+      <StatusBadge :status="badge(current)" :label="states[current.payState]" />
       <p class="mono">{{ current.orderNo }}</p>
       <SnapshotInfo v-if="current.snapshot" :item="current.snapshot" />
       <p v-else>{{ current.name }} · {{ money(current.amountMinor, current.currency) }}</p>
       <p v-if="current.payState === 'unpaid'" class="secondary">支付截止 {{ localDate(current.expiresAt) }} · {{ session?.timezone }}</p>
       <p v-if="error" role="alert">{{ error }}</p>
-      <template v-if="confirm">
+      <p v-if="current.payState === 'paid' && current.kind === 'purchase'" class="secondary">已付款，等待交付。</p>
+      <template v-if="confirm === 'balance' && wallet">
+        <div class="row spread"><span>可用余额</span><span class="amount">{{ money(wallet.availableMinor, wallet.currency) }}</span></div>
+        <p v-if="wallet.frozen" role="alert">对账发现差异，资金操作已暂停。</p>
+        <p v-else-if="shortage" role="alert">余额不足，还差 {{ shortage }}</p>
+        <PillButton :disabled="wallet.frozen || !!shortage" :loading="busy" @click="change('balance')">确认余额支付</PillButton>
+        <PillButton variant="secondary" :disabled="busy" @click="confirm = ''">返回详情</PillButton>
+      </template>
+      <template v-else-if="confirm === 'refund'">
+        <p>{{ current.kind === 'topup' ? '将从用户钱包扣回全部充值金额。可用余额不足时无法冲正。' : '全部实付金额将退回原用户钱包，订单将停止等待交付。' }}</p>
+        <p>用户编号 {{ current.userId }}</p>
+        <label class="stack">冲正原因
+          <select v-model="reason">
+            <option value="">请选择</option>
+            <option value="undelivered">确认未交付</option><option value="duplicate">重复交易</option>
+            <option value="customer_request">用户申请</option><option value="reconciliation">对账核实</option>
+          </select>
+        </label>
+        <Reauth />
+        <PillButton variant="danger" :loading="busy" :disabled="!reason || !session?.account.recent" @click="change('refund')">确认整单冲正</PillButton>
+        <PillButton variant="secondary" :disabled="busy" @click="confirm = ''">返回详情</PillButton>
+      </template>
+      <template v-else-if="confirm === 'cancel'">
         <p>取消后此订单无法恢复，重新购买时需要获取新报价。</p>
         <PillButton variant="danger" :loading="busy" @click="change('cancel')">确认取消</PillButton>
-        <PillButton variant="secondary" :disabled="busy" @click="confirm = false">保留订单</PillButton>
+        <PillButton variant="secondary" :disabled="busy" @click="confirm = ''">保留订单</PillButton>
       </template>
       <template v-else-if="current.payState === 'unpaid'">
-        <PillButton v-if="!admin" :loading="busy" @click="change('pay')">发起付款</PillButton>
-        <PillButton v-if="canCancel" variant="outline" :disabled="busy" @click="confirm = true; error = ''">取消未付订单</PillButton>
+        <PillButton v-if="!admin && current.kind === 'purchase'" :loading="busy" @click="checkBalance">余额支付</PillButton>
+        <PillButton v-if="!admin" variant="secondary" :loading="busy" @click="change('pay')">发起付款</PillButton>
+        <PillButton v-if="canCancel" variant="outline" :disabled="busy" @click="confirm = 'cancel'; error = ''">取消未付订单</PillButton>
       </template>
+      <PillButton v-else-if="canRefund" variant="outline" @click="confirm = 'refund'; error = ''">整单冲正</PillButton>
     </div>
   </Sheet>
 </template>

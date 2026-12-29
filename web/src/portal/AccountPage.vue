@@ -9,6 +9,7 @@ import StatusBadge from '../ui/StatusBadge.vue'
 import PublicAccess from './PublicAccess.vue'
 import SecurityCenter from './SecurityCenter.vue'
 import Shop from './Shop.vue'
+import Wallet from './Wallet.vue'
 import Orders from './Orders.vue'
 import SpotlightNav, { type Tab } from '../ui/SpotlightNav.vue'
 import Sheet from '../ui/Sheet.vue'
@@ -24,7 +25,7 @@ const active = computed<Tab>(() => {
   switch (path.value) {
     case '/admin/products': return 'server'
     case '/orders': case '/shop': case '/admin/orders': return 'shop'
-    case '/account': case '/admin': return 'user'
+    case '/wallet': case '/account': case '/admin': return 'user'
     default: return 'overview'
   }
 })
@@ -71,7 +72,7 @@ watchEffect(() => {
   if (!session.value) return
   const title: Record<string, string> = {
     '/login': '登录', '/register': '注册', '/recover': '找回密码',
-    '/admin/products': '商品管理', '/shop': '商城', '/orders': '我的订单', '/admin/orders': '订单管理',
+    '/admin/products': '商品管理', '/shop': '商城', '/wallet': '我的钱包', '/orders': '我的订单', '/admin/orders': '订单管理',
     '/home': '站点概览', '/account': '个人中心', '/admin': '管理后台',
   }
   document.title = title[path.value] + ' · ' + session.value.site
@@ -115,6 +116,7 @@ onMounted(load)
           <a href="/home" :aria-current="path === '/home' ? 'page' : undefined">概览</a>
           <a href="/account" :aria-current="path === '/account' ? 'page' : undefined">个人中心</a>
           <a href="/shop" :aria-current="path === '/shop' ? 'page' : undefined">商城</a>
+          <a href="/wallet" :aria-current="path === '/wallet' ? 'page' : undefined">我的钱包</a>
           <a href="/orders" :aria-current="path === '/orders' ? 'page' : undefined">我的订单</a>
           <a v-if="session.account.permissions.includes('catalog.manage')" href="/admin/products"
             :aria-current="path === '/admin/products' ? 'page' : undefined">商品管理</a>
@@ -127,6 +129,7 @@ onMounted(load)
       </nav>
       <div class="workspace stack">
         <Products v-if="path === '/admin/products'" />
+        <Wallet v-if="path === '/wallet'" />
         <Shop v-if="path === '/shop'" />
         <Orders v-if="path === '/orders' || path === '/admin/orders'" :admin="admin" />
         <SpotlightNav class="portal-nav" :backoffice="admin" :model-value="active" @update:model-value="navigate" />
@@ -152,7 +155,7 @@ onMounted(load)
               <StatusBadge status="unpaid" label="支付未配置" />
               <StatusBadge status="unpaid" label="上游未配置" />
             </div>
-            <p class="secondary">当前无法收款或交付服务。</p>
+            <p class="secondary">尚未接入外部收款或交付服务。</p>
           </Card>
           <Card :entrance="2">
             <template #title><Icon name="user" module />账号安全</template>

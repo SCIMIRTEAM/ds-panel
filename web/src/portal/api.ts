@@ -5,7 +5,7 @@ export type User = {
 }
 export type Account = User & { permissions: string[]; recent: boolean }
 export type State = {
-  account: Account; site: string; mode: string; currency: string; timezone: string; registration: boolean; challenge: boolean; csrf: string
+  account: Account; site: string; mode: string; demoTopUp: boolean; currency: string; timezone: string; registration: boolean; challenge: boolean; csrf: string
 }
 export const session = ref<State>()
 export const roles: Record<string, string> = {
@@ -13,6 +13,13 @@ export const roles: Record<string, string> = {
 }
 
 const messages: Record<string, string> = {
+  insufficient_balance: '可用余额不足，请核对钱包流水与冻结金额。',
+  ledger_frozen: '对账发现差异，资金操作已暂停。请联系站点管理员。',
+  demo_disabled: '本站未开放演示充值。',
+  balance_limit: '金额超出账户范围，请核对后重试。',
+  invalid_amount: '请输入有效的正数金额。',
+  reason_required: '请选择冲正原因。',
+  idempotency_required: '缺少有效请求编号，请重新操作。',
   invalid_catalog: '请检查商品编码、配置选项、限购数和价格格式。',
   catalog_conflict: '名称或编码重复，或数据已变更。请刷新后核对。',
   price_required: '请先为商品添加已生效的价格。',
