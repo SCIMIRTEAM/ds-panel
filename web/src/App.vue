@@ -8,6 +8,7 @@ import ControlDemo from './demo/ControlDemo.vue'
 import PaletteDemo from './demo/PaletteDemo.vue'
 import StateDemo from './demo/StateDemo.vue'
 import { modes, samples } from './demo/samples'
+import { siteTheme } from './themes/appearance'
 import { mode } from './themes/mode'
 import Card from './ui/Card.vue'
 import Icon from './ui/Icon.vue'
@@ -59,6 +60,9 @@ function showTickets() {
   <div class="screen">
     <header class="app-bar">
       <div class="identity row">
+        <svg v-if="siteTheme?.mark" width="28" height="28" viewBox="0 0 24 24" aria-hidden="true">
+          <path :d="siteTheme.mark.path" :fill="siteTheme.mark.fill" :stroke="siteTheme.mark.stroke" />
+        </svg>
         <Wordmark />
         <span>{{ diagnostic ? '站点维护' : installing ? '站点安装' : account ? '站点管理' : '视觉基线' }}</span>
       </div>

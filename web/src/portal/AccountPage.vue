@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch, watchEffect } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
+import PluginSlots from '../ui/PluginSlots.vue'
+import { refreshAppearance, observeAppearance } from '../themes/appearance'
 import { mode } from '../themes/mode'
 import Card from '../ui/Card.vue'
 import Icon from '../ui/Icon.vue'
@@ -76,6 +78,7 @@ const busy = ref(false)
 async function load() {
   error.value = ''
   try {
+    void refreshAppearance()
     await refresh()
     if (session.value?.account.id && path.value === '/home') {
       announcements.value = (await api<{ announcements: Announcement[] }>('announcements')).announcements
@@ -101,16 +104,28 @@ async function logout() {
   } catch (err) { error.value = message(err) }
   finally { busy.value = false }
 }
+let accountId = ''
 let saved = document.documentElement.dataset.accountMode
 let saving = Promise.resolve()
-watch([session, mode], ([state, theme]) => {
-  if (!state?.account.id) return
+watch(session, state => {
+  const account = state?.account
+  if (!account?.id || account.id === accountId) return
+  accountId = account.id
+  saved = account.theme ?? saved ?? 'system'
+  if (saved === 'light' || saved === 'dark' || saved === 'system') {
+    document.documentElement.dataset.accountMode = saved
+    mode.value = saved
+  }
+})
+watch(mode, theme => {
+  if (!accountId) return
   saving = saving.then(async () => {
     if (theme === saved) return
     await api('auth/theme', { theme })
-    saved = theme
+    saved = document.documentElement.dataset.accountMode = theme
   }).catch(() => { error.value = '外观偏好未能保存到账号。' })
 })
+onUnmounted(observeAppearance())
 // Never restore a privileged or one-time disclosure view from the back/forward cache.
 window.addEventListener('pageshow', event => {
   if (event.persisted) location.reload()
@@ -170,12 +185,16 @@ onMounted(load)
         <Upstreams v-if="path === '/admin/upstreams'" />
         <Plugins v-if="path === '/admin/plugins'" />
         <AdminServices v-if="path === '/admin/services'" />
+        <PluginSlots v-if="path === '/services'" name="portal.service.summary" />
         <PortalServices v-if="path === '/services'" />
         <PortalTickets v-if="path === '/tickets'" />
         <Wallet v-if="path === '/wallet'" />
         <Shop v-if="path === '/shop'" />
         <DemoCheckout v-if="path.startsWith('/checkout/demo/')" />
-        <Orders v-if="path === '/orders' || path === '/admin/orders'" :admin="admin" />
+        <div v-if="path === '/orders' || path === '/admin/orders'" class="order-layout">
+          <div class="stack"><Orders :admin="admin" /></div>
+          <PluginSlots v-if="admin" name="admin.order.sidebar" />
+        </div>
         <SpotlightNav class="portal-nav" :backoffice="admin" :model-value="active" @update:model-value="navigate" />
         <SecurityCenter v-if="path === '/account'" />
         <Users v-if="path === '/admin'" />
@@ -189,6 +208,7 @@ onMounted(load)
             <p>{{ session.account.name || session.account.email }}</p>
             <span>{{ session.account.roles.map(role => roles[role]).join(' · ') }}</span>
           </Card>
+          <PluginSlots name="portal.dashboard.cards" />
           <Card v-if="announcements.length" :entrance="1">
             <template #title><Icon name="inbox" module />最新公告</template>
             <div class="stack">
@@ -241,7 +261,7 @@ onMounted(load)
 .account a { display: inline-flex; align-items: center; min-height: var(--touch); color: var(--link); font: var(--button) }
 .account nav a { text-decoration: none; padding-inline: var(--space-sm) }
 .account nav a[aria-current] { border-radius: var(--radius-pill); background: var(--brand-soft) }
-.account .pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); align-items: start }
+.order-layout, .account .pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); align-items: start }
 .account .detail { border-top: var(--line) solid var(--divider); padding-top: var(--space-md) }
 .trade .small, .account .small { font: var(--body-small) }
 .trade .mono, .account .mono { font: var(--code); overflow-wrap: anywhere }
@@ -257,6 +277,7 @@ onMounted(load)
 @media (min-width: 1200px) { .account .commerce-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) } }
 @media (min-width: 768px) { .commerce-grid, .account .pair { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
 @media (min-width: 1200px) {
+  .order-layout:has(> aside) { grid-template-columns: minmax(0, 1fr) 216px }
   .account.backoffice { display: grid; grid-template-columns: 172px minmax(0, 1fr); align-items: start; gap: var(--space-xl) }
   .backoffice .portal-nav { display: none }
   .backoffice > nav {
