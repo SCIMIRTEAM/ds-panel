@@ -64,11 +64,20 @@ async function submit() {
 <template>
   <div class="access-panel">
     <div class="showcase hero-banner">
-      <SiteBrand />
+      <div class="showcase-brand row">
+        <SiteBrand />
+        <span class="chip mode-chip">{{ state.mode === 'demo' ? '演示环境' : '正式环境' }}</span>
+      </div>
       <DotGlobe class="globe" />
-      <div class="stack">
-        <strong>{{ state.site }}</strong>
+      <div class="stack site-block">
         <span class="eyebrow">云服务控制台</span>
+        <strong>{{ state.site }}</strong>
+        <p class="showcase-desc">弹性算力 · 自助交付 · 一站式云服务门户</p>
+      </div>
+      <div class="showcase-status">
+        <div class="status-item"><span>服务门户</span><strong>在线运行</strong></div>
+        <div class="status-item"><span>自助注册</span><strong>{{ state.registration ? '已开放' : '已关闭' }}</strong></div>
+        <div class="status-item"><span>服务动态</span><strong>{{ announcements.length }} 条</strong></div>
       </div>
     </div>
     <div class="form-panel stack">
@@ -77,8 +86,9 @@ async function submit() {
         <ThemeSwitcher />
       </div>
       <div class="intro stack">
-        <span class="eyebrow">{{ state.site }}</span>
+        <span class="eyebrow">{{ state.site }} · SECURE ACCESS</span>
         <h1>{{ title }}</h1>
+        <p class="intro-sub">使用账号凭据安全登录，管理你的云资源与订单。</p>
       </div>
       <p v-if="result" role="status">{{ result }}</p>
       <p v-else-if="register && !state.registration">站点已关闭注册。</p>
@@ -126,17 +136,26 @@ async function submit() {
   border-radius: var(--radius-card);
   border: var(--line) solid var(--border);
   box-shadow: var(--raised);
+  overflow: hidden;
 }
 .showcase { display: none }
-.form-panel { padding: clamp(20px, 5vw, 40px); gap: var(--space-xl) }
+.form-panel { padding: clamp(20px, 5vw, 40px); gap: var(--space-xl); min-width: 0 }
 .tools { display: flex; justify-content: space-between; align-items: center; gap: var(--space-sm) }
 .intro { gap: var(--space-sm) }
 .intro h1 { font: var(--hero-title) }
-form { gap: var(--space-lg) }
+.intro-sub { color: var(--text-secondary); font: var(--body-small) }
+form { gap: var(--space-lg); min-width: 0 }
 form p { font: var(--body-small); line-height: 1.6 }
 form button { margin-top: var(--space-sm) }
 .form-panel a { text-decoration: none }
-.form-panel [role=status] { color: var(--success) }
+.form-panel [role=status] {
+  padding: var(--space-md) var(--space-lg);
+  border-radius: var(--radius-control);
+  background: var(--success-soft);
+  color: var(--success) !important;
+  font: var(--body-strong);
+  line-height: 1.5;
+}
 @media (hover: hover) and (pointer: fine) {
   .form-panel a:hover { text-decoration: underline }
 }
@@ -144,20 +163,42 @@ form button { margin-top: var(--space-sm) }
   .tools .site-brand { max-width: 136px }
 }
 @media (min-width: 1024px) {
-  .access-panel, .public-news { width: min(100%, 960px) }
-  .access-panel { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .access-panel, .public-news { width: min(100%, 980px) }
+  .access-panel { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr) }
   .tools { justify-content: end }
   .tools .site-brand, .intro .eyebrow { display: none }
   .showcase {
     --mark-accent: var(--chart-selected);
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: space-between;
     padding: var(--space-huge);
-    border-radius: var(--radius-card) 0 0 var(--radius-card);
-    margin: -1px 0 -1px -1px;
+    border-radius: 0;
+    margin: 0;
+    min-height: 540px;
   }
-  .showcase strong { font: var(--hero-title) }
-  .showcase .eyebrow { font: var(--body); letter-spacing: .12em }
-  .globe { width: 96%; justify-self: center }
+  .showcase-brand { justify-content: space-between; gap: var(--space-md) }
+  .showcase-brand .site-brand { filter: none }
+  .mode-chip { flex: none }
+  .site-block { position: relative; z-index: 1; gap: var(--space-sm); max-width: 90% }
+  .site-block strong { font: 600 clamp(1.5rem, 2.4vw, 2.1rem)/1.25 var(--sans); color: var(--on-paper) }
+  .site-block .eyebrow { letter-spacing: .12em }
+  .showcase-desc { color: var(--paper-secondary); font: var(--body-small); letter-spacing: .04em }
+  .globe { position: absolute; width: 80%; max-width: 380px; right: -6%; top: 43%; opacity: .72; z-index: -1 }
+  .showcase-status {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-md);
+    padding: var(--space-md) var(--space-lg);
+    border-radius: var(--radius-control);
+    background: color-mix(in srgb, var(--paper) 78%, transparent);
+    border: var(--line) solid var(--paper-line);
+  }
+  .status-item { display: grid; gap: 4px; min-width: 0 }
+  .status-item span { color: var(--paper-secondary); font: var(--caption) }
+  .status-item strong { color: var(--on-paper); font: var(--body-strong) }
   .form-panel { justify-content: center; padding: var(--space-xxxl) 48px; gap: var(--space-xxl) }
 }
 </style>

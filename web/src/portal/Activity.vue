@@ -39,41 +39,98 @@ onMounted(() => load())
 </script>
 
 <template>
-  <Card>
-    <template #title><Icon name="order" module />{{ admin ? '审计日志' : '我的安全活动' }}</template>
-    <form v-if="admin" class="stack" @submit.prevent="load()">
-      <div class="pair">
+  <Card class="activity-card">
+    <template #title><Icon name="activity" module />{{ admin ? '审计日志' : '我的安全活动' }}</template>
+    <template #action><span class="chip count-chip">{{ items.length }} 条</span></template>
+
+    <form v-if="admin" class="stack filter-block" @submit.prevent="load()">
+      <div class="filter-grid">
         <Field v-model.trim="filters.target" label="对象 ID" />
         <Field v-model.trim="filters.action" label="操作" placeholder="例如 session.login" />
         <Field v-model.trim="filters.request_id" label="请求号" />
-        <label class="stack">结果
+        <label class="stack outcome-label">结果
           <select v-model="filters.outcome">
             <option value="">全部结果</option><option value="success">成功</option>
             <option value="failure">失败</option><option value="denied">拒绝</option>
           </select>
         </label>
       </div>
-      <PillButton type="submit" :loading="busy">查询审计日志</PillButton>
+      <div class="action-row"><PillButton type="submit" icon="search" :loading="busy">查询审计日志</PillButton></div>
     </form>
-    <p v-if="error" role="alert">{{ error }}</p>
-    <p v-if="!busy && !items.length" class="secondary">暂无可见记录。</p>
-    <article v-for="(item, i) in items" :key="i" class="detail stack">
-      <div class="row spread">
-        <h3>{{ labels[item.action] || item.action }}</h3>
-        <StatusBadge :status="item.outcome === 'success' ? 'normal' : 'terminated'"
-          :label="item.outcome === 'success' ? '成功' : item.outcome === 'denied' ? '拒绝' : '失败'" />
-      </div>
-      <span class="secondary small">{{ date(item.occurredAt) }} · {{ item.action }}</span>
-      <template v-if="admin">
-        <span class="mono">操作者 {{ item.actor || '—' }} · 对象 {{ item.target }}</span>
-        <span v-if="item.metadata && Object.keys(item.metadata).length" class="mono">{{ JSON.stringify(item.metadata) }}</span>
-      </template>
-      <span class="secondary mono">请求号 {{ item.requestId }}</span>
-    </article>
-    <div class="row spread">
+    <p v-if="error" role="alert" class="alert-box">{{ error }}</p>
+    <p v-if="!busy && !items.length" class="empty-box empty-activity">暂无可见记录。</p>
+    <div v-if="items.length" class="data-table-wrap activity-wrap">
+      <table class="data-table activity-table">
+        <thead>
+          <tr>
+            <th scope="col">操作</th>
+            <th scope="col">结果</th>
+            <th scope="col">时间</th>
+            <th v-if="admin" scope="col">操作者与对象</th>
+            <th scope="col">请求号</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(item, i) in items" :key="i">
+            <td data-label="操作">
+              <div class="cell action-cell">
+                <h3 class="action-title">{{ labels[item.action] || item.action }}</h3>
+                <span class="mono small secondary">{{ item.action }}</span>
+              </div>
+            </td>
+            <td data-label="结果">
+              <div class="cell badge-cell">
+                <StatusBadge :status="item.outcome === 'success' ? 'normal' : 'terminated'"
+                  :label="item.outcome === 'success' ? '成功' : item.outcome === 'denied' ? '拒绝' : '失败'" />
+              </div>
+            </td>
+            <td data-label="时间">
+              <div class="cell small secondary">{{ date(item.occurredAt) }}</div>
+            </td>
+            <td v-if="admin" data-label="操作者与对象">
+              <div class="cell mono small admin-target">
+                <span>操作者 {{ item.actor || '—' }} · 对象 {{ item.target }}</span>
+                <span v-if="item.metadata && Object.keys(item.metadata).length" class="secondary metadata">{{ JSON.stringify(item.metadata) }}</span>
+              </div>
+            </td>
+            <td data-label="请求号">
+              <div class="cell mono small req-id">{{ item.requestId }}</div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="row spread pager">
       <PillButton variant="secondary" :disabled="busy || !offset" @click="load(offset - 50)">上一页</PillButton>
       <PillButton variant="ghost" icon="refresh" :disabled="busy" @click="load(offset)">刷新</PillButton>
       <PillButton variant="secondary" :disabled="busy || items.length < 50" @click="load(offset + 50)">下一页</PillButton>
     </div>
   </Card>
 </template>
+
+<style scoped>
+.activity-card { min-width: 0; gap: var(--space-lg) }
+.count-chip { background: var(--surface-subtle); color: var(--text-secondary) }
+.filter-block { min-width: 0 }
+.filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: var(--space-md); align-items: end }
+.outcome-label { font: var(--label) }
+.outcome-label select {
+  min-width: 0; max-width: 100%; width: 100%; min-height: 46px;
+  color: inherit; font: var(--body); border: var(--line) solid var(--field-edge);
+  background: var(--well); border-radius: var(--radius-control); padding: var(--space-md);
+}
+.alert-box { padding: var(--space-md) var(--space-lg); border-radius: var(--radius-control); background: var(--danger-soft); line-height: 1.5 }
+.empty-activity { font: var(--body) }
+.activity-table :is(th, td) { overflow-wrap: anywhere }
+.cell { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; justify-items: start }
+.action-title { font: var(--body-strong); overflow-wrap: anywhere; min-width: 0 }
+.action-cell strong { color: var(--heading); font: var(--body-strong) }
+.badge-cell, .req-id { justify-items: end; text-align: right }
+.admin-target { overflow-wrap: anywhere; justify-items: start; text-align: left }
+.metadata { font-size: .72rem }
+.pager { gap: var(--space-xs) }
+@media (max-width: 640px) {
+  .activity-table .cell { justify-self: stretch; text-align: right; justify-items: end }
+  .activity-table .admin-target { justify-items: end }
+}
+</style>
