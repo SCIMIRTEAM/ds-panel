@@ -51,6 +51,7 @@ services:
     security_opt: [no-new-privileges:true]
     environment:
       <<: *files
+      DS_DEMO_TOPUP: "${DS_DEMO_TOPUP:-false}"
       DS_LISTEN: ${DS_LISTEN:-127.0.0.1:8080}
       DS_ORIGIN: ${DS_ORIGIN:-}
       DS_TRUSTED_PROXY: ${DS_TRUSTED_PROXY:-}
