@@ -45,6 +45,8 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	flags.StringVar(&store.Data, "data", env("DATA_DIR", "data"), "private data root")
 	flags.StringVar(&store.KeyFile, "key-file", env("KEY_FILE", "secrets/root.key"), "separate root key file")
 	listen := flags.String("listen", env("LISTEN", "127.0.0.1:8080"), "HTTP listen address")
+	origin := flags.String("origin", env("ORIGIN", ""), "canonical site origin")
+	proxy := flags.String("trusted-proxy", env("TRUSTED_PROXY", ""), "trusted TLS proxy IP or CIDR")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return errors.New("invalid options")
 	}
@@ -76,7 +78,14 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		return nil
 	case "serve":
-		return serve(ctx, *listen, httpapi.New())
+		if *origin == "" {
+			*origin = "http://" + *listen
+		}
+		access, err := httpapi.ParseAccess(*origin, *proxy)
+		if err != nil {
+			return err
+		}
+		return serve(ctx, *listen, httpapi.New(httpapi.Config{Gate: install.NewGate(store), Access: access}))
 	default:
 		return errors.New("usage: ds-panel init|reissue-code|serve|health [--data dir] [--key-file path] [--listen host:port]")
 	}

@@ -6,11 +6,14 @@ import (
 	"net/http"
 	"strings"
 
+	"ds-panel/internal/install"
 	"ds-panel/web"
+	"time"
 )
 
-func New() http.Handler {
+func New(c Config) http.Handler {
 	mux := http.NewServeMux()
+	c.register(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"ok":true}`))
@@ -24,7 +27,13 @@ func New() http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(index)
 	}
-	mux.HandleFunc("GET /{$}", serveIndex)
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		if c.Gate.Store.Phase(time.Now()) != install.Closed {
+			http.Redirect(w, r, "/install", http.StatusTemporaryRedirect)
+			return
+		}
+		serveIndex(w, r)
+	})
 	mux.HandleFunc("GET /install", serveIndex)
 	mux.HandleFunc("GET /install/{$}", serveIndex)
 	static := http.FileServerFS(files)
@@ -39,6 +48,10 @@ func New() http.Handler {
 		// Reject unexpected parameters before ServeMux could canonicalize and redirect them.
 		if r.URL.RawQuery != "" || strings.Contains(r.URL.Path, "//") || strings.Contains(r.URL.Path, "/.") {
 			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if r.URL.Path != "/healthz" && !c.Access.allowed(r) {
+			reject(w, 403, "untrusted_origin")
 			return
 		}
 		mux.ServeHTTP(w, r)
