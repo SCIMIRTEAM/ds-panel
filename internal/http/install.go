@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"mime"
 	"net/http"
 
@@ -16,6 +17,7 @@ const (
 
 type Config struct {
 	Database install.Database
+	External install.ExternalTarget
 	Gate     *install.Gate
 	Access   Access
 }
@@ -96,6 +98,84 @@ func (c Config) register(mux *http.ServeMux) {
 			reject(w, 429, "busy")
 			return
 		}
-		respond(w, 200, map[string]any{"checks": inspector.Run(r.Context())})
+		checks := inspector.Run(r.Context())
+		external := c.External.Address != "" && c.External.Name != ""
+		for i, check := range checks {
+			if external && check.ID == "database" && check.Status == install.Block {
+				checks[i] = install.Check{ID: "database", Title: "随包数据库", Status: install.Warn, Reason: "随包数据库不可用。已授权外部数据库。", Fix: "在下一步填写已授权的外部数据库并验证连接。"}
+			}
+		}
+		respond(w, 200, map[string]any{"checks": checks, "external": external, "origin": c.Access.origin})
 	}))
+
+	flow := &install.Flow{Gate: c.Gate, Origin: c.Access.origin, Bundled: c.Database, External: c.External}
+	mux.HandleFunc("POST "+prefix+"database", c.protected(func(w http.ResponseWriter, r *http.Request) {
+		var in install.DatabaseInput
+		if !decode(w, r, &in, 96<<10) {
+			return
+		}
+		ref, err := flow.CheckDatabase(r.Context(), session(r), r.Header.Get("X-CSRF-Token"), in)
+		if err != nil {
+			installFailure(w, err)
+			return
+		}
+		respond(w, 200, map[string]string{"databaseId": ref})
+	}))
+	mux.HandleFunc("POST "+prefix+"site", c.protected(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			DatabaseID string `json:"databaseId"`
+			install.SiteInput
+		}
+		if !decode(w, r, &in, 4096) {
+			return
+		}
+		review, err := flow.Prepare(r.Context(), session(r), r.Header.Get("X-CSRF-Token"), in.DatabaseID, in.SiteInput)
+		if err != nil {
+			installFailure(w, err)
+			return
+		}
+		respond(w, 200, review)
+	}))
+	mux.HandleFunc("POST "+prefix+"submit", c.protected(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			RequestID string `json:"requestId"`
+		}
+		if !decode(w, r, &in, 256) {
+			return
+		}
+		err := flow.Submit(r.Context(), session(r), r.Header.Get("X-CSRF-Token"), in.RequestID)
+		if err != nil {
+			installFailure(w, err)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: cookieName, Path: prefix, MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+		respond(w, 201, map[string]string{"redirect": "/login"})
+	}))
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	dec.DisallowUnknownFields()
+	if err != nil || media != "application/json" || dec.Decode(v) != nil || dec.Decode(new(any)) != io.EOF {
+		reject(w, 400, "invalid_form")
+		return false
+	}
+	return true
+}
+
+func installFailure(w http.ResponseWriter, err error) {
+	var input install.ErrInput
+	switch {
+	case errors.Is(err, install.ErrRecovery):
+		reject(w, 503, "DS-I302")
+	case errors.Is(err, install.ErrInput("not_empty")):
+		reject(w, 503, "DS-I305")
+	case errors.Is(err, install.ErrInput("conflict")):
+		reject(w, 409, "conflict")
+	case errors.As(err, &input):
+		reject(w, 422, string(input))
+	default:
+		reject(w, 503, "DS-I301")
+	}
 }

@@ -62,6 +62,16 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		_, err = fmt.Fprintln(stdout, code)
 		return err
+	case "recover":
+		if err := store.Recover(ctx); err != nil {
+			return err
+		}
+		if store.Phase(time.Now()) == install.Consumed {
+			fmt.Fprintln(stdout, "DS-I303: transaction rolled back. Run reissue-code locally.")
+		} else {
+			fmt.Fprintln(stdout, "DS-I304: installation files verified and published.")
+		}
+		return nil
 	case "health":
 		_, port, err := net.SplitHostPort(*listen)
 		if err != nil {
@@ -93,12 +103,14 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 			return err
 		}
 		db := install.Database{
+			Schema: env("DB_SCHEMA", "ds_panel"), RuntimeUser: env("DB_RUNTIME_USER", ""), RuntimePasswordFile: env("DB_RUNTIME_PASSWORD_FILE", ""),
 			Address: env("DB_ADDR", ""), Name: env("DB_NAME", ""), User: env("DB_USER", ""),
 			PasswordFile: env("DB_PASSWORD_FILE", ""), TLSName: env("DB_TLS_NAME", ""), CAFile: env("DB_CA_FILE", ""),
 		}
-		return serve(ctx, ln, httpapi.New(httpapi.Config{Gate: install.NewGate(store), Access: access, Database: db}))
+		ext := install.ExternalTarget{Address: env("EXTERNAL_DB_ADDR", ""), Host: env("EXTERNAL_DB_HOST", ""), Name: env("EXTERNAL_DB_NAME", "")}
+		return serve(ctx, ln, httpapi.New(httpapi.Config{Gate: install.NewGate(store), Access: access, Database: db, External: ext}))
 	default:
-		return errors.New("usage: ds-panel init|reissue-code|serve|health [--data dir] [--key-file path] [--listen host:port]")
+		return errors.New("usage: ds-panel init|reissue-code|recover|serve|health [--data dir] [--key-file path] [--listen host:port]")
 	}
 }
 

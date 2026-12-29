@@ -178,3 +178,38 @@ func TestProtectedChecksCannotChooseTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallBoundaries(t *testing.T) {
+	c := config(t)
+	code, err := c.Gate.Store.Init(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie, csrf, err := c.Gate.Claim(code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(c)
+	for _, endpoint := range []string{"database", "site", "submit"} {
+		r := local("POST", prefix+endpoint, "{}")
+		r.Header.Set("Content-Type", "application/json")
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: cookie})
+		if w := call(h, r); w.Code != 403 {
+			t.Fatal("accepted without CSRF")
+		}
+		r.Header.Set("X-CSRF-Token", csrf)
+		if w := call(h, r); w.Code < 400 {
+			t.Fatal("accepted without draft")
+		}
+		r = local("POST", prefix+endpoint, `{"unexpected":true}`)
+		r.Header.Set("Content-Type", "application/json")
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: cookie})
+		r.Header.Set("X-CSRF-Token", csrf)
+		if w := call(h, r); w.Code != 400 {
+			t.Fatal("accepted extra fields")
+		}
+	}
+	if w := call(h, local("POST", prefix+"recover", "")); w.Code != 404 {
+		t.Fatal("public recovery")
+	}
+}

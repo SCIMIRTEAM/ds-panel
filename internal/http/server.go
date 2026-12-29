@@ -2,7 +2,9 @@
 package httpapi
 
 import (
+	"context"
 	"io/fs"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -14,6 +16,10 @@ import (
 func New(c Config) http.Handler {
 	mux := http.NewServeMux()
 	c.register(mux)
+	deployment := &install.Deployment{Store: c.Gate.Store, Origin: c.Access.origin}
+	if _, err := deployment.Current(context.Background()); err != nil {
+		log.Print(install.ErrMaintenance)
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"ok":true}`))
@@ -46,12 +52,38 @@ func New(c Config) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		// Reject unexpected parameters before ServeMux could canonicalize and redirect them.
-		if r.URL.RawQuery != "" || strings.Contains(r.URL.Path, "//") || strings.Contains(r.URL.Path, "/.") {
+		if r.URL.RawPath != "" || r.URL.RawQuery != "" || strings.Contains(r.URL.Path, "//") || strings.Contains(r.URL.Path, "/.") {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		if r.URL.Path != "/healthz" && !c.Access.allowed(r) {
 			reject(w, 403, "untrusted_origin")
+			return
+		}
+		path := r.URL.Path
+		if path == "/healthz" || strings.HasPrefix(path, "/assets/") || path == "/mark.svg" || path == "/mode.js" {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		runtime, err := deployment.Current(r.Context())
+		if runtime != nil || err != nil {
+			if path == prefix+"submit" && r.Method == "POST" {
+				reject(w, 409, "conflict")
+				return
+			}
+			if err != nil {
+				reject(w, 503, "DS-I301")
+				return
+			}
+			if path == "/" && r.Method == "GET" {
+				http.Redirect(w, r, "/login", http.StatusSeeOther)
+				return
+			}
+			if path == "/login" && r.Method == "GET" {
+				serveIndex(w, r)
+				return
+			}
+			w.WriteHeader(404)
 			return
 		}
 		mux.ServeHTTP(w, r)

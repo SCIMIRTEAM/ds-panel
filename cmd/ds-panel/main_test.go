@@ -34,6 +34,7 @@ func TestLocalIssueCommands(t *testing.T) {
 		return code
 	}
 	invoke("reissue-code", false)
+	invoke("recover", false)
 	previous := invoke("init", true)
 	invoke("init", false)
 	if next := invoke("reissue-code", true); previous == next {
