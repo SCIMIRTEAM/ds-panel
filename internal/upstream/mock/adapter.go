@@ -82,14 +82,18 @@ func EnsureAccount(ctx context.Context, tx *sql.Tx, accountID string, cfg *Confi
 		return err
 	}
 	c := DefaultConfig()
-	if cfg != nil {
-		c = *cfg
-		if c.Mode == "" {
-			c.Mode = ModeImmediate
-		}
-		if !ValidMode(c.Mode) || c.DelaySeconds < 0 || c.DelaySeconds > 3600 {
-			return errors.New("invalid mock configuration")
-		}
+	if cfg == nil {
+		_, err := tx.ExecContext(ctx, `INSERT INTO mock_accounts(account_id,mode,delay_seconds,supports_resume,supports_lookup,unknown_status)
+ VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(account_id) DO NOTHING`,
+			accountID, c.Mode, c.DelaySeconds, c.SupportsResume, c.SupportsLookup, c.UnknownStatus)
+		return err
+	}
+	c = *cfg
+	if c.Mode == "" {
+		c.Mode = ModeImmediate
+	}
+	if !ValidMode(c.Mode) || c.DelaySeconds < 0 || c.DelaySeconds > 3600 {
+		return errors.New("invalid mock configuration")
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO mock_accounts(account_id,mode,delay_seconds,supports_resume,supports_lookup,unknown_status)
  VALUES($1,$2,$3,$4,$5,$6)
