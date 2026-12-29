@@ -60,7 +60,7 @@ func (g *Gate) Status(session string) (phase, csrf string) {
 	}
 	now := g.now()
 	phase = r.phase(now)
-	if phase == Consumed && g.generation == r.CodeDigest && now.Before(g.expires) &&
+	if phase == Consumed && g.generation == r.ClaimID && now.Before(g.expires) &&
 		subtle.ConstantTimeCompare([]byte(digest([]byte(session))), []byte(g.sessionHash)) == 1 {
 		return "checking", g.csrf
 	}

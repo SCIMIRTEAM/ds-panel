@@ -5,10 +5,10 @@ import (
 	"io/fs"
 	"net/http"
 	"strings"
+	"time"
 
 	"ds-panel/internal/install"
 	"ds-panel/web"
-	"time"
 )
 
 func New(c Config) http.Handler {

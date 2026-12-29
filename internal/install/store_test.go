@@ -127,3 +127,30 @@ func TestOneConsumerAcrossStores(t *testing.T) {
 		t.Fatal("one-time consumption failed")
 	}
 }
+
+func TestConsumptionErasesVerifierAndMissingGuardCloses(t *testing.T) {
+	s := testStore(t)
+	code, err := s.Init(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.consume(code, time.Now); err != nil {
+		t.Fatal(err)
+	}
+	state, err := readPrivate(s.state("bootstrap.json"))
+	if err != nil || bytes.Contains(state, []byte(digest([]byte(code)))) {
+		t.Fatal("redeemed verifier remains on disk")
+	}
+	if _, err = s.Reissue(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(s.state("bootstrap.guard")); err != nil {
+		t.Fatal(err)
+	}
+	if s.Phase(time.Now()) != Closed {
+		t.Fatal("incomplete state opened installation")
+	}
+	if _, err = s.Reissue(time.Now()); !errors.Is(err, ErrClosed) {
+		t.Fatal("reissued from incomplete state")
+	}
+}

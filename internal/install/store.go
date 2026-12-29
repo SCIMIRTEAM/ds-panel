@@ -14,7 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
+	"regexp"
 	"time"
 )
 
@@ -44,7 +44,7 @@ type record struct {
 	CodeDigest string    `json:"codeDigest"`
 	Issued     time.Time `json:"issuedAt"`
 	Expires    time.Time `json:"expiresAt"`
-	Used       bool      `json:"consumed"`
+	ClaimID    string    `json:"claimId,omitempty"`
 }
 
 func (s Store) state(name string) string { return filepath.Join(s.Data, "state", name) }
@@ -57,7 +57,10 @@ func digest(value []byte) string {
 	sum := sha256.Sum256(value)
 	return hex.EncodeToString(sum[:])
 }
-func siteID() string {
+
+var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+func newUUID() string {
 	var id [16]byte
 	rand.Read(id[:])
 	id[6] = id[6]&0x0f | 0x40
@@ -114,7 +117,7 @@ func (s Store) Init(now time.Time) (string, error) {
 	if err := writeNew(s.state("bootstrap.guard"), nil); err != nil {
 		return "", err
 	}
-	return s.issue(record{SiteID: siteID(), KeyDigest: digest(secret[:])}, now)
+	return s.issue(record{SiteID: newUUID(), KeyDigest: digest(secret[:])}, now)
 }
 
 func writeNew(path string, value []byte) error {
@@ -134,7 +137,7 @@ func (s Store) issue(r record, now time.Time) (string, error) {
 	r.CodeDigest = digest([]byte(code))
 	r.Issued = now.UTC()
 	r.Expires = r.Issued.Add(Lifetime)
-	r.Used = false
+	r.ClaimID = ""
 	if err := s.save(r); err != nil {
 		return "", err
 	}
@@ -163,9 +166,15 @@ func validDigest(value string) bool {
 	return err == nil && len(b) == sha256.Size
 }
 
+func (s Store) validGuard() bool {
+	path := s.state("bootstrap.guard")
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular() && private(path, info)
+}
+
 func (s Store) load() (record, error) {
 	var r record
-	if s.Data == "" || !directory(s.Data) || !directory(s.state("")) {
+	if s.Data == "" || !directory(s.Data) || !directory(s.state("")) || !s.validGuard() {
 		return r, ErrClosed
 	}
 	for _, path := range []string{filepath.Join(s.Data, "install.lock"), s.state("install.lock")} {
@@ -174,9 +183,15 @@ func (s Store) load() (record, error) {
 		}
 	}
 	b, err := readPrivate(s.state("bootstrap.json"))
-	if err != nil || json.Unmarshal(b, &r) != nil || len(r.SiteID) != 36 ||
-		strings.Count(r.SiteID, "-") != 4 || !validDigest(r.CodeDigest) || !validDigest(r.KeyDigest) ||
+	if err != nil || json.Unmarshal(b, &r) != nil || !uuidPattern.MatchString(r.SiteID) || !validDigest(r.KeyDigest) ||
 		r.Issued.IsZero() || !r.Expires.Equal(r.Issued.Add(Lifetime)) {
+		return r, ErrClosed
+	}
+	// Exactly one of the two states must be present. A partially written or
+	// inconsistent record never grants access or permits a local reissue.
+	pending := validDigest(r.CodeDigest) && r.ClaimID == ""
+	consumed := uuidPattern.MatchString(r.ClaimID) && r.CodeDigest == ""
+	if !pending && !consumed {
 		return r, ErrClosed
 	}
 	return r, nil
@@ -200,7 +215,7 @@ func readPrivate(path string) ([]byte, error) {
 }
 
 func (r record) phase(now time.Time) string {
-	if r.Used {
+	if r.ClaimID != "" {
 		return Consumed
 	}
 	if now.Before(r.Issued) || !now.Before(r.Expires) {
@@ -220,6 +235,9 @@ func (s Store) Phase(now time.Time) string {
 // The guard's inode stays fixed across atomic replacements of bootstrap.json.
 // The OS releases the lock on close, including on process exit.
 func (s Store) exclusive(fn func(*record) error) error {
+	if !s.validGuard() {
+		return ErrClosed
+	}
 	f, err := os.Open(s.state("bootstrap.guard"))
 	if err != nil {
 		return ErrClosed
@@ -252,11 +270,14 @@ func (s Store) consume(code string, clock func() time.Time) (string, error) {
 		if match != 1 || r.phase(clock()) != Ready {
 			return ErrCode
 		}
-		r.Used = true
+		// Remove the verifier before granting a session. The claim identifier
+		// binds that session to this consumption, and cannot redeem the code.
+		r.CodeDigest = ""
+		r.ClaimID = newUUID()
 		if err := s.save(*r); err != nil {
 			return ErrStorage
 		}
-		generation = r.CodeDigest
+		generation = r.ClaimID
 		return nil
 	})
 	return generation, err
