@@ -11,6 +11,11 @@ test.use({ trace: 'off', reducedMotion: 'reduce' })
 let root: string
 let binary: string
 let bundles: {
+  themeKey: string
+  themeV1: { packageBase64: string }
+  themeV2: { packageBase64: string }
+  catalog: unknown
+  revokedCatalog: unknown
   keyId: string
   publisher: string
   publicKey: string
@@ -281,4 +286,106 @@ test('demo · offline import, bad signature rejection, dynamic settings, upgrade
   } finally {
     await app.stop()
   }
+})
+
+test('stage 12 · offline market review, theme preview, preferences, approval, slots, revocation and builtin fallback', async ({ page }) => {
+  test.skip(!process.env.DS_TEST_PG_DSN, 'Requires a disposable loopback PostgreSQL cluster')
+  test.setTimeout(120_000)
+  const app = await bootSite('demo')
+  const btn = (name: string) => page.getByRole('button', { name, exact: true })
+  const view = (name: string | RegExp) => page.getByRole('radio', { name, exact: true }).check()
+  const dlg = page.getByRole('dialog')
+  const token = (key: string) => page.evaluate(name => getComputedStyle(document.documentElement).getPropertyValue('--' + name).trim(), key)
+  async function publish(catalog: unknown) {
+    await page.getByLabel('选择目录 JSON').setInputFiles({ name: 'catalog.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(catalog)) })
+    await btn('核验并刷新目录').click()
+    await expect(page.getByText(/目录签名已核验/)).toBeVisible()
+  }
+  async function install(b: { packageBase64: string }) {
+    await btn('市场详情').first().click()
+    await expect(dlg).toContainText('数据去向')
+    await dlg.getByLabel('选择市场 ZIP').setInputFiles({ name: 'theme.zip', mimeType: 'application/zip', buffer: Buffer.from(b.packageBase64, 'base64') })
+    await btn('核验本地包').click()
+    await expect(dlg).toContainText('尚未安装')
+    expect(await token('radius-card')).toBe(b === bundles.themeV1 ? '26px' : '20px')
+    await btn('确认安装此版本').click()
+    await expect(page.getByText(/已安装，尚未启用/)).toBeVisible()
+  }
+  try {
+    await page.emulateMedia({ colorScheme: 'light' })
+    const { password } = await app.install(page)
+    await page.getByRole('link', { name: '插件宿主' }).click()
+    await view('信任根与端点')
+    await btn('登记信任根').click()
+    await dlg.getByLabel('密钥编号 KeyID').fill('tide')
+    await dlg.getByLabel('发布者 Publisher').fill(bundles.publisher)
+    await dlg.getByLabel('Ed25519 公钥（32 字节 Base64）').fill(bundles.themeKey)
+    await dlg.getByRole('checkbox').check()
+    await dlg.getByLabel('当前账号密码', { exact: true }).fill(password)
+    await btn('验证身份').click()
+    await btn('保存').click()
+    await expect(page.getByText('tide', { exact: true })).toBeVisible()
+    await view('市场')
+    await page.getByLabel('目录来源').selectOption('offline')
+    await page.getByLabel('目录签名密钥').selectOption('tide')
+    await btn('保存市场设置').click()
+    await publish(bundles.catalog)
+    await page.getByLabel('插件类型').selectOption('theme')
+    await page.getByLabel('版本兼容性').selectOption('false')
+    await expect(btn('市场详情')).toHaveCount(0)
+    await page.getByLabel('版本兼容性').selectOption('true')
+    await expect(btn('市场详情')).toHaveCount(2)
+    await checkLayout(page)
+    await install(bundles.themeV1)
+    await view(/已安装/)
+    await btn('详情与生命周期').click()
+    await btn('安全预览').click()
+    await expect(dlg.locator('.preview')).toHaveCSS('border-radius', '20px')
+    await dlg.getByRole('radio', { name: '深色' }).check()
+    await expect(dlg.locator('.preview')).toHaveCSS('background-color', 'rgb(14, 17, 22)')
+    expect(await token('radius-card')).toBe('26px')
+    await btn('退出预览').click()
+    await btn('启用插件').click()
+    await expect.poll(() => token('radius-card')).toBe('20px')
+    await btn('关闭弹层').click()
+    const saved = page.waitForResponse(r => r.url().endsWith('/auth/theme') && r.status() === 204)
+    await view('深色')
+    await saved
+    await page.reload()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await expect.poll(() => token('chart-bar')).toBe('#6fa6ebff')
+    await view('待处理更新')
+    await expect(page.getByText(/新增权限.*ui.slot/)).toBeVisible()
+    await install(bundles.themeV2)
+    await btn('审核升级').click()
+    await btn('验证并切换版本').click()
+    await expect(dlg.getByRole('alert')).toContainText('额外权限')
+    await dlg.getByRole('checkbox').check()
+    await btn('验证并切换版本').click()
+    await expect(page.getByText(/已原子切换/)).toBeVisible()
+    await btn('关闭弹层').click()
+    await view('市场')
+    await publish(bundles.revokedCatalog)
+    await view(/已安装/)
+    await expect(page.getByRole('alert')).toContainText('已撤销')
+    await expect(page.getByText('主题版本')).toBeVisible()
+    await page.goto(app.origin + '/home')
+    await expect(page.getByText('服务指南')).toBeVisible()
+    await btn('返回顶部').click()
+    await page.goto(app.origin + '/admin/plugins')
+    await btn('详情与生命周期').click()
+    await btn('排空并停用').click()
+    await expect.poll(() => token('radius-card')).toBe('26px')
+    expect(await token('brand-primary')).toBe('#4c8ce0')
+    expect(await token('background')).toBe('#0e1116')
+    await btn('卸载').click()
+    await btn('确认卸载').click()
+    await expect(page.getByText('主题版本')).toHaveCount(0)
+    await page.goto(app.origin + '/home')
+    await expect(page.getByRole('heading', { name: '站点概览' })).toBeVisible()
+    await expect(page.getByText('服务指南')).toHaveCount(0)
+    await view('浅色')
+    expect(await token('brand-primary')).toBe('#336ab5')
+    expect(await token('background')).toBe('#f4f6f8')
+  } finally { await app.stop() }
 })
