@@ -1,0 +1,7 @@
+// Package migrations provides the immutable SQL applied by the installer.
+package migrations
+
+import _ "embed"
+
+//go:embed 001_install.sql
+var Initial string

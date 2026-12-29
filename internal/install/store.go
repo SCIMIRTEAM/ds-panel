@@ -1,5 +1,4 @@
-// Package install implements the pre-installation boundary. Nothing in this
-// package creates an installation record or mutates a database.
+// Package install owns bootstrap, installation, verification and local recovery.
 package install
 
 import (
@@ -149,16 +148,7 @@ func (s Store) save(r record) error {
 	if err != nil {
 		return err
 	}
-	path := s.state("bootstrap.json")
-	tmp := s.state(".bootstrap-" + token())
-	defer os.Remove(tmp)
-	if err := writeNew(tmp, bytes); err != nil {
-		return err
-	}
-	if err := replace(tmp, path); err != nil {
-		return err
-	}
-	return syncDir(s.state(""))
+	return s.atomic("bootstrap.json", bytes)
 }
 
 func validDigest(value string) bool {
@@ -177,11 +167,14 @@ func (s Store) load() (record, error) {
 	if s.Data == "" || !directory(s.Data) || !directory(s.state("")) || !s.validGuard() {
 		return r, ErrClosed
 	}
-	for _, path := range []string{filepath.Join(s.Data, "install.lock"), s.state("install.lock")} {
-		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-			return r, ErrClosed
-		}
+	if s.evidence() {
+		return r, ErrClosed
 	}
+	return s.bootstrap()
+}
+
+func (s Store) bootstrap() (record, error) {
+	var r record
 	b, err := readPrivate(s.state("bootstrap.json"))
 	if err != nil || json.Unmarshal(b, &r) != nil || !uuidPattern.MatchString(r.SiteID) || !validDigest(r.KeyDigest) ||
 		r.Issued.IsZero() || !r.Expires.Equal(r.Issued.Add(Lifetime)) {
@@ -197,7 +190,8 @@ func (s Store) load() (record, error) {
 	return r, nil
 }
 
-func readPrivate(path string) ([]byte, error) {
+func readPrivate(path string) ([]byte, error) { return readLimited(path, 4096) }
+func readLimited(path string, limit int64) ([]byte, error) {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || !private(path, info) {
 		return nil, ErrClosed
@@ -208,10 +202,10 @@ func readPrivate(path string) ([]byte, error) {
 	}
 	defer f.Close()
 	opened, err := f.Stat()
-	if err != nil || !os.SameFile(opened, info) || opened.Size() > 4096 {
+	if err != nil || !os.SameFile(opened, info) || opened.Size() > limit {
 		return nil, ErrClosed
 	}
-	return io.ReadAll(io.LimitReader(f, 4097))
+	return io.ReadAll(io.LimitReader(f, limit+1))
 }
 
 func (r record) phase(now time.Time) string {
