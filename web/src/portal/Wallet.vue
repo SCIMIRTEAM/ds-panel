@@ -264,6 +264,7 @@ onMounted(() => load())
 .cell { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; justify-items: start }
 .type-cell strong { color: var(--heading); font: var(--body-strong) }
 .amount-cell { text-align: right }
+.ledger-table .amount { white-space: nowrap; overflow-wrap: normal }
 .credit { color: var(--success) }
 .entry-id { overflow-wrap: anywhere }
 .pager { margin-top: var(--space-xs) }
