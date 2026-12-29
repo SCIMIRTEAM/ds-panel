@@ -1,10 +1,10 @@
-# 第 08 阶段 · 插件宿主、Wasm 沙箱与事件扩展
+# 第 09 阶段 · 支付契约、可信回调与异常款处置
 
 每个站点需要独立的空数据库、数据卷和根密钥。先确定规范访问地址，再进行安装。演示与正式环境相互独立，环境在安装后固定。正常启动不会重新初始化或自动运行迁移。
 
-## 从第 03、04、05、06 或 07 阶段升级
+## 从第 03、04、05、06、07 或 08 阶段升级
 
-新站点在同一安装事务中顺序执行 001、002、003、004、005、006。已有站点需要停服备份，在原服务身份下用新版程序执行一次 `ds-panel migrate`。升级从原加密配置读取目标库、证书和运行账号，另行提供 `DS_DB_USER` 与 `DS_DB_PASSWORD_FILE` 指向原 schema 所有者及其私有凭据文件。原有数据路径、根密钥及双标记必须匹配。请勿重跑初始化。升级完成后卸载迁移凭据，再以运行账号启动。
+新站点在同一安装事务中顺序执行 001、002、003、004、005、006、007。已有站点需要停服备份，在原服务身份下用新版程序执行一次 `ds-panel migrate`。升级从原加密配置读取目标库、证书和运行账号，另行提供 `DS_DB_USER` 与 `DS_DB_PASSWORD_FILE` 指向原 schema 所有者及其私有凭据文件。原有数据路径、根密钥及双标记必须匹配。请勿重跑初始化。升级完成后卸载迁移凭据，再以运行账号启动。
 
 随包 Compose 在 `deploy/` 中执行以下命令。保留原项目名、端口、卷及规范地址。请先确认数据库进程健康。
 
@@ -281,6 +281,49 @@ CREATE SCHEMA ds_panel AUTHORIZATION ds_migration;
 | POST | `admin/plugins/upgrade`、`admin/plugins/uninstall` | 备份并验证升级（失败自动回退）、卸载保护与可选数据清理 |
 | GET | `admin/plugins/events` | 异步事件投递与隔离队列（支持 `pluginId`、`state`、`offset`） |
 | POST | `admin/plugins/events/replay` | 保留原 `eventId` 人工重放隔离或排队事件 |
+
+## 支付契约、可信回调与异常款处置
+
+升级至 007 会保留已有账本、订单、实例与插件数据，新增站点异常款/待核对账户（`accounts.owner_type='suspense'`），完善支付渠道表（`payment_channels`）、支付尝试表（`payments`，`attempt_ref` 与非空 `(channel_id, provider_txn)` 唯一，入账后严格不可改不可删）、渠道回调去重事件表（`payment_events`，按 `(channel_id, event_key)` 唯一去重）、退款状态表（`refunds`，`refund_no` 与 `request_key` 唯一，终态不可逆转保护）以及仅限演示环境的持久化演练表。运行角色延续最小权限原则，禁止删除任何资金、支付、事件与退款记录。
+
+### 支付契约与演示渠道边界
+
+- 支付渠道统一实现 `CreateCheckout`、`VerifyCallback`、`QueryPayment`、`Refund` 与 `QueryRefund` 五项契约；余额支付固定走核心账本路径，不开放给插件替换，且禁止使用站内余额为自己充值。
+- 内置 `demo-checkout` 演示收银渠道仅限安装时选定 `demo` 的站点注册与启用，签名密钥经站点根密钥（AES-256-GCM Vault）加密存储，接口绝不回传明文密钥，日志不打印请求原文或认证头。**正式站（`production`）在服务端接口（HTTP 403 `demo_payment_forbidden`）、渠道注册表与 PostgreSQL 触发器三层同时阻断演示支付渠道。**
+- 浏览器收银跳转页面（`/checkout/demo/{attemptRef}`）仅展示进度，绝不直接将订单标记为已支付；实际入账严格依赖服务端验签回调或主动查询结果。
+
+### 机器回调端点、去重与异常款分流
+
+- 精确机器回调端点 `POST /api/v1/payments/callback/{channelId}` 仅对该路径免除浏览器 CSRF，明确拒绝浏览器会话 Cookie（返回 HTTP 403 `session_not_allowed`），仅凭原始请求体 HMAC-SHA256 签名（`X-DS-Signature`）与 5 分钟时间戳窗口（`X-DS-Timestamp`）认证，校验商户引用、金额与币种并完成持久化后再返回 HTTP 200。
+- 严格遵循锁序「订单 → 支付记录 → 排序后的账户 → 实例」，所有金额使用 64 位整数最小货币单位，杜绝浮点运算：
+  - **重复回调**：同 `event_key` 同载荷摘要幂等返回原结果；同 `event_key` 不同载荷摘要返回 HTTP 409 `event_payload_conflict` 并记审计；不同 `event_key` 同 `provider_txn` 幂等忽略，绝不二次入账或二次交付。
+  - **金额或币种不符**：绝不结算订单或触发交付，记为 `mismatch` 可追踪记录（同币种实收资金入 `suspense` 账户），支持原路退款与审计回查。
+  - **取消/过期后晚到款**：绝不复活订单或触发交付，单独记入 `suspense` 异常款账户，支持核实后原路退款。
+  - **同单第二笔真实来款**：首笔有效收款占用 `orders.settled_payment_id`，第二笔不同 `provider_txn` 实收资金单独记入 `suspense` 账户，禁止二次交付并支持原路退款。
+  - **主动查询**：财务与所有者可在 `/admin/payments` 对待确认或超时支付发起 `QueryPayment`、对处理中退款发起 `QueryRefund`，核对渠道账号、金额与币种后安全入账；系统不提供手工将未知支付改成已支付的入口。
+
+### 退款、余额锁定与乱序保护
+
+- 退款发起须具备 `refund.review` 权限（仅财务与所有者；客服、运营与普通用户均被拒绝）、近期身份复核（reauth）、原因记录与 `Idempotency-Key`。渠道配置与签名密钥管理仅限 `channels.manage`（站点所有者）。
+- 发起退款时锁定原支付核对可退额，且与上游未决/重试操作互斥；未确认（`pending`/`failed`/`expired`）支付与超额退款一律拒绝。外部充值退款先在 `accounts.held_minor` 锁定用户可退余额，可用余额不足时转入可追踪的 `manual` 人工核实状态；退款失败则释放锁定余额并恢复订单原已付事实与失败原因。
+- 退款进入 `succeeded` 或 `failed` 终态后，数据库触发器与核心状态机同时阻断乱序或重复回调（如已退款后再收到 `pending`/`failed`/`succeeded` 均记为 `refund_ignored_stale`），确保不重复写反向分录、不退回处理中。
+
+### 支付与查账接口
+
+以下路径除机器回调外均位于 `/api/v1/` 下，沿用同源、登录会话与 `X-CSRF-Token` 校验；写操作支持 `Idempotency-Key`，财务与渠道高危操作须近期身份复核。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `payments/channels` | 用户端查询已启用的可用外部支付渠道 |
+| POST | `me/wallet/topup-order` | 创建外部渠道充值未付订单（禁止用余额支付） |
+| POST | `orders/checkout` | 经 `payment.beforeStart` 钩子校验后创建外部支付尝试 |
+| GET | `orders/payments`、`payments/checkout` | 查询本人订单支付/退款时间线及收银尝试进度 |
+| POST | `payments/callback/{channelId}` | 机器回调端点（免 CSRF、禁会话 Cookie、校验 HMAC 签名与时间戳窗） |
+| POST | `payments/demo/simulate` | 仅演示站可用：服务端签名演练正常、延迟、重复、不符、第二笔款与乱序退款回调 |
+| GET | `admin/payments` | 财务/所有者查询渠道、支付尝试、异常款队列、回调事件与退款记录 |
+| POST | `admin/payments/channels` | 仅所有者（`channels.manage`）：新增/启停渠道与加密轮换签名密钥（正式站禁演示渠道） |
+| POST | `admin/payments/query`、`admin/payments/refunds/query` | 财务/所有者主动查询支付与退款远端状态并安全落账 |
+| POST | `admin/payments/refund`、`admin/payments/refunds/resolve` | 财务/所有者发起原路退款（含异常款退款）及处置余额不足人工退款单 |
 
 ## 本地验证
 
