@@ -14,12 +14,13 @@ import (
 // Address is the single IP:port authorized by the operator. TLSName only
 // selects the certificate identity. Neither DNS nor PG* variables pick a peer.
 type Database struct {
-	Address      string
-	Name         string
-	User         string
-	PasswordFile string
-	TLSName      string
-	CAFile       string
+	Schema, RuntimeUser, RuntimePasswordFile string
+	Address                                  string
+	Name                                     string
+	User                                     string
+	PasswordFile                             string
+	TLSName                                  string
+	CAFile                                   string
 }
 
 func (d Database) config() (pq.Config, error) {
