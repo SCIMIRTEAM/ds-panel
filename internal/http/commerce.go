@@ -64,7 +64,7 @@ func commerce(w http.ResponseWriter, r *http.Request, run *install.Runtime, toke
 	}
 	ctx := r.Context()
 	result, err := identity.Authorized(ctx, run.DB, token, op.event, op.permission, func(tx *sql.Tx, actor access.Account) (payload, string, error) {
-		return op.perform(ctx, catalog.Store{Tx: tx, Currency: run.Settings.Currency}, actor)
+		return op.perform(ctx, catalog.Store{Tx: tx, Currency: run.Settings.Currency, Environment: run.Settings.Mode}, actor)
 	})
 	if err != nil {
 		reject(w, 503, "unavailable")
@@ -74,6 +74,8 @@ func commerce(w http.ResponseWriter, r *http.Request, run *install.Runtime, toke
 			result.Body["message"] = "正式站尚未启用支付渠道，请联系站点管理员配置收款。"
 		case "quote_expired", "quote_changed":
 			result.Body["message"] = "报价已过期或配置已变更，请获取新报价并重新确认。"
+		case "mock_forbidden":
+			result.Body["message"] = "正式站严禁启用 Mock / 演示适配器。"
 		}
 		respond(w, result.Status, result.Body)
 	}

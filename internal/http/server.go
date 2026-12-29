@@ -13,6 +13,7 @@ import (
 	"ds-panel/internal/identity"
 	"ds-panel/internal/install"
 	"ds-panel/internal/platform"
+	"ds-panel/internal/services"
 	"ds-panel/web"
 )
 
@@ -59,7 +60,7 @@ func New(c Config) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		// Reject unexpected parameters before ServeMux could canonicalize and redirect them.
-		filterable := r.Method == "GET" && (r.URL.Path == "/api/v1/orders" || strings.HasPrefix(r.URL.Path, "/api/v1/admin/") || strings.HasPrefix(r.URL.Path, "/api/v1/me"))
+		filterable := r.Method == "GET" && (r.URL.Path == "/api/v1/orders" || r.URL.Path == "/api/v1/services" || strings.HasPrefix(r.URL.Path, "/api/v1/admin/") || strings.HasPrefix(r.URL.Path, "/api/v1/me"))
 		if r.URL.RawPath != "" || (r.URL.RawQuery != "" && !filterable) || strings.Contains(r.URL.Path, "//") || strings.Contains(r.URL.Path, "/.") {
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -105,16 +106,29 @@ func New(c Config) http.Handler {
 func consume(ctx context.Context, d *install.Deployment) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	var svcWorker *services.Worker
+	var boundDB any
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			batch, cancel := context.WithTimeout(ctx, 5*time.Second)
+			batch, cancel := context.WithTimeout(ctx, 10*time.Second)
 			run, err := d.Current(batch)
 			if err == nil && run != nil {
 				if err = (platform.Worker{DB: run.DB}).Drain(batch); err != nil && ctx.Err() == nil {
 					log.Print("DS-J101: outbox processing interrupted")
+				}
+				if svcWorker == nil || boundDB != run.DB {
+					boundDB = run.DB
+					svcWorker = &services.Worker{
+						DB:          run.DB,
+						Registry:    upstreamRegistry(run),
+						Environment: run.Settings.Mode,
+					}
+				}
+				if err = svcWorker.Drain(batch); err != nil && ctx.Err() == nil {
+					log.Print("DS-J102: upstream worker interrupted")
 				}
 			}
 			cancel()

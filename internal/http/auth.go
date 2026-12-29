@@ -125,7 +125,7 @@ func (a *auth) serve(w http.ResponseWriter, r *http.Request, run *install.Runtim
 	path := r.URL.Path
 	if r.Method == "GET" {
 		switch path {
-		case "/", "/login", "/register", "/recover", "/home", "/account", "/admin", "/shop", "/orders", "/admin/products", "/admin/orders", "/wallet", "/admin/ledger", authPrefix + "session":
+		case "/", "/login", "/register", "/recover", "/home", "/account", "/admin", "/shop", "/orders", "/services", "/admin/products", "/admin/orders", "/admin/services", "/admin/upstreams", "/wallet", "/admin/ledger", authPrefix + "session":
 			a.page(w, r, run, index, token)
 			return
 		}
@@ -133,7 +133,7 @@ func (a *auth) serve(w http.ResponseWriter, r *http.Request, run *install.Runtim
 		reject(w, 403, "session_required")
 		return
 	}
-	if strings.HasPrefix(path, "/api/v1/") && (a.money(w, r, run, token) || commerce(w, r, run, token)) {
+	if strings.HasPrefix(path, "/api/v1/") && (a.services(w, r, run, token) || a.money(w, r, run, token) || commerce(w, r, run, token)) {
 		return
 	}
 	event, ok := routes[r.Method+" "+strings.TrimPrefix(path, "/api/v1/")]
@@ -190,8 +190,9 @@ func (a *auth) page(w http.ResponseWriter, r *http.Request, run *install.Runtime
 	path := r.URL.Path
 	anonymous := account.ID == ""
 	if path == authPrefix+"session" {
-		var registration bool
-		if run.DB.QueryRowContext(ctx, "SELECT value::boolean FROM registration_setting").Scan(&registration) != nil {
+		var registration, upstreamConfigured bool
+		if run.DB.QueryRowContext(ctx, `SELECT (SELECT value::boolean FROM registration_setting),
+ EXISTS(SELECT FROM upstream_accounts WHERE status='enabled' AND plugin_id<>'placeholder')`).Scan(&registration, &upstreamConfigured) != nil {
 			reject(w, 503, "unavailable")
 			return
 		}
@@ -208,7 +209,9 @@ func (a *auth) page(w http.ResponseWriter, r *http.Request, run *install.Runtime
 			}
 		}
 		respond(w, 200, map[string]any{"account": account, "email": account.Email, "site": run.Settings.Name,
-			"mode": run.Settings.Mode, "demoTopUp": a.demoTopUp && run.Settings.Mode == "demo", "currency": run.Settings.Currency, "timezone": run.Settings.Timezone, "csrf": a.csrf(token), "registration": registration, "challenge": challenge})
+			"mode": run.Settings.Mode, "demoTopUp": a.demoTopUp && run.Settings.Mode == "demo", "mockAllowed": run.Settings.Mode == "demo",
+			"upstreamConfigured": upstreamConfigured, "currency": run.Settings.Currency, "timezone": run.Settings.Timezone,
+			"csrf": a.csrf(token), "registration": registration, "challenge": challenge})
 		return
 	}
 	public := path == "/login" || path == "/register" || path == "/recover"
@@ -220,7 +223,15 @@ func (a *auth) page(w http.ResponseWriter, r *http.Request, run *install.Runtime
 		http.Redirect(w, r, "/home", 303)
 		return
 	}
-	permissions := map[string]string{"/wallet": "shop.use", "/admin/ledger": "ledger.reconcile", "/admin/products": "catalog.manage", "/admin/orders": "order.summary", "/shop": "shop.use", "/orders": "shop.use"}
+	permissions := map[string]string{
+		"/wallet": "shop.use", "/services": "service.use", "/shop": "shop.use", "/orders": "shop.use",
+		"/admin/ledger": "ledger.reconcile", "/admin/products": "catalog.manage",
+		"/admin/upstreams": "catalog.manage", "/admin/orders": "order.summary",
+	}
+	if path == "/admin/services" && !account.Has("delivery.read") && !account.Has("refund.review") {
+		reject(w, 403, "forbidden")
+		return
+	}
 	if perm := permissions[path]; perm != "" && !account.Has(perm) {
 		reject(w, 403, "forbidden")
 		return
