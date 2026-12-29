@@ -48,7 +48,7 @@ func (r *request) challenge() error {
 	var id string
 	err := r.row(`SELECT u.id FROM users u JOIN login_challenges c ON c.user_id=u.id
  WHERE c.digest=$1 AND c.expires_at>clock_timestamp() AND c.auth_version=u.auth_version
- AND u.status='active' AND u.mfa_secret IS NOT NULL FOR UPDATE OF u,c`, hashToken(r.token)).Scan(&id)
+ AND u.status='active' AND u.mfa_secret IS NOT NULL FOR UPDATE OF u`, hashToken(r.token)).Scan(&id)
 	if !r.allow(id) {
 		return limited
 	}
@@ -63,7 +63,12 @@ func (r *request) challenge() error {
 		return err
 	}
 	r.actor.ID = id
-	if err := r.exec("DELETE FROM login_challenges WHERE digest=$1", hashToken(r.token)); err != nil {
+	var consumed bool
+	err = r.row("DELETE FROM login_challenges WHERE digest=$1 AND expires_at>clock_timestamp() RETURNING true", hashToken(r.token)).Scan(&consumed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return credentials
+	}
+	if err != nil {
 		return err
 	}
 	if err := r.audit("session.login", "success"); err != nil {
