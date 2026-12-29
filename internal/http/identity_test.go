@@ -94,6 +94,9 @@ func (b *browser) member(name string) *browser {
 
 func installed(t *testing.T) (*browser, *sql.DB) { return installedMode(t, "demo") }
 func installedMode(t *testing.T, mode string) (*browser, *sql.DB) {
+	return configuredSite(t, mode, false)
+}
+func configuredSite(t *testing.T, mode string, demoTopUp bool) (*browser, *sql.DB) {
 	t.Helper()
 	dsn := os.Getenv("DS_TEST_PG_DSN")
 	if dsn == "" {
@@ -112,6 +115,7 @@ func installedMode(t *testing.T, mode string) (*browser, *sql.DB) {
 		return path
 	}
 	c := config(t)
+	c.DemoTopUp = demoTopUp
 	c.Database = install.Database{Address: pg.Address, Name: pg.Name, User: pg.Migration, RuntimeUser: pg.Runtime,
 		PasswordFile: private(pg.MigrationPassword), RuntimePasswordFile: private(pg.RuntimePassword)}
 	code, err := c.Gate.Store.Init(time.Now())
