@@ -16,18 +16,20 @@ import (
 	"ds-panel/internal/extensions"
 	"ds-panel/internal/identity"
 	"ds-panel/internal/install"
+	"ds-panel/internal/platform"
 )
 
 const authCookie = "__Host-ds_session"
 const authPrefix = "/api/v1/auth/"
 
 type auth struct {
-	demoTopUp bool
-	key       []byte
-	sandbox   *extensions.Sandbox
-	mu        sync.Mutex
-	until     time.Time
-	attempts  map[string]int
+	productionMarket, demoMarket *platform.OutboundProxy
+	demoTopUp                    bool
+	key                          []byte
+	sandbox                      *extensions.Sandbox
+	mu                           sync.Mutex
+	until                        time.Time
+	attempts                     map[string]int
 }
 
 // Limit both principals and socket peers (a proxy shares the peer budget).
@@ -245,9 +247,9 @@ func (a *auth) page(w http.ResponseWriter, r *http.Request, run *install.Runtime
 	}
 	permissions := map[string]string{
 		"/wallet": "shop.use", "/services": "service.use", "/shop": "shop.use", "/orders": "shop.use",
-		"/tickets": "ticket.use",
+		"/tickets":        "ticket.use",
 		"/admin/overview": "overview.read",
-		"/admin/ledger": "ledger.reconcile", "/admin/products": "catalog.manage",
+		"/admin/ledger":   "ledger.reconcile", "/admin/products": "catalog.manage",
 		"/admin/upstreams": "catalog.manage", "/admin/orders": "order.summary",
 		"/admin/plugins": "extensions.manage", "/admin/payments": "refund.review",
 		"/admin/announcements": "content.manage",
