@@ -92,7 +92,8 @@ func (b *browser) member(name string) *browser {
 	return user
 }
 
-func installed(t *testing.T) (*browser, *sql.DB) {
+func installed(t *testing.T) (*browser, *sql.DB) { return installedMode(t, "demo") }
+func installedMode(t *testing.T, mode string) (*browser, *sql.DB) {
 	t.Helper()
 	dsn := os.Getenv("DS_TEST_PG_DSN")
 	if dsn == "" {
@@ -127,7 +128,7 @@ func installed(t *testing.T) (*browser, *sql.DB) {
 		t.Fatal(err)
 	}
 	b := &browser{t: t, email: "owner@example.invalid", password: rand.Text() + "#a8B"}
-	review, err := f.Prepare(t.Context(), s, csrf, ref, install.SiteInput{Settings: install.Settings{Name: "test", Mode: "demo", Currency: "CNY", Origin: origin, Timezone: "UTC"}, Email: b.email, Password: b.password, Confirm: b.password})
+	review, err := f.Prepare(t.Context(), s, csrf, ref, install.SiteInput{Settings: install.Settings{Name: "test", Mode: mode, Currency: "CNY", Origin: origin, Timezone: "UTC"}, Email: b.email, Password: b.password, Confirm: b.password})
 	if err != nil || f.Submit(t.Context(), s, csrf, review.RequestID) != nil {
 		t.Fatal("fixture install")
 	}
