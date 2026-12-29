@@ -92,7 +92,7 @@ CREATE SCHEMA ds_panel AUTHORIZATION ds_migration;
 
 ## 本地验证
 
-先构建前端。设置 `DS_TEST_PG_DSN` 指向仅用于测试的回环 PostgreSQL 集群，使用可创建数据库及角色的测试管理员。测试按随机名称创建和移除独立数据库及角色。请通过环境注入连接配置，勿将其写进仓库。未设置时跳过真实数据库用例。可同时提供 `DS_TEST_DB_ADDR`、`DS_TEST_DB_USER`、`DS_TEST_DB_PASSWORD_FILE` 运行第 02 阶段只读探针。
+先构建前端。设置 `DS_TEST_PG_DSN` 指向仅用于测试的回环 PostgreSQL 集群，使用可创建数据库及角色的测试管理员。测试按随机名称创建和移除独立数据库及角色。请通过环境注入连接配置，勿将其写进仓库。未设置时跳过真实数据库用例。可同时提供 `DS_TEST_DB_ADDR`、`DS_TEST_DB_USER`、`DS_TEST_DB_PASSWORD_FILE` 运行第 02 阶段只读探针。若集群启用 TLS，可另设 `DS_TEST_PG_CA_FILE` 和 `DS_TEST_PG_TLS_NAME` 验证私有 CA 与证书名称。
 
 ```sh
 go vet ./...

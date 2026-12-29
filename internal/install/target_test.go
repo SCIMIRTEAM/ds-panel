@@ -70,3 +70,25 @@ func TestLiveValidation(t *testing.T) {
 	run("CREATE TYPE panel.extra AS ENUM ('x')")
 	validate(ErrInput("not_empty"))
 }
+
+func TestLiveCertificate(t *testing.T) {
+	caPath, name := os.Getenv("DS_TEST_PG_CA_FILE"), os.Getenv("DS_TEST_PG_TLS_NAME")
+	if caPath == "" || name == "" {
+		t.Skip("requires a test TLS certificate and host")
+	}
+	_, db := fixture(t)
+	ca, err := os.ReadFile(caPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []*connection{&db.migration, &db.runtime} {
+		c.TLS, c.Host, c.CA = "verify-full", name, string(ca)
+	}
+	if _, err := db.validated(t.Context(), nil); err != nil {
+		t.Fatal("trusted CA refused", err)
+	}
+	db.runtime.Host = "wrong.example.invalid"
+	if _, err := db.validated(t.Context(), nil); err == nil {
+		t.Fatal("accepted mismatched certificate name")
+	}
+}

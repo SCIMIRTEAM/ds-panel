@@ -146,6 +146,9 @@ func (c connection) open() (*pool, error) {
 		if err := pq.RegisterTLSConfig(id, &tls.Config{RootCAs: roots, ServerName: c.Host, MinVersion: tls.VersionTLS12}); err != nil {
 			return nil, ErrInput("bad_tls")
 		}
+		// pq applies SSLRootCert after cloning a registered TLS configuration.
+		// "system" would silently replace the uploaded trust anchors.
+		cfg.SSLRootCert = ""
 		cfg.SSLMode = pq.SSLMode("pqgo-" + id)
 	}
 	connector, err := pq.NewConnectorConfig(cfg)
@@ -257,7 +260,7 @@ func (t target) validated(ctx context.Context, fn func(*sql.Tx, string) error) (
 	var allowed bool
 	err = tx.QueryRowContext(ctx, `SELECT NOT current_setting('transaction_read_only')::boolean AND
  CASE WHEN exists(select from pg_namespace where nspname=$1)
- THEN (SELECT pg_has_role(nspowner,'USAGE') AND has_schema_privilege(oid,'USAGE,CREATE')
+ THEN (SELECT pg_has_role(nspowner,'USAGE') AND has_schema_privilege(oid,'USAGE') AND has_schema_privilege(oid,'CREATE')
        FROM pg_namespace WHERE nspname=$1)
  ELSE has_database_privilege(current_database(),'CREATE') END`, t.runtime.Schema).Scan(&allowed)
 	if err != nil || !allowed {
