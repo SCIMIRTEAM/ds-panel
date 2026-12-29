@@ -1,0 +1,175 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: '1.27'
+  NODE_VERSION: '24'
+
+jobs:
+  go:
+    name: Go vet, test and Windows cross-compile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      # 服务容器无法接收运行时生成的凭据，因此显式启动一次性 PostgreSQL 17，
+      # 口令在 CI 内随机生成并打码，不写入仓库。
+      - name: Start disposable PostgreSQL 17
+        run: |
+          set -euo pipefail
+          pg_password="$(openssl rand -hex 24)"
+          echo "::add-mask::$pg_password"
+          docker run -d --name ds-panel-pg \
+            -e POSTGRES_USER=ds_test \
+            -e POSTGRES_DB=postgres \
+            -e POSTGRES_PASSWORD="$pg_password" \
+            -p 127.0.0.1:5432:5432 \
+            postgres:17
+          for _ in $(seq 1 30); do
+            if docker exec ds-panel-pg pg_isready -h 127.0.0.1 -U ds_test -d postgres >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          docker exec ds-panel-pg pg_isready -h 127.0.0.1 -U ds_test -d postgres
+          echo "DS_TEST_PG_DSN=postgres://ds_test:$pg_password@127.0.0.1:5432/postgres?sslmode=disable" >> "$GITHUB_ENV"
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        # -race 覆盖 go test ./...，与 deploy/README.md 的本地验证一致。
+        run: go test -race ./...
+      - name: Cross-compile for Windows
+        env:
+          GOOS: windows
+          GOARCH: amd64
+        run: go build ./...
+
+  web:
+    name: Frontend build and Playwright tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      # 与 go 任务相同的一次性数据库；前端用例会编译并启动真实服务。
+      - name: Start disposable PostgreSQL 17
+        run: |
+          set -euo pipefail
+          pg_password="$(openssl rand -hex 24)"
+          echo "::add-mask::$pg_password"
+          docker run -d --name ds-panel-pg \
+            -e POSTGRES_USER=ds_test \
+            -e POSTGRES_DB=postgres \
+            -e POSTGRES_PASSWORD="$pg_password" \
+            -p 127.0.0.1:5432:5432 \
+            postgres:17
+          for _ in $(seq 1 30); do
+            if docker exec ds-panel-pg pg_isready -h 127.0.0.1 -U ds_test -d postgres >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          docker exec ds-panel-pg pg_isready -h 127.0.0.1 -U ds_test -d postgres
+          echo "DS_TEST_PG_DSN=postgres://ds_test:$pg_password@127.0.0.1:5432/postgres?sslmode=disable" >> "$GITHUB_ENV"
+      - name: npm ci
+        working-directory: web
+        run: npm ci
+      - name: npm run build
+        working-directory: web
+        run: npm run build
+      - name: Install Playwright Chromium
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      - name: npm test
+        working-directory: web
+        run: npm test
+
+  scripts:
+    name: Shell and PowerShell script checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: bash -n
+        run: |
+          set -euo pipefail
+          for file in scripts/*.sh; do
+            bash -n "$file"
+            echo "bash -n OK: $file"
+          done
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
+      - name: PowerShell syntax parse
+        shell: pwsh
+        run: |
+          $errors = $null
+          $tokens = $null
+          $file = Join-Path $PWD 'scripts/install.ps1'
+          [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($null -ne $errors -and $errors.Count -gt 0) {
+            foreach ($item in $errors) { Write-Error $item.Message }
+            exit 1
+          }
+          Write-Host "PowerShell parse OK: $file"
+      - name: Windows PowerShell 5.1 compatibility guard
+        run: |
+          set -euo pipefail
+          # install.ps1 必须能在 Windows PowerShell 5.1 下运行：
+          # 禁止 PowerShell 7 引入的 && || ?? ?. 以及三元运算符。
+          if grep -nE '&&|\|\||\?\?|\?\.' scripts/install.ps1; then
+            echo "检测到 PowerShell 7 专用语法，Windows PowerShell 5.1 无法解析。" >&2
+            exit 1
+          fi
+          echo "未发现 PowerShell 7 专用语法。"
+
+  licenses:
+    name: Dependency licenses
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Download Go modules
+        run: go mod download
+      - name: Check licenses and generated notices
+        run: ./scripts/check-licenses.sh --check
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # 官方 action，按提交 SHA 固定（对应 v3.0.0）。
+      # 私有仓库或组织账号可能需要提供 GITLEAKS_LICENSE 机密；
+      # 公开仓库无需额外配置。
+      - name: Run gitleaks
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
