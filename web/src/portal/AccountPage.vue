@@ -13,6 +13,7 @@ import Wallet from './Wallet.vue'
 import Orders from './Orders.vue'
 import SpotlightNav, { type Tab } from '../ui/SpotlightNav.vue'
 import Sheet from '../ui/Sheet.vue'
+import Ledger from '../admin/Ledger.vue'
 import Products from '../admin/Products.vue'
 import Users from '../admin/Users.vue'
 import { api, message, refresh, roles, session } from './api'
@@ -72,7 +73,7 @@ watchEffect(() => {
   if (!session.value) return
   const title: Record<string, string> = {
     '/login': '登录', '/register': '注册', '/recover': '找回密码',
-    '/admin/products': '商品管理', '/shop': '商城', '/wallet': '我的钱包', '/orders': '我的订单', '/admin/orders': '订单管理',
+    '/admin/ledger': '账本与对账', '/admin/products': '商品管理', '/shop': '商城', '/wallet': '我的钱包', '/orders': '我的订单', '/admin/orders': '订单管理',
     '/home': '站点概览', '/account': '个人中心', '/admin': '管理后台',
   }
   document.title = title[path.value] + ' · ' + session.value.site
@@ -122,12 +123,15 @@ onMounted(load)
             :aria-current="path === '/admin/products' ? 'page' : undefined">商品管理</a>
           <a v-if="session.account.permissions.includes('order.summary')" href="/admin/orders"
             :aria-current="path === '/admin/orders' ? 'page' : undefined">订单管理</a>
+          <a v-if="session.account.permissions.includes('ledger.reconcile')" href="/admin/ledger"
+            :aria-current="path === '/admin/ledger' ? 'page' : undefined">账本与对账</a>
           <a v-if="session.account.permissions.includes('users.read')" href="/admin"
             :aria-current="path === '/admin' ? 'page' : undefined">管理后台</a>
         </div>
         <PillButton variant="secondary" icon="power" :loading="busy" @click="logout">退出登录</PillButton>
       </nav>
       <div class="workspace stack">
+        <Ledger v-if="path === '/admin/ledger'" />
         <Products v-if="path === '/admin/products'" />
         <Wallet v-if="path === '/wallet'" />
         <Shop v-if="path === '/shop'" />
