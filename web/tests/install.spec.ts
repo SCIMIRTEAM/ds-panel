@@ -189,7 +189,13 @@ for (const source of ['bundled', 'external']) {
         await checkColors(page)
         for (const width of [360, 390, 768, 1440]) {
           await page.setViewportSize({ width, height: 840 })
-          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+          for (const size of ['200%', '100%']) {
+            const fits = await page.evaluate(fontSize => {
+              document.documentElement.style.fontSize = fontSize
+              return document.documentElement.scrollWidth <= innerWidth
+            }, size)
+            expect(fits, String(width) + 'px at ' + size).toBe(true)
+          }
         }
       }
       try {
@@ -298,6 +304,8 @@ for (const source of ['bundled', 'external']) {
         rmSync(join(app.cwd, 'data', 'state', 'install.lock'))
         expect((await page.goto(app.origin))?.status()).toBe(503)
         await expect(page.locator('body')).toContainText('DS-I301')
+        await expect(page.getByRole('heading', { name: '站点维护' })).toBeVisible()
+        await checkView()
       } finally {
         await app.stop()
       }

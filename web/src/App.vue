@@ -18,6 +18,8 @@ import StatusBadge from './ui/StatusBadge.vue'
 import SpotlightNav, { tabs, type Tab } from './ui/SpotlightNav.vue'
 import Wordmark from './ui/Wordmark.vue'
 
+const diagnostic = document.documentElement.dataset.diagnostic
+if (diagnostic) document.title = '站点维护 · DS-Panel'
 const installing = ['/install', '/install/'].includes(location.pathname)
 const account = ['/login', '/home'].includes(location.pathname)
 const tab = ref<Tab>('overview')
@@ -58,11 +60,21 @@ function showTickets() {
     <header class="app-bar">
       <div class="identity row">
         <Wordmark />
-        <span>{{ installing ? '站点安装' : account ? '站点管理' : '视觉基线' }}</span>
+        <span>{{ diagnostic ? '站点维护' : installing ? '站点安装' : account ? '站点管理' : '视觉基线' }}</span>
       </div>
       <Segments v-model="mode" class="themes" label="外观模式" :options="modes" />
     </header>
-    <InstallWizard v-if="installing" />
+    <main v-if="diagnostic" class="maintenance stack">
+      <h1>站点维护</h1>
+      <Card>
+        <template #title><Icon name="alert" module />安装状态需要核对</template>
+        <p class="secondary">诊断编号 {{ diagnostic }}</p>
+        <p v-if="diagnostic === 'DS-I305'">目标数据库已有数据，安装已停止。请由本机操作者核对目标及备份。</p>
+        <p v-else>请由本机操作者核对站点密钥、数据库连接和安装标记。如安装中断，请先检查待完成批次。</p>
+        <a href="/">重新检查站点</a>
+      </Card>
+    </main>
+    <InstallWizard v-else-if="installing" />
     <AccountPage v-else-if="account" />
     <main v-else class="stack">
       <div class="page-heading row">
@@ -120,9 +132,9 @@ function showTickets() {
       </Card>
     </main>
   </div>
-  <SpotlightNav v-if="!installing && !account" :model-value="tab" :unread="counts[count]" @update:model-value="navigate" />
+  <SpotlightNav v-if="!diagnostic && !installing && !account" :model-value="tab" :unread="counts[count]" @update:model-value="navigate" />
 
-  <Sheet v-if="!installing && !account" v-model="settings" title="演示设置">
+  <Sheet v-if="!diagnostic && !installing && !account" v-model="settings" title="演示设置">
     <p class="secondary">概览使用本地示例数据。切换显示状态不会发起请求。</p>
     <h3>概览数据</h3>
     <Segments v-model="data" label="概览数据" :options="[
@@ -136,6 +148,8 @@ function showTickets() {
 </template>
 
 <style scoped>
+.maintenance { width: min(100%, 560px); margin: clamp(16px, 10vh, 120px) auto 0 }
+.maintenance a { color: var(--link); display: flex; align-items: center; min-height: var(--touch) }
 .screen {
   max-width: 1240px;
   margin-inline: auto;

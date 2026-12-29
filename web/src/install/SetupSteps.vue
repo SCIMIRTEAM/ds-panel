@@ -24,6 +24,10 @@ let databaseId = ''
 const busy = ref(false)
 const error = ref('')
 const title = ref<HTMLElement>()
+const errorField = ref('')
+const fields: Record<string, string> = {
+  bad_name: 'name', bad_email: 'email', bad_origin: 'origin', bad_timezone: 'timezone', bad_password: 'confirm',
+}
 const sources = [{ value: 'bundled', label: '随包数据库' }, { value: 'external', label: '外部数据库' }]
 const modes = [{ value: 'demo', label: '演示' }, { value: 'production', label: '正式' }]
 const tls = [{ value: 'verify-full', label: '验证证书与主机' }, { value: 'disable', label: '关闭（仅回环）' }]
@@ -75,7 +79,7 @@ function back() {
 async function advance() {
   if (busy.value) return
   busy.value = true
-  error.value = ''
+  errorField.value = error.value = ''
   try {
     if (step.value === 3) {
       const file = ca.value?.files?.[0]
@@ -95,6 +99,7 @@ async function advance() {
     step.value++
     await focusStep()
   } catch (err) {
+    errorField.value = err instanceof InstallError ? fields[err.message] || '' : ''
     error.value = (err instanceof InstallError && errors[err.message]) || '未能确认结果。请从站点首页检查安装状态。'
   } finally {
     database.migrationPassword = database.runtimePassword = site.password = site.confirm = ''
@@ -139,10 +144,10 @@ async function advance() {
         <template #title><Icon name="sliders" module /><span ref="title" tabindex="-1">站点设置</span></template>
         <Segments v-model="site.mode" label="环境模式" :options="modes" />
         <p class="secondary">演示和正式站点各用独立数据库与根密钥。安装后无法切换环境。</p>
-        <Field v-model="site.name" label="站点名称" maxlength="80" required />
-        <Field v-model="site.origin" label="规范站点地址" required />
+        <Field v-model="site.name" :error="errorField === 'name' ? error : undefined" label="站点名称" maxlength="80" required />
+        <Field v-model="site.origin" :error="errorField === 'origin' ? error : undefined" label="规范站点地址" required />
         <div class="pair">
-          <Field v-model.trim="site.timezone" label="展示时区" required />
+          <Field v-model.trim="site.timezone" :error="errorField === 'timezone' ? error : undefined" label="展示时区" required />
           <label class="currency">结算币种
             <select v-model="site.currency">
               <option v-for="item in ['CNY', 'USD', 'EUR', 'HKD', 'JPY', 'KRW', 'SGD', 'GBP', 'TWD']" :key="item">{{ item }}</option>
@@ -152,11 +157,11 @@ async function advance() {
       </Card>
       <Card :entrance="1">
         <template #title><Icon name="user" module />首位管理员</template>
-        <Field v-model.trim="site.email" label="管理员邮箱" autocomplete="username" inputmode="email" required />
+        <Field v-model.trim="site.email" :error="errorField === 'email' ? error : undefined" label="管理员邮箱" autocomplete="username" inputmode="email" required />
         <p class="secondary">密码至少 12 位，含大写、小写、数字和符号中的三类，至少 6 个不同字符。</p>
         <div class="pair">
           <Field v-model="site.password" type="password" label="管理员密码" autocomplete="new-password" required />
-          <Field v-model="site.confirm" type="password" label="确认密码" autocomplete="new-password" required />
+          <Field v-model="site.confirm" :error="errorField === 'confirm' ? error : undefined" type="password" label="确认密码" autocomplete="new-password" required />
         </div>
       </Card>
     </template>
@@ -173,7 +178,7 @@ async function advance() {
         </dl>
       </Card>
     </template>
-    <p v-if="error" role="alert">{{ error }} <a v-if="step === 5" href="/">查看首页</a></p>
+    <p v-if="error && !errorField" role="alert">{{ error }} <a v-if="step === 5" href="/">查看首页</a></p>
     <div class="actions row">
       <PillButton variant="secondary" :disabled="busy" @click="back">上一步</PillButton>
       <PillButton type="submit" :icon="step === 5 ? 'check' : 'arrow'" size="large" :loading="busy"

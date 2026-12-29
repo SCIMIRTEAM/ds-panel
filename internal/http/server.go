@@ -2,6 +2,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"io/fs"
 	"log"
@@ -74,6 +75,16 @@ func New(c Config) http.Handler {
 				return
 			}
 			if err != nil {
+				if r.Method == "GET" && !strings.HasPrefix(path, "/api/") && strings.Contains(r.Header.Get("Accept"), "text/html") {
+					diagnostic := "DS-I301"
+					if err == install.ErrOccupied {
+						diagnostic = "DS-I305"
+					}
+					w.Header().Set("Content-Type", "text/html; charset=utf-8")
+					w.WriteHeader(http.StatusServiceUnavailable)
+					w.Write(bytes.Replace(index, []byte("<html "), []byte(`<html data-diagnostic="`+diagnostic+`" `), 1))
+					return
+				}
 				installFailure(w, err)
 				return
 			}
