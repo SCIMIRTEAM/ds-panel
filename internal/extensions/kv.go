@@ -40,7 +40,7 @@ func (k PGKVStore) Put(ctx context.Context, pluginID, key string, val []byte, ma
 	var exists bool
 	err = tx.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(octet_length(value)),0),
  coalesce(max(CASE WHEN key=$2 THEN octet_length(value) END),0),
- bool_or(key=$2)
+ coalesce(bool_or(key=$2),false)
  FROM plugin_kv WHERE plugin_id=$1`, pluginID, key).Scan(&count, &totalBytes, &existingBytes, &exists)
 	if err != nil {
 		return err
