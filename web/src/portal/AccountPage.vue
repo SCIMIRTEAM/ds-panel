@@ -136,7 +136,7 @@ onMounted(load)
           <a href="/tickets" :aria-current="path === '/tickets' ? 'page' : undefined">我的工单</a>
           <a href="/account" :aria-current="path === '/account' ? 'page' : undefined">个人中心</a>
           <a v-if="session.account.permissions.includes('overview.read')" href="/admin/overview"
-            :aria-current="path === '/admin/overview' ? 'page' : undefined">管理概览</a>
+            :aria-current="path === '/admin/overview' ? 'page' : undefined">运营总览</a>
           <a v-if="session.account.permissions.includes('ticket.reply') || session.account.permissions.includes('ticket.manage')" href="/admin/tickets"
             :aria-current="path === '/admin/tickets' ? 'page' : undefined">客服工单</a>
           <a v-if="session.account.permissions.includes('content.manage')" href="/admin/announcements"

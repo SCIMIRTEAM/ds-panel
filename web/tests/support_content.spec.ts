@@ -250,7 +250,7 @@ test('service tickets · attachment upload/download, internal note isolation, su
     // Support staff opens Admin Overview -> clicks into Support Queue -> assigns, adds internal note + attachment, sends public reply.
     const staffPage = await staffCtx.newPage()
     await loginAs(staffPage, app.origin, 'staff@example.invalid', userPwd)
-    await staffPage.getByRole('link', { name: '管理概览', exact: true }).click()
+    await staffPage.getByRole('link', { name: '运营总览', exact: true }).click()
     await expect(staffPage.getByRole('heading', { name: '管理概览' })).toBeVisible()
     await expect(staffPage.getByText('待处理工单')).toBeVisible()
     await staffPage.getByRole('link', { name: '查看待受理队列' }).click()
@@ -375,7 +375,7 @@ test('announcements & admin overview · audience isolation, pinned ordering, wit
     expect(schedRes).toBe(200)
 
     // 2. Verify Admin Overview shows real aggregated metrics in both light & dark themes.
-    await page.getByRole('link', { name: '管理概览', exact: true }).click()
+    await page.getByRole('link', { name: '运营总览', exact: true }).click()
     await expect(page.getByRole('heading', { name: '管理概览' })).toBeVisible()
     await expect(page.getByText('当前有效公告')).toBeVisible()
     await expect(page.getByText('其中公开受众（含访客）')).toBeVisible()
