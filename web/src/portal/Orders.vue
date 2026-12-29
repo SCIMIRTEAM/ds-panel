@@ -22,8 +22,12 @@ const has = (perm: string) => session.value?.account.permissions.includes(perm)
 const canCancel = computed(() => !props.admin || has('orders.cancel'))
 const list = ref<Order[]>()
 const status = ref('')
+const delivery = ref('')
 const user = ref('')
 const orderNo = ref('')
+const providerTxn = ref('')
+const sortKey = ref('created_at')
+const direction = ref('desc')
 const offset = ref(0)
 const current = ref<Order>()
 const open = ref(false)
@@ -98,9 +102,11 @@ async function load(start = 0) {
   if (busy.value) return
   busy.value = true
   failure.value = ''
-  const q = new URLSearchParams({ status: status.value, offset: String(start) })
+  const q = new URLSearchParams({ status: status.value, offset: String(start), sort: sortKey.value, direction: direction.value })
+  if (delivery.value) q.set('delivery', delivery.value)
   if (user.value) q.set('user', user.value.trim())
   if (orderNo.value) q.set('orderNo', orderNo.value.trim())
+  if (providerTxn.value) q.set('providerTxn', providerTxn.value.trim())
   try {
     list.value = (await api<{ orders: Order[] }>(path + '?' + q)).orders
     offset.value = start
@@ -132,6 +138,12 @@ async function change(action: 'cancel' | 'pay' | 'balance' | 'refund') {
   if (!error.value) await load(offset.value)
 }
 onMounted(async () => {
+  if (props.admin && location.hash) {
+    const params = new URLSearchParams(location.hash.slice(1))
+    if (params.get('status')) status.value = params.get('status') ?? ''
+    if (params.get('delivery')) delivery.value = params.get('delivery') ?? ''
+    history.replaceState(null, '', location.pathname)
+  }
   await load()
   if (!props.admin && location.hash) {
     const order = list.value?.find(o => o.id === location.hash.slice(1))
@@ -149,10 +161,29 @@ onMounted(async () => {
   <form class="order-filters" @submit.prevent="load()">
     <Field v-if="admin" v-model="orderNo" label="订单号" />
     <Field v-if="admin && has('orders.read')" v-model="user" label="用户编号" />
+    <Field v-if="admin && has('orders.read')" v-model="providerTxn" label="支付交易号" />
     <label class="stack">订单状态
       <select v-model="status">
         <option value="">全部状态</option>
         <option v-for="(label, key) in states" :key="key" :value="key">{{ label }}</option>
+      </select>
+    </label>
+    <label v-if="admin" class="stack">交付状态
+      <select v-model="delivery">
+        <option value="">全部交付态</option>
+        <option v-for="(label, key) in deliveryStates" :key="key" :value="key">{{ label }}</option>
+      </select>
+    </label>
+    <label v-if="admin" class="stack">排序
+      <select v-model="sortKey">
+        <option value="created_at">按创建时间</option>
+        <option value="amount_minor">按金额</option>
+      </select>
+    </label>
+    <label v-if="admin" class="stack">方向
+      <select v-model="direction">
+        <option value="desc">降序</option>
+        <option value="asc">升序</option>
       </select>
     </label>
     <PillButton type="submit" variant="secondary" :disabled="busy">筛选订单</PillButton>
@@ -235,6 +266,7 @@ onMounted(async () => {
         <PillButton v-if="canCancel" variant="outline" :disabled="busy" @click="confirm = 'cancel'; error = ''">取消未付订单</PillButton>
       </template>
       <PillButton v-else-if="canRefund" variant="outline" @click="confirm = 'refund'; error = ''">整单冲正</PillButton>
+      <a v-if="!admin && !confirm" :href="'/tickets#order=' + current.id">就本订单提交工单</a>
 
       <div v-if="!confirm && (orderPayments.length || orderRefunds.length)" class="stack detail">
         <h3>支付与退款时间线</h3>

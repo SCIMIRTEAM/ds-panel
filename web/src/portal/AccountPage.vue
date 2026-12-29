@@ -13,8 +13,11 @@ import Wallet from './Wallet.vue'
 import Orders from './Orders.vue'
 import DemoCheckout from './DemoCheckout.vue'
 import PortalServices from './Services.vue'
+import PortalTickets from './Tickets.vue'
 import SpotlightNav, { type Tab } from '../ui/SpotlightNav.vue'
-import Sheet from '../ui/Sheet.vue'
+import AdminAnnouncements from '../admin/Announcements.vue'
+import AdminOverview from '../admin/Overview.vue'
+import AdminTickets from '../admin/Tickets.vue'
 import Ledger from '../admin/Ledger.vue'
 import Payments from '../admin/Payments.vue'
 import Products from '../admin/Products.vue'
@@ -22,18 +25,20 @@ import AdminServices from '../admin/Services.vue'
 import Upstreams from '../admin/Upstreams.vue'
 import Plugins from '../admin/Plugins.vue'
 import Users from '../admin/Users.vue'
-import { api, message, refresh, roles, session } from './api'
+import { api, date, message, refresh, roles, session } from './api'
+import type { Announcement } from './support'
 
 const path = ref(location.pathname)
 const admin = location.pathname.startsWith('/admin')
-const placeholder = ref(false)
-const moduleName = ref('')
+const announcements = ref<Announcement[]>([])
 const active = computed<Tab>(() => {
   if (path.value.startsWith('/checkout/demo/')) return 'shop'
   switch (path.value) {
     case '/services': case '/admin/products': case '/admin/services': case '/admin/upstreams': return 'server'
     case '/orders': case '/shop': case '/admin/orders': case '/admin/payments': return 'shop'
-    case '/wallet': case '/account': case '/admin': case '/admin/plugins': return 'user'
+    case '/tickets': case '/admin/tickets': return 'ticket'
+    case '/wallet': case '/account': case '/admin': case '/admin/plugins': case '/admin/announcements': case '/admin/ledger': return 'user'
+    case '/admin/overview': return 'overview'
     default: return 'overview'
   }
 })
@@ -48,20 +53,18 @@ function navigate(tab: Tab) {
   if (admin) {
     const can = (p: string) => session.value?.account.permissions.includes(p)
     const dest = {
-      overview: '/home', shop: '/admin/orders', server: can('delivery.read') ? '/admin/services' : can('catalog.manage') ? '/admin/products' : '',
-      ticket: '', user: can('users.read') ? '/admin' : '/account',
+      overview: can('overview.read') ? '/admin/overview' : '/home',
+      shop: '/admin/orders',
+      server: can('delivery.read') ? '/admin/services' : can('catalog.manage') ? '/admin/products' : '',
+      ticket: can('ticket.reply') || can('ticket.manage') ? '/admin/tickets' : '',
+      user: can('users.read') ? '/admin' : '/account',
     }[tab]
     if (dest) {
       if (path.value !== dest) location.assign(dest)
       return
     }
   }
-  if (tab === 'ticket') {
-    moduleName.value = '工单'
-    placeholder.value = true
-    return
-  }
-  const url = { overview: '/home', server: '/services', user: '/account', shop: '/shop' }[tab]
+  const url = { overview: '/home', server: '/services', user: '/account', shop: '/shop', ticket: '/tickets' }[tab]
   if (path.value !== url) {
     history.pushState(null, '', url)
     show(url)
@@ -74,14 +77,17 @@ async function load() {
   error.value = ''
   try {
     await refresh()
+    if (session.value?.account.id && path.value === '/home') {
+      announcements.value = (await api<{ announcements: Announcement[] }>('announcements')).announcements
+    }
   } catch (err) { error.value = message(err) }
 }
 watchEffect(() => {
   if (!session.value) return
   const title: Record<string, string> = {
     '/login': '登录', '/register': '注册', '/recover': '找回密码',
-    '/admin/ledger': '账本与对账', '/admin/payments': '支付与退款查账', '/admin/products': '商品管理', '/admin/upstreams': '上游账号管理', '/admin/services': '实例与上游处置', '/admin/plugins': '插件宿主管理',
-    '/shop': '商城', '/wallet': '我的钱包', '/orders': '我的订单', '/services': '我的服务器', '/admin/orders': '订单管理',
+    '/admin/overview': '管理概览', '/admin/ledger': '账本与对账', '/admin/payments': '支付与退款查账', '/admin/products': '商品管理', '/admin/upstreams': '上游账号管理', '/admin/services': '实例与上游处置', '/admin/plugins': '插件宿主管理', '/admin/tickets': '客服工单队列', '/admin/announcements': '公告管理',
+    '/shop': '商城', '/wallet': '我的钱包', '/orders': '我的订单', '/services': '我的服务器', '/tickets': '我的工单', '/admin/orders': '订单管理',
     '/home': '站点概览', '/account': '个人中心', '/admin': '管理后台',
   }
   document.title = (path.value.startsWith('/checkout/demo/') ? '演示收银台' : title[path.value]) + ' · ' + session.value.site
@@ -113,7 +119,7 @@ onMounted(load)
 </script>
 
 <template>
-  <main class="account stack" :class="{ narrow: !session?.account.id, backoffice: admin && !!session?.account.id, wide: admin || active === 'shop' || active === 'server' }">
+  <main class="account stack" :class="{ narrow: !session?.account.id, backoffice: admin && !!session?.account.id, wide: admin || active === 'shop' || active === 'server' || active === 'ticket' }">
     <Card v-if="!session">
       <LoadState v-if="!error" state="loading" />
       <PillButton v-else icon="refresh" @click="load">重新加载</PillButton>
@@ -127,7 +133,14 @@ onMounted(load)
           <a href="/shop" :aria-current="path === '/shop' ? 'page' : undefined">商城</a>
           <a href="/wallet" :aria-current="path === '/wallet' ? 'page' : undefined">我的钱包</a>
           <a href="/orders" :aria-current="path === '/orders' ? 'page' : undefined">我的订单</a>
+          <a href="/tickets" :aria-current="path === '/tickets' ? 'page' : undefined">我的工单</a>
           <a href="/account" :aria-current="path === '/account' ? 'page' : undefined">个人中心</a>
+          <a v-if="session.account.permissions.includes('overview.read')" href="/admin/overview"
+            :aria-current="path === '/admin/overview' ? 'page' : undefined">管理概览</a>
+          <a v-if="session.account.permissions.includes('ticket.reply') || session.account.permissions.includes('ticket.manage')" href="/admin/tickets"
+            :aria-current="path === '/admin/tickets' ? 'page' : undefined">客服工单</a>
+          <a v-if="session.account.permissions.includes('content.manage')" href="/admin/announcements"
+            :aria-current="path === '/admin/announcements' ? 'page' : undefined">公告管理</a>
           <a v-if="session.account.permissions.includes('catalog.manage')" href="/admin/products"
             :aria-current="path === '/admin/products' ? 'page' : undefined">商品管理</a>
           <a v-if="session.account.permissions.includes('catalog.manage')" href="/admin/upstreams"
@@ -148,6 +161,9 @@ onMounted(load)
         <PillButton variant="secondary" icon="power" :loading="busy" @click="logout">退出登录</PillButton>
       </nav>
       <div class="workspace stack">
+        <AdminOverview v-if="path === '/admin/overview'" />
+        <AdminTickets v-if="path === '/admin/tickets'" />
+        <AdminAnnouncements v-if="path === '/admin/announcements'" />
         <Ledger v-if="path === '/admin/ledger'" />
         <Payments v-if="path === '/admin/payments'" />
         <Products v-if="path === '/admin/products'" />
@@ -155,14 +171,12 @@ onMounted(load)
         <Plugins v-if="path === '/admin/plugins'" />
         <AdminServices v-if="path === '/admin/services'" />
         <PortalServices v-if="path === '/services'" />
+        <PortalTickets v-if="path === '/tickets'" />
         <Wallet v-if="path === '/wallet'" />
         <Shop v-if="path === '/shop'" />
         <DemoCheckout v-if="path.startsWith('/checkout/demo/')" />
         <Orders v-if="path === '/orders' || path === '/admin/orders'" :admin="admin" />
         <SpotlightNav class="portal-nav" :backoffice="admin" :model-value="active" @update:model-value="navigate" />
-        <Sheet v-model="placeholder" :title="moduleName">
-          <LoadState state="empty" :title="moduleName + '暂未开放'" description="当前可在商城选择商品，或在我的订单中核对未付订单。" />
-        </Sheet>
         <SecurityCenter v-if="path === '/account'" />
         <Users v-if="path === '/admin'" />
         <template v-if="path === '/home'">
@@ -175,17 +189,35 @@ onMounted(load)
             <p>{{ session.account.name || session.account.email }}</p>
             <span>{{ session.account.roles.map(role => roles[role]).join(' · ') }}</span>
           </Card>
-          <Card v-if="session.account.permissions.includes('users.read')" :entrance="1">
+          <Card v-if="announcements.length" :entrance="1">
+            <template #title><Icon name="inbox" module />最新公告</template>
+            <div class="stack">
+              <article v-for="a in announcements" :key="a.id" class="stack detail">
+                <div class="row spread">
+                  <strong>{{ a.title }}</strong>
+                  <div class="row">
+                    <StatusBadge v-if="a.pinned" status="checking" label="置顶" />
+                    <StatusBadge status="suspended" :label="a.audience === 'public' ? '公开' : '登录用户'" />
+                  </div>
+                </div>
+                <p class="plain-text small secondary">{{ a.body }}</p>
+                <span v-if="a.publishAt" class="small secondary">{{ date(a.publishAt) }}</span>
+              </article>
+            </div>
+          </Card>
+          <Card v-if="session.account.permissions.includes('overview.read')" :entrance="2">
             <template #title><Icon name="monitor" module />可用性检查</template>
-            <div class="row">
+            <div class="row wrap">
               <StatusBadge status="normal" label="已安装" />
-              <StatusBadge status="unpaid" label="支付未配置" />
+              <StatusBadge :status="session.paymentConfigured ? 'normal' : 'unpaid'"
+                :label="session.paymentConfigured ? '支付已配置' : '支付未配置'" />
               <StatusBadge :status="session.upstreamConfigured ? 'normal' : 'unpaid'"
                 :label="session.upstreamConfigured ? '上游已配置' : '上游未配置'" />
             </div>
-            <p class="secondary">{{ session.upstreamConfigured ? '已启用上游适配器，可在实例管理中查看交付与同步状态。' : '尚未接入外部收款或交付服务。' }}</p>
+            <p class="secondary">{{ session.upstreamConfigured ? '已启用上游适配器，可在管理概览与实例管理中查看交付与同步状态。' : '尚未接入外部收款或交付服务。' }}</p>
+            <a href="/admin/overview">进入管理概览</a>
           </Card>
-          <Card :entrance="2">
+          <Card :entrance="3">
             <template #title><Icon name="user" module />账号安全</template>
             <h3>{{ session.account.mfa ? '已绑定多因素认证' : '绑定多因素认证（MFA）' }}</h3>
             <p class="secondary">使用验证器保护登录，并离线保存一次性恢复码。</p>
@@ -213,6 +245,7 @@ onMounted(load)
 .account .detail { border-top: var(--line) solid var(--divider); padding-top: var(--space-md) }
 .trade .small, .account .small { font: var(--body-small) }
 .trade .mono, .account .mono { font: var(--code); overflow-wrap: anywhere }
+.account .plain-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 }
 .commerce-grid { display: grid; gap: var(--space-md); grid-template-columns: minmax(0, 1fr) }
 .commerce-grid .row > *, .trade .row > * { min-width: 0; max-width: 100% }
 .trade label { font: var(--label) }

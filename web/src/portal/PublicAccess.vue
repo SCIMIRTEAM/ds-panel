@@ -1,11 +1,20 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import Card from '../ui/Card.vue'
 import Field from '../ui/Field.vue'
+import Icon from '../ui/Icon.vue'
 import PillButton from '../ui/PillButton.vue'
-import { api, message, passwordHint, type State } from './api'
+import StatusBadge from '../ui/StatusBadge.vue'
+import { api, date, message, passwordHint, type State } from './api'
+import type { Announcement } from './support'
 
 const props = defineProps<{ state: State }>()
+const announcements = ref<Announcement[]>([])
+onMounted(async () => {
+  try {
+    announcements.value = (await api<{ announcements: Announcement[] }>('announcements')).announcements
+  } catch { /* non-blocking public announcements */ }
+})
 const register = location.pathname === '/register'
 const recover = location.pathname === '/recover'
 const challenge = ref(!register && !recover && props.state.challenge)
@@ -91,4 +100,21 @@ async function submit() {
       </template>
     </div>
   </Card>
+  <Card v-if="announcements.length" :entrance="2">
+    <template #title><Icon name="inbox" module />公开公告</template>
+    <div class="stack">
+      <article v-for="a in announcements" :key="a.id" class="stack detail">
+        <div class="row spread">
+          <strong>{{ a.title }}</strong>
+          <StatusBadge v-if="a.pinned" status="checking" label="置顶" />
+        </div>
+        <p class="plain-text small secondary">{{ a.body }}</p>
+        <span v-if="a.publishAt" class="small secondary">{{ date(a.publishAt) }}</span>
+      </article>
+    </div>
+  </Card>
 </template>
+
+<style scoped>
+.plain-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 }
+</style>

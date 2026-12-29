@@ -328,6 +328,7 @@ onMounted(() => load())
           <PillButton v-if="current.remoteId" variant="secondary" icon="refresh" :disabled="busy" @click="triggerSync(current)">手动刷新</PillButton>
           <PillButton v-if="current.status !== 'terminating' && current.status !== 'provisioning'"
             variant="outline" icon="power" :disabled="busy" @click="begin('terminate')">申请终止</PillButton>
+          <a :href="'/tickets#service=' + current.id">提交工单</a>
         </div>
         <details v-if="current.operations?.length" class="detail">
           <summary>操作记录与时间线（{{ current.operations.length }}）</summary>

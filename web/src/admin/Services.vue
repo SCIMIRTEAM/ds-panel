@@ -174,7 +174,17 @@ async function runIntervention() {
   if (!error.value) await load()
 }
 
-onMounted(load)
+onMounted(() => {
+  if (location.hash) {
+    const params = new URLSearchParams(location.hash.slice(1))
+    const t = params.get('tab')
+    if (t === 'manual' || t === 'queue' || (t === 'instances' && has('delivery.read'))) {
+      tab.value = t
+    }
+    history.replaceState(null, '', location.pathname)
+  }
+  void load()
+})
 </script>
 
 <template>

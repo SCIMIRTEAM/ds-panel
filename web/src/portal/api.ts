@@ -98,6 +98,15 @@ const messages: Record<string, string> = {
   endpoint_unauthorized: '所选出站端点未授权，请先由站点所有者登记授权端点。',
   endpoint_disabled: '所选出站端点已停用，无法绑定或发起请求。',
   evidence_mismatch: '实时远端状态与结案结论不符，禁止无证据伪造成功或违背实况结案。',
+  invalid_ticket: '请核对工单主题、正文、分类或关联对象。',
+  ticket_target_forbidden: '只能关联属于本人账号的实例或订单。',
+  ticket_conflict: '工单状态或版本已变更，请刷新后核对。',
+  ticket_closed: '工单已关闭，无法继续发送公开回复或上传附件。',
+  invalid_attachment: '附件为空、格式不受支持或包含危险内容（已拒绝脚本、HTML、SVG 及可执行文件）。',
+  attachment_too_large: '单个附件不能超过 5 MiB。',
+  attachment_limit_exceeded: '附件数量已达单条消息（5 个）或单工单（20 个）上限。',
+  invalid_announcement: '请核对公告标题、正文、受众以及发布/到期时间（到期时间须晚于发布时间）。',
+  announcement_conflict: '公告状态或版本已变更，请刷新后核对。',
 }
 export class ApiError extends Error {
   data: Record<string, unknown>
@@ -126,6 +135,25 @@ export async function api<T = void>(path: string, body?: object, key?: string): 
     if (value.error === 'reauth_required' && session.value) session.value.account.recent = false
     if (value.error === 'session_required') location.replace('/login')
     throw new ApiError(value.error, value)
+  }
+  if (value.csrf && session.value) session.value.csrf = value.csrf
+  return value
+}
+export async function uploadAttachment<T = void>(path: string, ticketId: string, messageId: string, file: File): Promise<T> {
+  const form = new FormData()
+  form.append('ticketId', ticketId)
+  form.append('messageId', messageId)
+  form.append('file', file)
+  const response = await fetch('/api/v1/' + path, {
+    method: 'POST',
+    cache: 'no-store', mode: 'same-origin', redirect: 'error',
+    headers: { 'X-CSRF-Token': session.value?.csrf ?? '' },
+    body: form,
+  })
+  const value = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    if (value.error === 'session_required') location.replace('/login')
+    throw new ApiError(value.error || 'request_failed', value)
   }
   if (value.csrf && session.value) session.value.csrf = value.csrf
   return value
