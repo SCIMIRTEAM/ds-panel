@@ -321,14 +321,13 @@ func (s Store) ListUserTickets(ctx context.Context, actor access.Account, f Queu
 	args = append(args, f.Offset)
 	query := `SELECT t.id::text,t.ticket_no,
  coalesce(t.order_id::text,''),coalesce(o.order_no,''),
- coalesce(t.service_id::text,''),coalesce(sv.service_no,''),coalesce(oi.snapshot->>'productName',''),
+ coalesce(t.service_id::text,''),coalesce(sv.service_no,''),coalesce(sv.name,''),
  coalesce(t.assignee_id::text,''),coalesce(nullif(a.display_name,''),coalesce(a.email_norm,'')),
  t.category,t.priority,t.subject,t.state,t.closed_at,t.last_public_message_at,t.last_public_message_at,
  t.version,t.created_at,t.updated_at
  FROM tickets t
  LEFT JOIN orders o ON o.id=t.order_id
  LEFT JOIN services sv ON sv.id=t.service_id
- LEFT JOIN order_items oi ON oi.id=sv.origin_item_id
  LEFT JOIN users a ON a.id=t.assignee_id
  WHERE ` + strings.Join(conds, " AND ") + `
  ORDER BY ` + orderBy + ` LIMIT 30 OFFSET ` + fmt.Sprintf("$%d", len(args))
@@ -386,14 +385,13 @@ func (s Store) GetUserTicket(ctx context.Context, actor access.Account, ticketID
 	var lastPub, created, updated time.Time
 	err := s.DB.QueryRowContext(ctx, `SELECT t.id::text,t.ticket_no,t.user_id::text,
  coalesce(t.order_id::text,''),coalesce(o.order_no,''),
- coalesce(t.service_id::text,''),coalesce(sv.service_no,''),coalesce(oi.snapshot->>'productName',''),
+ coalesce(t.service_id::text,''),coalesce(sv.service_no,''),coalesce(sv.name,''),
  coalesce(t.assignee_id::text,''),
  t.category,t.priority,t.subject,t.state,t.closed_at,t.last_public_message_at,
  t.version,t.created_at,t.updated_at
  FROM tickets t
  LEFT JOIN orders o ON o.id=t.order_id
  LEFT JOIN services sv ON sv.id=t.service_id
- LEFT JOIN order_items oi ON oi.id=sv.origin_item_id
  WHERE t.id=$1`, ticketID).Scan(
 		&t.ID, &t.TicketNo, &ownerID,
 		&t.OrderID, &t.OrderNo,
@@ -470,7 +468,7 @@ func (s Store) ListAdminTickets(ctx context.Context, actor access.Account, f Que
 	args = append(args, f.Offset)
 	query := `SELECT t.id::text,t.ticket_no,t.user_id::text,u.email_norm,coalesce(u.display_name,''),
  coalesce(t.order_id::text,''),coalesce(o.order_no,''),
- coalesce(t.service_id::text,''),coalesce(sv.service_no,''),coalesce(oi.snapshot->>'productName',''),
+ coalesce(t.service_id::text,''),coalesce(sv.service_no,''),coalesce(sv.name,''),
  coalesce(t.assignee_id::text,''),coalesce(nullif(a.display_name,''),coalesce(a.email_norm,'')),
  t.category,t.priority,t.subject,t.state,t.closed_at,t.last_message_at,t.last_public_message_at,
  t.version,t.created_at,t.updated_at
@@ -478,7 +476,6 @@ func (s Store) ListAdminTickets(ctx context.Context, actor access.Account, f Que
  JOIN users u ON u.id=t.user_id
  LEFT JOIN orders o ON o.id=t.order_id
  LEFT JOIN services sv ON sv.id=t.service_id
- LEFT JOIN order_items oi ON oi.id=sv.origin_item_id
  LEFT JOIN users a ON a.id=t.assignee_id
  WHERE ` + strings.Join(conds, " AND ") + `
  ORDER BY ` + orderBy + ` LIMIT 50 OFFSET ` + fmt.Sprintf("$%d", len(args))
@@ -557,7 +554,7 @@ func (s Store) GetAdminTicket(ctx context.Context, actor access.Account, ticketI
 	var lastMsg, lastPub, created, updated time.Time
 	err := s.DB.QueryRowContext(ctx, `SELECT t.id::text,t.ticket_no,t.user_id::text,u.email_norm,coalesce(u.display_name,''),
  coalesce(t.order_id::text,''),coalesce(o.order_no,''),
- coalesce(t.service_id::text,''),coalesce(sv.service_no,''),coalesce(oi.snapshot->>'productName',''),
+ coalesce(t.service_id::text,''),coalesce(sv.service_no,''),coalesce(sv.name,''),
  coalesce(t.assignee_id::text,''),coalesce(nullif(a.display_name,''),coalesce(a.email_norm,'')),
  t.category,t.priority,t.subject,t.state,t.closed_at,t.last_message_at,t.last_public_message_at,
  t.version,t.created_at,t.updated_at
@@ -565,7 +562,6 @@ func (s Store) GetAdminTicket(ctx context.Context, actor access.Account, ticketI
  JOIN users u ON u.id=t.user_id
  LEFT JOIN orders o ON o.id=t.order_id
  LEFT JOIN services sv ON sv.id=t.service_id
- LEFT JOIN order_items oi ON oi.id=sv.origin_item_id
  LEFT JOIN users a ON a.id=t.assignee_id
  WHERE t.id=$1`, ticketID).Scan(
 		&t.ID, &t.TicketNo, &t.UserID, &t.UserEmail, &t.UserName,

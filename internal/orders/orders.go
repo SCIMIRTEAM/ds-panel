@@ -109,7 +109,7 @@ func (s Store) List(ctx context.Context, q url.Values, admin, summary bool) ([]O
 	rows, err := s.Tx.QueryContext(ctx, readOrder+` WHERE ($1='' OR o.id=nullif($1,'')::uuid) AND ($2='' OR o.user_id=nullif($2,'')::uuid)
  AND ($3='' OR o.order_no=$3) AND ($4='' OR `+state+`=$4) AND ($5='' OR o.delivery_state=$5)
  AND ($6='' OR EXISTS(SELECT 1 FROM payments p WHERE p.order_id=o.id AND p.provider_txn=$6))
- AND ($7='' OR i.target_service_id=nullif($7,'')::uuid OR EXISTS(SELECT 1 FROM services sv WHERE sv.origin_item_id=i.id AND sv.id=nullif($7,'')::uuid))
+ AND ($7='' OR i.target_service_id=nullif($7,'')::uuid OR EXISTS(SELECT 1 FROM services sv WHERE sv.origin_item_id=i.order_id AND sv.id=nullif($7,'')::uuid))
  ORDER BY `+orderBy+` LIMIT 30 OFFSET $8`, id, user, q.Get("orderNo"), status, delivery, providerTxn, serviceID, offset)
 	if err != nil {
 		return nil, err

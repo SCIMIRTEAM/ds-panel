@@ -46,7 +46,7 @@ CREATE INDEX tickets_priority_idx ON tickets(priority,state,updated_at DESC,id D
 CREATE INDEX tickets_order_idx ON tickets(order_id) WHERE order_id IS NOT NULL;
 CREATE INDEX tickets_service_idx ON tickets(service_id) WHERE service_id IS NOT NULL;
 
-CREATE FUNCTION guard_ticket_integrity() RETURNS trigger AS $$
+CREATE FUNCTION guard_ticket_integrity() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 BEGIN
   IF TG_OP = 'DELETE' THEN
     RAISE EXCEPTION 'tickets cannot be deleted';
@@ -70,8 +70,8 @@ BEGIN
     RAISE EXCEPTION 'ticket ownership and linked targets are immutable';
   END IF;
   RETURN NEW;
-END
-$$ LANGUAGE plpgsql;
+END;
+$$;
 
 CREATE TRIGGER tickets_guard
   BEFORE INSERT OR UPDATE OR DELETE ON tickets
@@ -90,11 +90,11 @@ CREATE INDEX ticket_messages_ticket_idx ON ticket_messages(ticket_id,created_at 
 CREATE INDEX ticket_messages_public_idx ON ticket_messages(ticket_id,created_at ASC,id ASC)
   WHERE visibility='public';
 
-CREATE FUNCTION guard_ticket_message_immutable() RETURNS trigger AS $$
+CREATE FUNCTION guard_ticket_message_immutable() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 BEGIN
   RAISE EXCEPTION 'ticket messages are immutable';
-END
-$$ LANGUAGE plpgsql;
+END;
+$$;
 
 CREATE TRIGGER ticket_messages_immutable
   BEFORE UPDATE OR DELETE ON ticket_messages
@@ -116,7 +116,7 @@ CREATE TABLE attachments (
 CREATE INDEX attachments_message_idx ON attachments(message_id,created_at ASC,id ASC);
 CREATE INDEX attachments_ticket_idx ON attachments(ticket_id,created_at ASC,id ASC);
 
-CREATE FUNCTION guard_attachment_integrity() RETURNS trigger AS $$
+CREATE FUNCTION guard_attachment_integrity() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 BEGIN
   IF TG_OP = 'INSERT' THEN
     IF NOT EXISTS (
@@ -127,8 +127,8 @@ BEGIN
     RETURN NEW;
   END IF;
   RAISE EXCEPTION 'attachments are immutable';
-END
-$$ LANGUAGE plpgsql;
+END;
+$$;
 
 CREATE TRIGGER attachments_guard
   BEFORE INSERT OR UPDATE OR DELETE ON attachments
@@ -160,11 +160,11 @@ CREATE INDEX announcements_active_idx
   WHERE state IN ('scheduled','published');
 CREATE INDEX announcements_schedule_idx ON announcements(state,publish_at,expire_at);
 
-CREATE FUNCTION guard_announcement_no_delete() RETURNS trigger AS $$
+CREATE FUNCTION guard_announcement_no_delete() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 BEGIN
   RAISE EXCEPTION 'announcements cannot be deleted';
-END
-$$ LANGUAGE plpgsql;
+END;
+$$;
 
 CREATE TRIGGER announcements_no_delete
   BEFORE DELETE ON announcements
