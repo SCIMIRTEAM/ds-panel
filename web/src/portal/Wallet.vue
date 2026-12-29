@@ -147,7 +147,8 @@ onMounted(() => load())
         <template #title><Icon module name="ledger" />余额流水</template>
         <template #action><span class="chip ledger-count">{{ wallet.entries.length }} 条</span></template>
         <LoadState v-if="!wallet.entries.length" state="empty" title="暂无流水" description="本人的充值、支付和冲正记录会显示在这里。" />
-        <div v-else class="data-table-wrap ledger-wrap">
+        <div v-else class="ledger-shell">
+        <div class="data-table-wrap ledger-wrap">
           <table class="data-table ledger-table">
             <thead>
               <tr>
@@ -179,6 +180,7 @@ onMounted(() => load())
               </tr>
             </tbody>
           </table>
+        </div>
         </div>
         <div v-if="offset || wallet.entries.length === 30" class="row spread pager">
           <PillButton variant="secondary" :disabled="busy || !offset" @click="load(offset - 30)">上一页</PillButton>
@@ -260,14 +262,57 @@ onMounted(() => load())
 }
 .ledger-card { gap: var(--space-lg) }
 .ledger-count { background: var(--surface-subtle); color: var(--text-secondary) }
-.ledger-table :is(th, td) { overflow-wrap: anywhere }
+.ledger-shell { min-width: 0; container-type: inline-size }
+/* 表格模式：固定列宽 + 允许换行，金额不再溢出压到相邻列 */
+.ledger-table { table-layout: fixed; width: 100% }
+.ledger-table :is(th, td) { overflow-wrap: anywhere; min-width: 0 }
+.ledger-table th:nth-child(1) { width: 28% }
+.ledger-table th:nth-child(2) { width: 24% }
+.ledger-table th:nth-child(3) { width: 26% }
+.ledger-table th:nth-child(4) { width: 22% }
 .cell { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; justify-items: start }
 .type-cell strong { color: var(--heading); font: var(--body-strong) }
-.amount-cell { text-align: right }
-.ledger-table .amount { white-space: nowrap; overflow-wrap: normal }
+.amount-cell { justify-items: end; text-align: right }
+.ledger-table .amount { white-space: normal; overflow-wrap: anywhere; text-align: right; max-width: 100% }
 .credit { color: var(--success) }
 .entry-id { overflow-wrap: anywhere }
 .pager { margin-top: var(--space-xs) }
+/* 窄容器（平板竖屏 / 手机）：流水改为卡片，参考 admin-layout.css */
+@container (max-width: 760px) {
+  .ledger-wrap { border: 0; background: transparent; border-radius: 0; overflow: visible }
+  .ledger-table, .ledger-table tbody { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md) }
+  .ledger-table thead {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap;
+  }
+  .ledger-table tbody tr {
+    display: grid; grid-template-columns: minmax(0, 1fr);
+    padding: 4px var(--space-lg);
+    background: var(--surface);
+    border: var(--line) solid var(--border);
+    border-radius: var(--radius-card);
+  }
+  .ledger-table tbody tr + tr { border-top: var(--line) solid var(--border) }
+  .ledger-table tbody td {
+    display: grid;
+    grid-template-columns: minmax(96px, 34%) minmax(0, 1fr);
+    gap: var(--space-sm);
+    align-items: center;
+    min-width: 0;
+    padding: 10px 0;
+    text-align: right;
+    justify-items: end;
+  }
+  .ledger-table tbody td + td { border-top: var(--line) solid var(--divider) }
+  .ledger-table tbody td::before {
+    content: attr(data-label);
+    justify-self: start; text-align: left;
+    color: var(--text-secondary); font: var(--label);
+    overflow-wrap: normal;
+  }
+  .ledger-table tbody td > * { grid-column: 2; min-width: 0; max-width: 100%; text-align: right; justify-items: end }
+  .ledger-table tbody td .cell { justify-items: end; align-items: flex-end; text-align: right }
+}
 .wallet-form { min-width: 0 }
 .wallet-form .stack { font: var(--label) }
 .preview-row { padding: var(--space-md) var(--space-lg); background: var(--surface-subtle); border-radius: var(--radius-control) }
