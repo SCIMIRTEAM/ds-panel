@@ -105,7 +105,7 @@ const orders = ref(false)
 .details:enabled:hover { background: var(--paper-secondary); color: var(--brand-navy) }
 .expiring { font: var(--button); display: flex; align-items: center; gap: 6px; min-height: 44px }
 .metric { min-height: var(--metric); position: relative }
-.metric button { color: var(--text-secondary); margin-right: -8px }
+.metric button { color: var(--text-secondary); justify-items: end }
 .metric button::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-card) }
 .metric button:focus-visible { outline: none }
 .metric button:focus-visible::after { outline: 3px solid var(--focus); outline-offset: 2px }
