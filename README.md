@@ -1,109 +1,192 @@
+<div align="center">
+
 # DS-Panel
 
-DS-Panel 是一套面向独立开发者的自托管销售面板：用一个 Go 模块化单体同时承载同源 Web、业务 API 和后台任务，前端为内嵌的预构建 Vue 应用，首版只支持 PostgreSQL。
+A self-hosted storefront and control panel for selling, provisioning and supporting cloud services.
 
-Linux 默认通过 Docker Compose 一起启动应用和数据库；Windows Server 或不使用容器的 Linux 运行同一程序的原生二进制。两条路径都在浏览器里完成初始化向导。
+[English](README.md) · [简体中文](README.zh-CN.md)
 
-> 首版面向单站点，不承诺多机高可用。安装完成即可登录并管理站点；正式收款与交付必须分别配置通过验证的支付渠道和上游账号。
+[![CI](https://github.com/SCIMIRTEAM/ds-panel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/SCIMIRTEAM/ds-panel/actions/workflows/ci.yml)
+[![Go 1.27](https://img.shields.io/badge/Go-1.27-007D9C?logo=go&logoColor=white)](go.mod)
+[![Vue 3](https://img.shields.io/badge/Vue-3-237A58?logo=vuedotjs&logoColor=white)](web/package.json)
+[![PostgreSQL 15+](https://img.shields.io/badge/PostgreSQL-15%2B-4169E1?logo=postgresql&logoColor=white)](deploy/README.md#原生数据库与反代)
+[![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-344563)](LICENSE)
 
-## 特性
+![Admin overview](docs/screenshots/admin-overview.png)
 
-- **浏览器安装向导**：环境检测、数据库配置、站点与首位管理员创建，安装完成后自动关闭安装路由。
-- **重复安装防护**：数据目录锁文件与数据库唯一安装记录双标记；删除标记、重放请求、并发提交都不能覆盖现有站点。
-- **用户与权限**：注册开关、会话管理、角色权限 + 对象归属 + 当前状态三重判定、多因素认证与恢复码、审计日志。
-- **商品与报价**：周期定价、映射修订、报价快照；改价不影响旧订单。
-- **订单、账本与余额**：双向账本、整单冲正、对账与发件箱；余额与支付全部以最小单位整数记账。
-- **支付契约**：演示收银、可信回调、主动查询、异常款与退款；不提供把未知支付手工改成已支付的入口。
-- **上游交付**：Mock 适配器与通用 REST 适配器共用同一套契约测试；受限出站代理、SSRF 防护与受审计的人工结案。
-- **工单、私有附件与公告**：客服队列、内部备注隔离、按受众与时间窗口生效的公告。
-- **插件宿主**：嵌入式 WebAssembly 运行时、签名校验、能力授权、钩子与事件；主题为声明式资源。
-- **运维基线**：健康检查、升级迁移入口、备份恢复入口、依赖许可证清单与密钥扫描。
+[Features](#features) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Architecture](#architecture) · [Plugin development](#plugin-development) · [Documentation](#documentation) · [Roadmap](#roadmap)
 
-## 界面占位
+</div>
 
-截图尚未随仓库提供。请在 `docs/images/` 下按 `docs/images/README.md` 的命名补充安装向导、用户端、管理后台与深浅色主题截图，提交时一并更新本节。
+> **v0.1.0-rc1 · Release candidate**
+>
+> The native Linux build and PostgreSQL tests have passed. Compose startup, execution on Windows hardware and end-to-end installer runs still need verification.
 
-## 快速开始
+## Features
 
-### Linux（Docker Compose，推荐）
+| Area | What you can do |
+| --- | --- |
+| Storefront | Publish products with billing cycles and lock in a quote before ordering. Later price changes leave existing orders intact. |
+| Billing | Track balances in integer minor units, reconcile double-entry records and investigate late or duplicate payments. |
+| Services | Provision, renew, suspend, resume and terminate instances. Check an uncertain upstream result before retrying. |
+| Support | Work from a shared ticket queue with private attachments and internal notes. Schedule announcements by audience. |
+| Administration | Manage roles, sessions, MFA and audit records. Preview themes and review plugin permissions before enabling them. |
 
-需要：Linux 主机、Docker Engine、Docker Compose v2、两个空闲的回环端口（默认 8080 与 55432）。脚本不会安装系统软件、不会开放防火墙，也不会打印任何密钥。
+## Screenshots
+
+### Light
+
+<table>
+<tr>
+<td width="50%" align="center"><img src="docs/screenshots/portal-home.png" width="100%" alt="Customer portal home"><br>Customer portal home</td>
+<td width="50%" align="center"><img src="docs/screenshots/portal-catalog.png" width="100%" alt="Browse the catalog"><br>Browse the catalog</td>
+</tr>
+<tr>
+<td width="50%" align="center"><img src="docs/screenshots/portal-order.png" width="100%" alt="Confirm a quote before ordering"><br>Confirm a quote before ordering</td>
+<td width="50%" align="center"><img src="docs/screenshots/portal-wallet.png" width="100%" alt="Check balances and billing history"><br>Check balances and billing history</td>
+</tr>
+<tr>
+<td width="50%" align="center"><img src="docs/screenshots/portal-tickets.png" width="100%" alt="Track support tickets"><br>Track support tickets</td>
+<td width="50%" align="center"><img src="docs/screenshots/portal-announcements.png" width="100%" alt="Read site announcements"><br>Read site announcements</td>
+</tr>
+<tr>
+<td width="50%" align="center"><img src="docs/screenshots/admin-tickets.png" width="100%" alt="Triage the support queue"><br>Triage the support queue</td>
+<td width="50%" align="center"><img src="docs/screenshots/admin-plugins.png" width="100%" alt="Browse the plugin marketplace"><br>Browse the plugin marketplace</td>
+</tr>
+<tr>
+<td width="50%" align="center"><img src="docs/screenshots/install-wizard.png" width="100%" alt="Environment checks"><br>Environment checks</td>
+<td width="50%" align="center"><img src="docs/screenshots/login.png" width="100%" alt="Sign in to the site"><br>Sign in to the site</td>
+</tr>
+</table>
+
+### Dark
+
+<table>
+<tr>
+<td width="50%" align="center"><img src="docs/screenshots/portal-home-dark.png" width="100%" alt="Customer home"><br>Customer home</td>
+<td width="50%" align="center"><img src="docs/screenshots/admin-overview-dark.png" width="100%" alt="Admin overview"><br>Admin overview</td>
+</tr>
+</table>
+
+### Theme settings
+
+<table>
+<tr>
+<td width="50%" align="center"><img src="docs/screenshots/admin-themes.png" width="100%" alt="Configure site themes"><br>Light · Configure site themes</td>
+<td width="50%" align="center"><img src="docs/screenshots/admin-themes-dark.png" width="100%" alt="Theme settings"><br>Dark · Theme settings</td>
+</tr>
+</table>
+
+## Quick start
+
+Clone the repository, then choose **one** installation path for a fresh site. Run commands from the repository root unless indicated.
 
 ```sh
-git clone <仓库地址> ds-panel
+git clone https://github.com/SCIMIRTEAM/ds-panel.git
 cd ds-panel
-scripts/install.sh
 ```
 
-脚本会检查先决条件与端口、构建镜像、在一次性容器里生成随机数据库凭据并签发安装码、启动数据库与应用，最后打印后续步骤。可用 `scripts/install.sh --help` 查看端口、目录与发行包相关选项。
+### Native Linux
 
-已有安装时脚本会拒绝重新初始化，只提示日常启动与恢复命令。
+Use Go 1.27, Node.js 24, npm and PostgreSQL 15+ (17 in CI). First prepare an empty UTF-8 database and separate migration and runtime roles using the [database setup guide](deploy/README.md#原生数据库与反代). The example authorizes a local database for the wizard’s external database option.
 
-### Windows（原生二进制）
+```sh
+(cd web && npm ci && npm run build)
+go build -trimpath -o bin/ds-panel ./cmd/ds-panel
 
-需要：Windows Server 或 Windows 10/11、已构建的 `ds-panel.exe`、可连接的 PostgreSQL 17（15 及以上可用）、管理员权限的 Windows PowerShell 5.1。
+export DS_EXTERNAL_DB_ADDR=127.0.0.1:5432
+export DS_EXTERNAL_DB_NAME=ds_panel
+export DS_DATA_DIR="$HOME/.ds-panel/data"
+export DS_KEY_FILE="$HOME/.ds-panel/keys/root.key"
+./bin/ds-panel init
+./bin/ds-panel serve
+```
+
+Keep the server running. Reuse the same paths and service account on restart. Run only `serve` after installation.
+
+### Linux · manual Docker Compose (experimental)
+
+Use Docker Engine with Compose v2. Reserve loopback ports 8080 for the app and 55432 for PostgreSQL 17.
+
+```sh
+cd deploy
+docker compose build app
+docker compose run --rm --no-deps setup init
+docker compose -f docker-compose.yml -f install.yml up -d db app
+docker compose ps
+```
+
+### Linux · Compose installer (experimental)
+
+With the same Docker prerequisites, the script checks ports, builds the image, initializes the volumes and starts both services.
+
+```sh
+bash scripts/install.sh
+```
+
+### Windows · PowerShell installer (experimental)
+
+Use an elevated Windows PowerShell 5.1 session with the native build prerequisites above. This example uses the scheduled task mode. Configure the [database target](deploy/README.md#原生数据库与反代) in the task’s machine environment before startup.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Source <ds-panel.exe 路径>
+Push-Location web
+npm ci
+npm run build
+Pop-Location
+go build -trimpath -o ds-panel.exe ./cmd/ds-panel
+.\scripts\install.ps1 -Source .\ds-panel.exe -ServiceMode Task
+& 'C:\Program Files\DS-Panel\ds-panel.exe' init --data 'C:\ProgramData\DS-Panel\data' --key-file 'C:\ProgramData\DS-Panel\keys\root.key'
+Start-ScheduledTask -TaskName 'DS-Panel'
 ```
 
-脚本会创建安装目录、数据目录与密钥目录，把数据目录和密钥目录的 ACL 收紧为仅 SYSTEM、管理员与服务账户可访问，然后用绝对路径注册 Windows 服务（`-ServiceMode Task` 可改用开机计划任务）。它不会安装数据库、不会写入口令，也不会覆盖已有站点数据。
+### Finish in the browser
 
-未提供 `-Source` 或 `-DownloadUrl` 时，脚本会提示本地构建命令或发行包地址，不会写死任何下载地址。
-
-### 原生 Linux（不使用容器）
+1. Open [the local wizard](http://127.0.0.1:8080/install) and enter the one-time code within 15 minutes. Keep terminal output private. See [expired codes](docs/ops/troubleshooting.md#安装码过期或丢失) for reissue steps. For a remote host, use an SSH tunnel or a [trusted HTTPS proxy](deploy/README.md#原生数据库与反代).
+2. Check the environment, select the bundled database for Compose or the authorized target for native installs, then create the site and first administrator.
+3. Choose **demo** for the mock upstream and demo checkout. The environment is fixed at installation. Live sales require separately validated payment and provisioning integrations.
+4. After successful setup, **both Compose paths** must remove the installation mounts. Run this from `deploy/`.
 
 ```sh
-cd web && npm ci && npm run build && cd ..
-go build -trimpath -o ds-panel ./cmd/ds-panel
-ds-panel init --data data --key-file secrets/root.key
-ds-panel serve --data data --key-file secrets/root.key
+docker compose up -d --force-recreate db app
 ```
 
-## 浏览器安装向导
+## Architecture
 
-1. 打开 `http://127.0.0.1:8080/install`。远程主机请用 `ssh -N -L 8080:127.0.0.1:8080 <账号>@<服务器地址>` 转发，并保持浏览器访问地址和端口一致。
-2. 提交一次性安装码。安装码只在本机交互终端显示一次，15 分钟内有效；过期后在本机重新签发：
-   - Compose：`docker compose run --rm --no-deps setup reissue-code`
-   - 原生：`ds-panel reissue-code --data <数据目录> --key-file <密钥文件>`
-3. 完成环境检测，选择随包数据库或已授权的外部库，填写站点信息与首位管理员账号。
-4. 提交安装后向导关闭，跳转到正式登录页。Compose 部署请随后执行 `docker compose up -d --force-recreate db app` 移除首次安装挂载。
+DS-Panel is a modular Go monolith. One process serves the embedded Vue 3 application and same-origin API and runs background jobs. PostgreSQL holds orders, ledger entries, job leases and the event outbox. Private attachments stay on disk.
 
-安装码、安装会话与数据库口令都不会写入 URL、容器日志或分析系统。请勿重定向或记录初始化输出。
+```text
+Browser ── HTTP(S) ── DS-Panel (Go)
+                      ├── Vue 3 + API + workers ── PostgreSQL
+                      ├── Upstream interface ───── Mock / Generic REST
+                      ├── Payment interface ────── Checkout / Query / Refund
+                      └── Plugin host ──────────── wazero (WASM)
+```
 
-## 升级
+The [payment plugin contract](internal/payments/contract.go) covers checkout, callback verification, queries and refunds. The [upstream interface](internal/upstream/contract.go) has Mock and generic REST adapters. The core records payments independently of provisioning. The host verifies Ed25519 signatures and restricts WASM plugins to granted capabilities. Themes are declarative.
 
-先备份，再迁移，最后验证：
+## Plugin development
 
-1. 按 [docs/ops/backup-restore.md](docs/ops/backup-restore.md) 做一致性备份，并把根密钥单独离线保管；
-2. 用新版程序在原服务身份与相同路径下执行一次 `ds-panel migrate`；
-3. 核对账本与健康检查，再恢复对外服务。
+Start with the [v1 SDK](sdk/v1/types.go), [sample bundles](extensions/samples/) and [theme example](extensions/samples/theme.json). Review the [host and sandbox](deploy/README.md#插件宿主信任根与-webassembly-沙箱) before granting capabilities. The [bundle generator](extensions/samples/cmd/mkbundle/) is for local tests only.
 
-完整流程、回退规则与失败处理见 [docs/ops/upgrade.md](docs/ops/upgrade.md)。不要通过删除安装标记或数据卷来“修复”升级失败。
+## Documentation
 
-## 插件与主题开发
+- [Deployment and API guide](deploy/README.md) · [Frontend](web/README.md)
+- [Operations](docs/ops/README.md) · [Upgrades](docs/ops/upgrade.md) · [Backup and restore](docs/ops/backup-restore.md)
+- [Monitoring](docs/ops/monitoring.md) · [Troubleshooting](docs/ops/troubleshooting.md) · [Design history](docs/PLAN.md)
 
-- 插件 SDK：`sdk/v1/`（类型与契约）。
-- 示例与打包工具：`extensions/samples/`（`builder.go`、`wasmgen.go`、`cmd/mkbundle/`）。
-- 插件 API、清单、生命周期与能力沙箱：[docs/PLAN.md](docs/PLAN.md) 第 6 节。
-- 主题继承、令牌与回退规则：[docs/PLAN.md](docs/PLAN.md) 第 8 节。
-- 独立插件在市场中单独声明许可、维护者与支持范围；第三方资源不默认纳入主项目许可。
+## Roadmap
 
-## 文档索引
+- **Implemented in rc1** · Browser installation, ordering, billing, service operations, support, signed extensions, migrations and isolated restore.
+- **Before stable release** · Verify fresh Compose and Windows installations, run both installers end to end and complete upgrade and recovery drills against the [acceptance plan](docs/PLAN.md#11-分阶段开发计划与验收).
 
-| 文档 | 内容 |
-| --- | --- |
-| [docs/PLAN.md](docs/PLAN.md) | 技术方案：技术栈、安装流程、数据模型、插件 API、主题、安全运维与分阶段验收 |
-| [deploy/README.md](deploy/README.md) | Compose 与原生部署、接口说明、数据库授权与本地验证 |
-| [docs/ops/README.md](docs/ops/README.md) | 运维文档索引 |
-| [docs/ops/upgrade.md](docs/ops/upgrade.md) | 升级流程与回退 |
-| [docs/ops/backup-restore.md](docs/ops/backup-restore.md) | 备份与恢复入口、演练要求 |
-| [docs/ops/monitoring.md](docs/ops/monitoring.md) | 健康检查与需关注的指标 |
-| [docs/ops/troubleshooting.md](docs/ops/troubleshooting.md) | 常见故障与处理 |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | 开发环境、本地验证、提交规范与来源声明 |
-| [SECURITY.md](SECURITY.md) | 漏洞报告方式、支持版本与部署安全建议 |
-| [NOTICE](NOTICE)、[THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES) | 第三方组件与许可证清单 |
+## Contributing
 
-## 许可证
+See the [contribution guide](CONTRIBUTING.md) for local tests, commit conventions and DCO sign-off.
 
-DS-Panel 以 [Apache License 2.0](LICENSE) 发布。第三方依赖的许可证见 [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES)，署名与通知见 [NOTICE](NOTICE)。产品名称、字标与品牌素材另行管理，源码许可不包含任何第三方项目的商标使用权。
+## Security
+
+Report vulnerabilities privately using the [security policy](SECURITY.md). Omit credentials and customer data.
+
+## License
+
+[Apache License 2.0](LICENSE) · [NOTICE](NOTICE) · [Third-party licenses](THIRD_PARTY_LICENSES)
