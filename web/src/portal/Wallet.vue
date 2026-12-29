@@ -109,22 +109,7 @@ onMounted(() => load())
       </div>
     </div>
     <Card :entrance="1">
-      <template #title><Icon module name="order" />余额流水  <Sheet v-model="extOpen" title="外部支付渠道充值">
-    <form class="trade stack" @submit.prevent="startChannelTopUp">
-      <p class="secondary small">余额充值仅能通过已启用的外部支付渠道完成，不可使用站内余额给自己充值。</p>
-      <label class="stack">支付渠道
-        <select v-model="selectedChannel">
-          <option v-for="ch in channels" :key="ch.id" :value="ch.id">{{ ch.name }}</option>
-        </select>
-      </label>
-      <Field v-model="value" :label="'充值金额（' + currency + '）'" inputmode="decimal" maxlength="22" required
-        :disabled="busy" :error="value && !minor ? (zeroDecimals(currency) ? '请输入正整数' : '请输入正数，最多两位小数') : ''" />
-      <div class="row spread"><span>入账金额</span><span class="amount">{{ minor ? money(minor, currency) : '—' }}</span></div>
-      <p v-if="error" role="alert">{{ error }}</p>
-      <PillButton type="submit" :loading="busy" :disabled="!minor || !selectedChannel">前往收银台充值</PillButton>
-    </form>
-  </Sheet>
-</template>
+      <template #title><Icon module name="order" />余额流水</template>
       <LoadState v-if="!wallet.entries.length" state="empty" title="暂无流水" description="本人的充值、支付和冲正记录会显示在这里。" />
       <article v-for="e in wallet.entries" :key="e.id" class="detail stack">
         <div class="row spread">
@@ -141,22 +126,7 @@ onMounted(() => load())
         <PillButton variant="secondary" :disabled="busy || wallet.entries.length !== 30" @click="load(offset + 30)">下一页</PillButton>
       </div>
     </Card>
-    <Sheet v-model="extOpen" title="外部支付渠道充值">
-    <form class="trade stack" @submit.prevent="startChannelTopUp">
-      <p class="secondary small">余额充值仅能通过已启用的外部支付渠道完成，不可使用站内余额给自己充值。</p>
-      <label class="stack">支付渠道
-        <select v-model="selectedChannel">
-          <option v-for="ch in channels" :key="ch.id" :value="ch.id">{{ ch.name }}</option>
-        </select>
-      </label>
-      <Field v-model="value" :label="'充值金额（' + currency + '）'" inputmode="decimal" maxlength="22" required
-        :disabled="busy" :error="value && !minor ? (zeroDecimals(currency) ? '请输入正整数' : '请输入正数，最多两位小数') : ''" />
-      <div class="row spread"><span>入账金额</span><span class="amount">{{ minor ? money(minor, currency) : '—' }}</span></div>
-      <p v-if="error" role="alert">{{ error }}</p>
-      <PillButton type="submit" :loading="busy" :disabled="!minor || !selectedChannel">前往收银台充值</PillButton>
-    </form>
-  </Sheet>
-</template>
+  </template>
   <Sheet v-model="open" title="演示充值">
     <form class="trade stack" @submit.prevent="credit">
       <p>仅用于演示站点，不会产生实际收款。</p>
