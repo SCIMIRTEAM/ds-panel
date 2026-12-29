@@ -14,13 +14,19 @@ import (
 
 func reviewed(t *testing.T) (*testpg.Fixture, *Flow, string, string, string) {
 	t.Helper()
-	pg, target := fixture(t)
+	pg, db := fixture(t)
 	store := testStore(t)
 	code, err := store.Init(time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	f := &Flow{Gate: NewGate(store), Origin: "http://127.0.0.1", External: ExternalTarget{Address: pg.Address, Name: pg.Name}}
+	session, csrf, request := reviewClaim(t, f, code, db)
+	return pg, f, session, csrf, request
+}
+
+func reviewClaim(t *testing.T, f *Flow, code string, target target) (string, string, string) {
+	t.Helper()
 	session, csrf, err := f.Gate.Claim(code)
 	if err != nil {
 		t.Fatal(err)
@@ -36,7 +42,7 @@ func reviewed(t *testing.T) (*testpg.Fixture, *Flow, string, string, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return pg, f, session, csrf, review.RequestID
+	return session, csrf, review.RequestID
 }
 
 func TestConcurrentInstall(t *testing.T) {
@@ -91,6 +97,12 @@ func TestConcurrentInstall(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err := pg.DB.Exec("UPDATE panel.installation SET install_id=gen_random_uuid()"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dep.Current(ctx); err != ErrMaintenance {
+		t.Fatal("ignored database batch change")
+	}
 	if _, err := pg.DB.Exec("DELETE FROM panel.installation"); err != nil {
 		t.Fatal(err)
 	}
@@ -107,6 +119,7 @@ func TestRecover(t *testing.T) {
 			store := f.Gate.Store
 			dep := Deployment{Store: store, Origin: f.Origin}
 			defer dep.Close()
+			originalTarget := f.draft.db
 			hit := false
 			f.checkpoint = func(name string) error {
 				if name == stage {
@@ -140,10 +153,18 @@ func TestRecover(t *testing.T) {
 				if empty(ctx, pg.DB, "panel") != nil {
 					t.Fatal("did not roll back")
 				}
-				if _, err := store.Reissue(time.Now()); err != nil {
+				code, err := store.Reissue(time.Now())
+				if err != nil {
 					t.Fatal(err)
 				}
-				return
+				retry := &Flow{Gate: NewGate(store), Origin: f.Origin, External: f.External}
+				session, csrf, request := reviewClaim(t, retry, code, originalTarget)
+				if request == id || retry.Submit(ctx, session, csrf, id) != conflict {
+					t.Fatal("previous request reused")
+				}
+				if err := retry.Submit(ctx, session, csrf, request); err != nil {
+					t.Fatal("retry failed", err)
+				}
 			}
 			run, err := dep.Current(ctx)
 			if err != nil || run == nil {

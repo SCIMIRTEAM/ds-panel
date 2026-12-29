@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -168,6 +169,14 @@ type queryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
+func connectionError(err error) error {
+	var dbErr *pq.Error
+	if errors.As(err, &dbErr) && dbErr.Code == "53300" {
+		return ErrInput("db_quota")
+	}
+	return ErrInput("db_unavailable")
+}
+
 func (c connection) identity(ctx context.Context, q queryer) (string, error) {
 	var oid, role string
 	var version int
@@ -179,7 +188,7 @@ func (c connection) identity(ctx context.Context, q queryer) (string, error) {
   AND current_setting('max_connections')::int-current_setting('superuser_reserved_connections')::int>=2
   FROM pg_database d,pg_roles r WHERE d.datname=current_database() AND r.rolname=current_user`).Scan(&oid, &role, &user, &database, &version, &encoding, &quota)
 	if err != nil || user != c.User || database != c.Name {
-		return "", ErrInput("db_unavailable")
+		return "", connectionError(err)
 	}
 	if version < 150000 || encoding != "UTF8" {
 		return "", ErrInput("db_version")
@@ -192,7 +201,8 @@ func (c connection) identity(ctx context.Context, q queryer) (string, error) {
 
 func runtimePermissions(ctx context.Context, q queryer) error {
 	var safe bool
-	err := q.QueryRowContext(ctx, `SELECT NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls
+	err := q.QueryRowContext(ctx, `SELECT NOT (current_setting('default_transaction_read_only')::boolean
+  OR rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls
   OR has_database_privilege(current_database(),'CREATE,TEMP')
   OR EXISTS(SELECT FROM pg_database WHERE datdba=r.oid)
   OR EXISTS(SELECT FROM pg_namespace WHERE nspowner=r.oid OR has_schema_privilege(oid,'CREATE'))
@@ -250,7 +260,7 @@ func (t target) validated(ctx context.Context, fn func(*sql.Tx, string) error) (
 	defer run.close()
 	tx, err := m.BeginTx(ctx, nil)
 	if err != nil {
-		return "", ErrInput("db_unavailable")
+		return "", connectionError(err)
 	}
 	defer tx.Rollback()
 	if err := lockDatabase(ctx, tx, t.runtime.Schema); err != nil {

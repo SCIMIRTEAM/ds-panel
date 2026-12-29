@@ -143,7 +143,23 @@ func TestLiveInstallAndLogin(t *testing.T) {
 	}
 	post(authPrefix+"logout", nil, 403)
 	csrf = field(w, "csrf")
+	post(authPrefix+"theme", map[string]string{"theme": "unknown"}, 403)
+	for _, test := range []struct {
+		stmt     string
+		expected int
+	}{
+		{"UPDATE ds_panel.sessions SET last_seen_at=now()-interval '31 minutes'", 303},
+		{"UPDATE ds_panel.sessions SET last_seen_at=now(),expires_at=now()-interval '1 minute'", 303},
+		{"UPDATE ds_panel.sessions SET expires_at=now()+interval '1 hour'", 200},
+		{"UPDATE ds_panel.users SET auth_version=2", 303},
+		{"UPDATE ds_panel.users SET auth_version=1", 200},
+	} {
+		if _, err := pg.DB.Exec(test.stmt); err != nil || getHome() != test.expected {
+			t.Fatal("session validity", err)
+		}
+	}
 	post(authPrefix+"logout", nil, 204)
+	post(authPrefix+"theme", map[string]string{"theme": "dark"}, 403)
 	if getHome() != 303 {
 		t.Fatal("revoked session reused")
 	}
