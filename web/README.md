@@ -13,6 +13,8 @@ npm run dev
 
 第 02 阶段的安装向导位于 `src/install/`。本机运行请参阅[原生和 Compose 启动说明](../deploy/README.md)。向导通过内嵌服务的 `/install` 访问，独立 Vite 服务不提供安装 API。
 
+登录后可访问商城 `/shop`、我的订单 `/orders` 和个人中心 `/account`。后台商品管理 `/admin/products` 与订单查询 `/admin/orders` 根据账号权限开放。前端使用 `src/portal/commerce.ts` 直接对最小单位十进制字符串分组与插入小数点，避免大额精度损失。
+
 ## 验收
 
 ```sh
@@ -20,7 +22,7 @@ npm run build
 npm test
 ```
 
-构建会先运行 `vue-tsc`。`npm test` 会重新构建前端。Playwright 在临时 Vite 服务上测试视觉基线，并使用 Go 1.27 编译实际服务，在临时数据目录和动态回环端口上验证向导。安装用例关闭追踪文件，结束后清理临时目录。测试使用 Chromium 内核浏览器。可用 `CHROMIUM_PATH` 指定可执行文件。环境没有可用浏览器时先运行 `npx playwright install chromium`。
+构建会先运行 `vue-tsc`。`npm test` 会重新构建前端。Playwright 在临时 Vite 服务上测试视觉基线，并使用 Go 1.27 编译实际服务，在临时数据目录和动态回环端口上验证向导。安装用例关闭追踪文件，结束后清理临时目录。请按[本地验证说明](../deploy/README.md#本地验证)设置测试数据库环境变量，以启用真实数据库的安装、账号和商城双浏览器测试。测试使用 Chromium 内核浏览器。可用 `CHROMIUM_PATH` 指定可执行文件。环境没有可用浏览器时先运行 `npx playwright install chromium`。
 
 - `src/themes/` 包含基础与语义令牌、模式切换、颜色归一化和禁色检查。首屏模式由 `index.html` 同步加载的 `public/mode.js` 解析。弱文字用于有效信息时提升对比度，底栏文字与图标分别取色。
 - `src/ui/` 包含可复用组件、弹簧与可见性控制、金额格式化。字标、图标和点阵图形均在项目内绘制。

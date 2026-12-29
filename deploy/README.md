@@ -1,10 +1,10 @@
-# 第 04 阶段 · 安装与账号管理
+# 第 05 阶段 · 安装、账号与商城
 
 每个站点需要独立的空数据库、数据卷和根密钥。先确定规范访问地址，再进行安装。演示与正式环境相互独立，环境在安装后固定。正常启动不会重新初始化或自动运行迁移。
 
-## 从第 03 阶段升级
+## 从第 03 或 04 阶段升级
 
-新站点在同一安装事务中顺序执行 001 和 002。已有站点需要停服备份，在原服务身份下用新版程序执行一次 `ds-panel migrate`。升级从原加密配置读取目标库、证书和运行账号，另行提供 `DS_DB_USER` 与 `DS_DB_PASSWORD_FILE` 指向原 schema 所有者及其私有凭据文件。原有数据路径、根密钥及双标记必须匹配。请勿重跑初始化。升级完成后卸载迁移凭据，再以运行账号启动。
+新站点在同一安装事务中顺序执行 001、002、003。已有站点需要停服备份，在原服务身份下用新版程序执行一次 `ds-panel migrate`。升级从原加密配置读取目标库、证书和运行账号，另行提供 `DS_DB_USER` 与 `DS_DB_PASSWORD_FILE` 指向原 schema 所有者及其私有凭据文件。原有数据路径、根密钥及双标记必须匹配。请勿重跑初始化。升级完成后卸载迁移凭据，再以运行账号启动。
 
 随包 Compose 在 `deploy/` 中执行以下命令。保留原项目名、端口、卷及规范地址。请先确认数据库进程健康。
 
@@ -133,6 +133,35 @@ CREATE SCHEMA ds_panel AUTHORIZATION ds_migration;
 | POST | `admin/users/recover`、`admin/users/reset-mfa` | 人工恢复和多因素重置 |
 | POST | `admin/ledger/adjust-check` | 调账权限校验，原因限 duplicate 或 reconciliation |
 | GET | `admin/audit` | 只读查询，支持 target、action、outcome、request_id |
+
+## 商品、报价与未付订单
+
+拥有商品管理权限的运营、管理员或所有者可以在 `/admin/products` 新建商品。先创建启用的通用上游账号，保存商品草稿，再追加价格与映射。至少一个周期已有生效价格，且最新映射指向启用的账号时，才可上架。这里的账号仅标记资源归属，没有网络地址和凭据，也不进行外部调用。
+
+- 站点沿用安装时确定的结算币种。价格按最小单位输入，JPY 和 KRW 展示整数，其余支持的币种展示两位小数。每个周期取生效时间已到且修订号最大的价格。未来生效的低版本不会覆盖后来追加的高版本。
+- 每个选项必须从白名单中选一个值，同周期所有配置同价。映射只转换选项字段名，省略的字段沿用原名。修改在售商品的选项会自动下架，须核对映射并重新上架。归档不可逆。下架与归档均保留历史修订、订单和明细。
+- 用户在 `/shop` 选配并核对报价，报价有效 15 分钟。价格或映射修订变化、商品版本变化、报价过期均要求重新获取报价并确认。每单新购一份。限购按用户和商品计算，0 表示不限，取消或到期的未付订单释放名额。
+- `/orders` 只展示本人的订单。未付订单自创建起 30 分钟有效，到期状态按数据库时钟在读取及写入校验时判定。正式站无启用渠道时返回 `payment_unconfigured`。本阶段只检查付款条件，不发起真实收款、不交付、不提供手工入账操作。
+- `/admin/orders` 向客服提供脱敏摘要，隐藏用户编号与配置。运营、财务、管理员及所有者可按用户编号查询完整订单。只有管理员和所有者可以代用户取消未付订单。
+
+### 交易接口
+
+以下路径均在 `/api/v1/` 下，沿用登录会话、同源与 CSRF 校验。写请求使用 JSON。金额字段 `amountMinor`、`renewMinor` 必须是十进制整数字符串。时间使用带时区的 RFC 3339 字符串。
+
+| 方法 | 路径 | 参数与行为 |
+|---|---|---|
+| GET | `products`、`admin/products` | 商城仅返回已上架商品和生效价格。管理端另含全部修订及占位账号 |
+| POST | `admin/products` | `sku`、`name`、`purchaseLimit`、`optionsSchema`（选项名到允许值数组的对象）。编辑需带 `id` 和 `version` |
+| POST | `admin/products/status` | `id`、`version`、`status`，状态取 published、offline、archived |
+| POST | `admin/prices` | `productId`、`cycle`（month、quarter、year）、两种金额和 `currency`，可选 `validFrom` |
+| POST | `admin/upstreams` | `name` 和 `status`（enabled、disabled）。编辑需带 `id` 和 `version` |
+| POST | `admin/mappings` | `productId`、`accountId`、`remoteSku`、`optionMap` |
+| POST | `quotes` | `productId`、`cycle`、`options`，无选项时传空对象 |
+| POST | `orders` | 只接受 `quoteId`。必须提供单一 `Idempotency-Key` 请求头，限 1 至 128 个英文字母、数字或 `._:-` |
+| GET | `orders`、`admin/orders` | 可传 `id`、`status`、`offset`，每页 30 条。后台可按 `orderNo` 和有权查看的 `user` 编号筛选 |
+| POST | `orders/cancel`、`admin/orders/cancel`、`orders/pay` | 提交 `id` 和列表中的 `version`。付款条件检查只对订单本人开放 |
+
+下单响应丢失时，保留原报价 ID 和同一幂等键重试，返回原订单的当前状态。相同账号用同一键提交不同报价会收到 HTTP 409 和 `idempotency_conflict`。收到 `quote_expired` 或 `quote_changed` 时，向用户展示新报价，确认后使用新键。已生成订单的报价不能换键再下单。
 
 ## 本地验证
 
