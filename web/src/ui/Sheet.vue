@@ -32,7 +32,8 @@ function trap(event: KeyboardEvent) {
   const last = items.at(-1)!
   if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
     event.preventDefault()
-    ;(event.shiftKey ? last : first).focus()
+    const next = event.shiftKey ? last : first
+    next.focus()
   }
 }
 </script>

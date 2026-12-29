@@ -27,7 +27,7 @@ const running = useVisibleMotion(root)
       <PillButton v-if="state === 'error'" variant="secondary" icon="refresh" @click="$emit('retry')">
         重新加载
       </PillButton>
-      <PillButton v-else-if="action" variant="secondary" icon="plus" @click="$emit('action')">
+      <PillButton v-else-if="action" variant="secondary" icon="arrow" @click="$emit('action')">
         {{ action }}
       </PillButton>
     </template>
