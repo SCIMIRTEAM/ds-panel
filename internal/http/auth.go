@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"net"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -51,88 +53,181 @@ func (a *auth) csrf(token string) string {
 func setAuth(w http.ResponseWriter, token string, age int) {
 	http.SetCookie(w, &http.Cookie{Name: authCookie, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: age, Value: token})
 }
+
+var routes = map[string]string{
+	"POST auth/login": "session.login", "POST auth/logout": "session.logout", "POST auth/theme": "account.theme",
+	"POST auth/register": "account.register", "POST auth/recover": "recovery.complete",
+	"POST auth/challenge": "mfa.verify", "POST auth/reauth": "session.reauth",
+	"GET me": "account.read", "POST me/profile": "account.profile", "POST me/password": "account.password",
+	"GET me/sessions": "sessions.read", "POST me/sessions/revoke": "session.revoke", "GET me/activity": "activity.read",
+	"POST me/mfa/enroll": "mfa.enroll", "POST me/mfa/activate": "mfa.activate",
+	"POST me/mfa/regenerate": "mfa.regenerate", "POST me/mfa/disable": "mfa.disable",
+	"GET admin/users": "admin.users.read", "GET admin/audit": "admin.audit.read",
+	"POST admin/registration": "admin.registration", "POST admin/users/status": "admin.status",
+	"POST admin/users/roles": "admin.roles", "POST admin/users/revoke": "admin.revoke",
+	"POST admin/users/recover": "admin.recover", "POST admin/users/reset-mfa": "admin.mfa_reset",
+	"POST admin/ledger/adjust-check": "admin.adjust_check",
+}
+
+func filters(r *http.Request, in *identity.Input) bool {
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return false
+	}
+	for key, list := range values {
+		if len(list) != 1 || len(list[0]) > 256 || strings.ContainsRune(list[0], 0) {
+			return false
+		}
+		value := list[0]
+		switch key {
+		case "id":
+			in.ID = value
+		case "q":
+			in.Query = value
+		case "role":
+			in.Role = value
+		case "sort":
+			in.Sort = value
+		case "direction":
+			in.Direction = value
+		case "status":
+			in.Status = value
+		case "action":
+			in.Action = value
+		case "outcome":
+			in.Outcome = value
+		case "target":
+			in.Target = value
+		case "request_id":
+			in.RequestID = value
+		case "offset":
+			n, err := strconv.Atoi(value)
+			if err != nil || n < 0 || n > 1000000 {
+				return false
+			}
+			in.Offset = n
+		default:
+			return false
+		}
+	}
+	return true
+}
+func (a *auth) validCSRF(r *http.Request, token string) bool {
+	return token != "" && len(r.Header.Values("X-CSRF-Token")) == 1 && hmac.Equal([]byte(a.csrf(token)), []byte(r.Header.Get("X-CSRF-Token")))
+}
+
 func (a *auth) serve(w http.ResponseWriter, r *http.Request, run *install.Runtime, index []byte) {
-	ctx := r.Context()
-	token := ""
-	if cookies := r.CookiesNamed(authCookie); len(cookies) == 1 && len(cookies[0].Value) == 43 {
+	var token string
+	if cookies := r.CookiesNamed(authCookie); len(cookies) == 1 {
 		token = cookies[0].Value
 	}
 	path := r.URL.Path
-	switch {
-	case r.Method == "GET" && (path == "/" || path == "/login" || path == "/home" || path == authPrefix+"session"):
-		account, err := identity.Session(ctx, run.DB, token)
-		if err != nil {
-			reject(w, 503, "DS-I301")
+	if r.Method == "GET" {
+		switch path {
+		case "/", "/login", "/register", "/recover", "/home", "/account", "/admin", authPrefix + "session":
+			a.page(w, r, run, index, token)
 			return
 		}
-		if path == authPrefix+"session" {
-			if account.Email == "" {
-				token = identity.Token()
+	} else if !a.validCSRF(r, token) {
+		reject(w, 403, "session_required")
+		return
+	}
+	event, ok := routes[r.Method+" "+strings.TrimPrefix(path, "/api/v1/")]
+	if !ok || !strings.HasPrefix(path, "/api/v1/") {
+		reject(w, 404, "not_found")
+		return
+	}
+	var in identity.Input
+	if r.Method == "GET" {
+		if !filters(r, &in) {
+			reject(w, 400, "invalid_filter")
+			return
+		}
+	} else if r.ContentLength != 0 {
+		if !decode(w, r, &in, 4096) {
+			return
+		}
+	} else if event != "session.logout" && event != "mfa.enroll" && event != "mfa.disable" && event != "mfa.regenerate" {
+		reject(w, 400, "invalid_form")
+		return
+	}
+	result, err := identity.Run(r.Context(), run.DB, run.Vault, token, event, in, func(id string) bool {
+		return a.allow(r.RemoteAddr, event+"/"+id)
+	})
+	if err != nil {
+		reject(w, 503, "unavailable")
+		return
+	}
+	if result.Clear {
+		setAuth(w, "", -1)
+	}
+	if next := result.Cookie; next != "" {
+		age := 12 * 3600
+		if strings.HasPrefix(next, "c_") && len(next) == 45 {
+			age = 300
+		}
+		setAuth(w, next, age)
+		result.Body["csrf"] = a.csrf(next)
+	}
+	if result.Status == 204 {
+		w.WriteHeader(204)
+		return
+	}
+	respond(w, result.Status, result.Body)
+}
+
+func (a *auth) page(w http.ResponseWriter, r *http.Request, run *install.Runtime, index []byte, token string) {
+	ctx := r.Context()
+	account, err := identity.Session(ctx, run.DB, token)
+	if err != nil {
+		reject(w, 503, "unavailable")
+		return
+	}
+	path := r.URL.Path
+	anonymous := account.ID == ""
+	if path == authPrefix+"session" {
+		var registration bool
+		if run.DB.QueryRowContext(ctx, "SELECT value::boolean FROM registration_setting").Scan(&registration) != nil {
+			reject(w, 503, "unavailable")
+			return
+		}
+		challenge := len(token) == 45 && strings.HasPrefix(token, "c_")
+		if anonymous && !challenge {
+			if len(token) == 43 {
+				setAuth(w, "", -1)
+				reject(w, 401, "session_required")
+				return
+			}
+			if len(token) != 45 || !strings.HasPrefix(token, "a_") {
+				token = "a_" + identity.Token()
 				setAuth(w, token, 900)
 			}
-			respond(w, 200, map[string]string{"email": account.Email, "site": run.Settings.Name, "mode": run.Settings.Mode, "csrf": a.csrf(token)})
-			return
 		}
-		target := "/login"
-		if account.Email != "" {
-			target = "/home"
-		}
-		if path != target {
-			http.Redirect(w, r, target, http.StatusSeeOther)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if account.Theme == "light" || account.Theme == "dark" || account.Theme == "system" {
-			index = bytes.Replace(index, []byte("<html "), []byte(`<html data-account-mode="`+account.Theme+`" `), 1)
-		}
-		w.Write(index)
-	case r.Method == "POST" && (path == authPrefix+"login" || path == authPrefix+"logout" || path == authPrefix+"theme"):
-		if token == "" || len(r.Header.Values("X-CSRF-Token")) != 1 || !hmac.Equal([]byte(a.csrf(token)), []byte(r.Header.Get("X-CSRF-Token"))) {
-			reject(w, 403, "session_required")
-			return
-		}
-		if path == authPrefix+"theme" {
-			var in struct {
-				Theme string `json:"theme"`
-			}
-			if !decode(w, r, &in, 100) {
-				return
-			}
-			if identity.SetTheme(ctx, run.DB, token, in.Theme) != nil {
-				reject(w, 403, "session_required")
-				return
-			}
-			w.WriteHeader(204)
-			return
-		}
-		if path == authPrefix+"logout" {
-			if r.ContentLength != 0 || identity.Logout(ctx, run.DB, token) != nil {
-				reject(w, 403, "session_required")
-				return
-			}
-			setAuth(w, "", -1)
-			w.WriteHeader(204)
-			return
-		}
-		var in struct {
-			Email    string `json:"email"`
-			Password string `json:"password"`
-		}
-		if !decode(w, r, &in, 2048) {
-			return
-		}
-		if !a.allow(r.RemoteAddr, in.Email) {
-			reject(w, 429, "backoff")
-			return
-		}
-		next, err := identity.Login(ctx, run.DB, in.Email, in.Password, token)
-		if err != nil {
-			reject(w, 401, "invalid_credentials")
-			return
-		}
-		setAuth(w, next, 12*3600)
-		respond(w, 200, map[string]string{"csrf": a.csrf(next)})
-	default:
-		reject(w, 404, "not_found")
+		respond(w, 200, map[string]any{"account": account, "email": account.Email, "site": run.Settings.Name,
+			"mode": run.Settings.Mode, "csrf": a.csrf(token), "registration": registration, "challenge": challenge})
+		return
 	}
+	public := path == "/login" || path == "/register" || path == "/recover"
+	if anonymous && !public {
+		http.Redirect(w, r, "/login", 303)
+		return
+	}
+	if !anonymous && (public || path == "/") {
+		http.Redirect(w, r, "/home", 303)
+		return
+	}
+	if path == "/admin" && !account.Has("users.read") {
+		_, err := identity.Run(ctx, run.DB, run.Vault, token, "admin.users.read", identity.Input{}, nil)
+		if err != nil {
+			reject(w, 503, "unavailable")
+			return
+		}
+		reject(w, 403, "forbidden")
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if account.Theme == "light" || account.Theme == "dark" || account.Theme == "system" {
+		index = bytes.Replace(index, []byte("<html "), []byte(`<html data-account-mode="`+account.Theme+`" `), 1)
+	}
+	w.Write(index)
 }

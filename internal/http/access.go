@@ -53,7 +53,7 @@ func (a Access) allowed(r *http.Request) bool {
 	if err != nil {
 		return false
 	}
-	if r.Method == http.MethodPost || len(r.Header.Values("Origin")) > 0 {
+	if r.Method != http.MethodGet || len(r.Header.Values("Origin")) > 0 {
 		if len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != a.origin {
 			return false
 		}

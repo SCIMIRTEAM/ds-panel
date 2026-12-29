@@ -159,7 +159,7 @@ func TestLiveInstallAndLogin(t *testing.T) {
 		}
 	}
 	post(authPrefix+"logout", nil, 204)
-	post(authPrefix+"theme", map[string]string{"theme": "dark"}, 403)
+	post(authPrefix+"theme", map[string]string{"theme": "dark"}, 401)
 	if getHome() != 303 {
 		t.Fatal("revoked session reused")
 	}
