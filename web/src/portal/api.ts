@@ -5,7 +5,7 @@ export type User = {
 }
 export type Account = User & { permissions: string[]; recent: boolean }
 export type State = {
-  account: Account; site: string; mode: string; registration: boolean; challenge: boolean; csrf: string
+  account: Account; site: string; mode: string; currency: string; timezone: string; registration: boolean; challenge: boolean; csrf: string
 }
 export const session = ref<State>()
 export const roles: Record<string, string> = {
@@ -13,6 +13,21 @@ export const roles: Record<string, string> = {
 }
 
 const messages: Record<string, string> = {
+  invalid_catalog: '请检查商品编码、配置选项、限购数和价格格式。',
+  catalog_conflict: '名称或编码重复，或数据已变更。请刷新后核对。',
+  price_required: '请先为商品添加已生效的价格。',
+  mapping_required: '请先启用上游账号，核对并添加有效映射。',
+  product_unavailable: '该商品已下架或上游账号不可用，请返回商城刷新。',
+  invalid_options: '可选配置或周期已变更，请刷新后重新选择。',
+  quote_expired: '报价已过期，请获取新报价并重新确认。',
+  quote_changed: '价格、配置或上游映射已变更，请获取新报价并重新确认。',
+  quote_used: '该报价已生成订单，请查看我的订单。',
+  idempotency_conflict: '该请求已用于另一笔订单，请核对订单记录。',
+  purchase_limit: '已达到该商品的限购数量，请先核对未付订单。',
+  invalid_order: '请核对订单号、用户编号或状态。',
+  order_conflict: '订单状态已变更或已过期，请刷新后核对。',
+  payment_unconfigured: '正式站尚未启用支付渠道，请联系站点管理员配置收款。',
+  payment_unavailable: '当前站点尚未开放支付，订单仍为待支付。',
   registration_closed: '站点已关闭注册。',
   invalid_input: '请检查填写的内容、密码强度及两次输入是否一致。',
   invalid_credentials: '验证失败，请核对凭据和动态码。',
@@ -29,11 +44,11 @@ export function message(err: unknown) {
 export function date(value: string) {
   return new Date(value).toLocaleString('zh-CN', { hour12: false })
 }
-export async function api<T = void>(path: string, body?: object): Promise<T> {
+export async function api<T = void>(path: string, body?: object, key?: string): Promise<T> {
   const response = await fetch('/api/v1/' + path, {
     method: body ? 'POST' : 'GET',
     cache: 'no-store', mode: 'same-origin', redirect: 'error',
-    headers: body ? { 'Content-Type': 'application/json', 'X-CSRF-Token': session.value?.csrf ?? '' } : {},
+    headers: body ? { ...(key ? { 'Idempotency-Key': key } : {}), 'Content-Type': 'application/json', 'X-CSRF-Token': session.value?.csrf ?? '' } : {},
     body: body && JSON.stringify(body),
   })
   if (response.status === 204) return undefined as T

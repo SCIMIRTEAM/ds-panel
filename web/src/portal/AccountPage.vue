@@ -8,10 +8,27 @@ import PillButton from '../ui/PillButton.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
 import PublicAccess from './PublicAccess.vue'
 import SecurityCenter from './SecurityCenter.vue'
+import Shop from './Shop.vue'
+import Orders from './Orders.vue'
+import SpotlightNav, { type Tab } from '../ui/SpotlightNav.vue'
+import Sheet from '../ui/Sheet.vue'
 import Users from '../admin/Users.vue'
 import { api, message, refresh, roles, session } from './api'
 
 const path = location.pathname
+const admin = path.startsWith('/admin')
+const placeholder = ref(false)
+const moduleName = ref('')
+const active: Tab = path === '/shop' || path === '/orders' ? 'shop' : path === '/account' ? 'user' : 'overview'
+function navigate(tab: Tab) {
+  if (tab === 'server' || tab === 'ticket') {
+    moduleName.value = tab === 'server' ? '服务器' : '工单'
+    placeholder.value = true
+    return
+  }
+  const url = { overview: '/home', user: '/account', shop: '/shop' }[tab]
+  if (path !== url) location.assign(url)
+}
 const error = ref('')
 const busy = ref(false)
 async function load() {
@@ -20,6 +37,7 @@ async function load() {
     await refresh()
     const title: Record<string, string> = {
       '/login': '登录', '/register': '注册', '/recover': '找回密码',
+      '/shop': '商城', '/orders': '我的订单', '/admin/orders': '订单管理',
       '/home': '站点概览', '/account': '个人中心', '/admin': '管理后台',
     }
     document.title = title[path] + ' · ' + session.value!.site
@@ -52,7 +70,7 @@ onMounted(load)
 </script>
 
 <template>
-  <main class="account stack" :class="{ narrow: !session?.account.id, wide: path === '/admin' }">
+  <main class="account stack" :class="{ narrow: !session?.account.id, wide: admin || active === 'shop' }">
     <Card v-if="!session">
       <LoadState v-if="!error" state="loading" />
       <PillButton v-else icon="refresh" @click="load">重新加载</PillButton>
@@ -63,11 +81,21 @@ onMounted(load)
         <div class="row">
           <a href="/home" :aria-current="path === '/home' ? 'page' : undefined">概览</a>
           <a href="/account" :aria-current="path === '/account' ? 'page' : undefined">个人中心</a>
+          <a href="/shop" :aria-current="path === '/shop' ? 'page' : undefined">商城</a>
+          <a href="/orders" :aria-current="path === '/orders' ? 'page' : undefined">我的订单</a>
+          <a v-if="session.account.permissions.includes('order.summary')" href="/admin/orders"
+            :aria-current="path === '/admin/orders' ? 'page' : undefined">订单管理</a>
           <a v-if="session.account.permissions.includes('users.read')" href="/admin"
             :aria-current="path === '/admin' ? 'page' : undefined">管理后台</a>
         </div>
         <PillButton variant="secondary" icon="power" :loading="busy" @click="logout">退出登录</PillButton>
       </nav>
+      <Shop v-if="path === '/shop'" />
+      <Orders v-if="path === '/orders' || path === '/admin/orders'" :admin="admin" />
+      <SpotlightNav v-if="!admin" :model-value="active" @update:model-value="navigate" />
+      <Sheet v-model="placeholder" :title="moduleName">
+        <LoadState state="empty" :title="moduleName + '暂未开放'" description="当前可在商城选择商品，或在我的订单中核对未付订单。" />
+      </Sheet>
       <SecurityCenter v-if="path === '/account'" />
       <Users v-if="path === '/admin'" />
       <template v-if="path === '/home'">
@@ -104,21 +132,26 @@ onMounted(load)
 
 <style>
 .account { width: min(100%, 720px); margin: clamp(16px, 4vh, 48px) auto 0 }
-.account.wide { width: min(100%, 1040px) }
+.account.wide { width: min(100%, 1200px) }
 .account.narrow { max-width: 440px; margin-top: clamp(24px, 9vh, 108px) }
-.account .spread { justify-content: space-between }
+.trade .spread, .account .spread { justify-content: space-between }
 .account .paper h2 { font: var(--app-bar-title) }
-.account [role=alert] { color: var(--danger) }
+.trade [role=alert], .account [role=alert] { color: var(--danger) }
 .account a { display: inline-flex; align-items: center; min-height: var(--touch); color: var(--link); font: var(--button) }
 .account nav a { text-decoration: none; padding-inline: var(--space-sm) }
 .account nav a[aria-current] { border-radius: var(--radius-pill); background: var(--brand-soft) }
 .account .pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); align-items: start }
 .account .detail { border-top: var(--line) solid var(--divider); padding-top: var(--space-md) }
-.account .small { font: var(--body-small) }
-.account .mono { font: var(--code); overflow-wrap: anywhere }
-.account select {
+.trade .small, .account .small { font: var(--body-small) }
+.trade .mono, .account .mono { font: var(--code); overflow-wrap: anywhere }
+.commerce-grid { display: grid; gap: var(--space-md); grid-template-columns: minmax(0, 1fr) }
+.commerce-grid .row > *, .trade .row > * { min-width: 0; max-width: 100% }
+.trade label { font: var(--label) }
+.trade select, .account select {
+  min-width: 0; max-width: 100%;
   color: inherit; font: var(--body); border: var(--line) solid var(--field-edge); min-height: 46px; width: 100%;
   background: var(--well); border-radius: var(--radius-control); padding: var(--space-md);
 }
-@media (min-width: 768px) { .account .pair { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+@media (min-width: 1200px) { .account .commerce-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) } }
+@media (min-width: 768px) { .commerce-grid, .account .pair { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
 </style>
