@@ -37,6 +37,8 @@ func setupPluginPG(t *testing.T) (*sql.DB, *extensions.Host, string) {
 		migrations.Ledger,
 		migrations.Upstream,
 		migrations.Plugins,
+		migrations.Payments,
+		migrations.GenericRest,
 	} {
 		if _, err := pg.DB.Exec(stmt); err != nil {
 			t.Fatalf("schema setup failed: %v", err)
