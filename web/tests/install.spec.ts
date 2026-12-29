@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync, spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHmac, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -165,8 +165,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
   })
 }
 
-for (const source of ['bundled', 'external']) {
-  test(source + ' · PostgreSQL install, concurrent confirmation, sign in and logout', async ({ page, browser }) => {
+for (const source of ['bundled', 'external', 'security']) {
+  test(source === 'security' ? 'security · registration, challenge, administration and revocation'
+    : source + ' · PostgreSQL install, concurrent confirmation, sign in and logout', async ({ page, browser }) => {
     test.skip(!process.env.DS_TEST_PG_DSN, 'Requires a disposable loopback PostgreSQL cluster')
     test.setTimeout(90_000)
     const dir = mkdtempSync(join(root, 'db-'))
@@ -295,6 +296,14 @@ for (const source of ['bundled', 'external']) {
         for (const value of [password, code, readFileSync(db.DS_DB_RUNTIME_PASSWORD_FILE, 'utf8')]) {
           expect(await app.leaked(value)).toBe(false)
         }
+        if (source === 'security') {
+          const visitor = await browser.newContext({ colorScheme: 'light', reducedMotion: 'reduce' })
+          try {
+            await securityJourney(page, await visitor.newPage(), app.origin, password)
+          } finally {
+            await visitor.close()
+          }
+        }
         expect(await page.evaluate(async () => (await fetch('/api/v1/auth/logout', { method: 'POST' })).status)).toBe(403)
         await button('退出登录').click()
         await expect(page).toHaveURL(app.origin + '/login')
@@ -315,4 +324,133 @@ for (const source of ['bundled', 'external']) {
     }
     expect(output.trim().split('\n').at(-1)).toBe('1')
   })
+}
+
+// Independent authenticator for the randomly provisioned test account.
+function authenticator(encoded: string) {
+  const bits = [...encoded].map(c => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('')
+  const seed = Buffer.from(bits.match(/.{8}/g)!.map(b => parseInt(b, 2)))
+  const step = Buffer.alloc(8)
+  step.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)))
+  const sum = createHmac('sha1', seed).update(step).digest()
+  return String((sum.readUInt32BE(sum[19] & 15) & 0x7fffffff) % 1000000).padStart(6, '0')
+}
+
+async function layout(page: Page) {
+  for (const width of [360, 390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 880 })
+    for (const size of ['200%', '100%']) {
+      const fits = await page.evaluate(fontSize => {
+        document.documentElement.style.fontSize = fontSize
+        return document.documentElement.scrollWidth <= innerWidth
+      }, size)
+      expect(fits, String(width) + 'px at ' + size).toBe(true)
+    }
+  }
+  await checkColors(page)
+}
+
+async function securityJourney(admin: Page, visitor: Page, origin: string, ownerPassword: string) {
+  const field = (label: string) => visitor.getByLabel(label, { exact: true })
+  const click = (name: string) => visitor.getByRole('button', { name, exact: true }).click()
+  const manage = (name: string) => admin.getByRole('button', { name, exact: true }).click()
+  const email = 'member@example.invalid'
+  let password = randomBytes(18).toString('hex') + '1aZ!'
+  const login = async () => {
+    await field('邮箱').fill(email)
+    await field('密码').fill(password)
+    await click('登录')
+  }
+  await admin.getByRole('link', { name: '管理后台' }).click()
+  await expect(admin.getByRole('button', { name: '开启注册' })).toBeDisabled()
+  await admin.getByLabel('当前账号密码', { exact: true }).fill(ownerPassword)
+  await manage('验证身份')
+  await manage('开启注册')
+  await manage('确认操作')
+  await expect(admin.getByRole('button', { name: '关闭注册' })).toBeVisible()
+  await layout(admin)
+  await visitor.goto(origin + '/login')
+  await visitor.getByRole('link', { name: '注册账号' }).click()
+  await field('邮箱').fill(email)
+  await layout(visitor)
+  await field('密码').fill(password)
+  await field('确认密码').fill(password)
+  await click('创建账号')
+  await expect(visitor.getByRole('status')).toContainText('注册请求已处理')
+  await visitor.getByRole('link', { name: '返回登录' }).click()
+  await login()
+  await expect(visitor).toHaveURL(origin + '/home')
+  await expect(visitor.getByRole('link', { name: '管理后台' })).toHaveCount(0)
+  expect((await visitor.request.get(origin + '/admin')).status()).toBe(403)
+  await visitor.getByRole('link', { name: '个人中心' }).click()
+  await field('显示名称').fill('星空用户')
+  await click('保存资料')
+  await expect(visitor.getByRole('status')).toContainText('已保存')
+  await layout(visitor)
+  await field('当前密码').fill(password)
+  password = randomBytes(18).toString('hex') + '2rA!'
+  await field('新密码').fill(password)
+  await field('确认新密码').fill(password)
+  await click('更新密码')
+  await expect(visitor.getByRole('status')).toContainText('密码已更改')
+  await field('会话').check()
+  await expect(visitor.getByText('当前会话')).toBeVisible()
+  await field('安全').check()
+  await field('当前账号密码').fill(password)
+  await click('验证身份')
+  await click('绑定验证器')
+  const seed = await visitor.locator('[data-seed]').innerText()
+  await field('验证器动态码').fill(authenticator(seed))
+  await click('验证并绑定')
+  await expect(visitor.locator('[data-recovery]')).toHaveCount(10)
+  const code = await visitor.locator('[data-recovery]').first().innerText()
+  await layout(visitor)
+  await click('我已保存')
+  await expect(visitor.locator('[data-recovery]')).toHaveCount(0)
+  const stored = await visitor.evaluate(() => JSON.stringify([localStorage, sessionStorage]))
+  expect([code, seed, password].some(value => stored.includes(value))).toBe(false)
+  await click('退出登录')
+  await login()
+  await expect(visitor.getByRole('heading', { name: '二步验证' })).toBeVisible()
+  expect((await visitor.request.get(origin + '/api/v1/me')).status()).toBe(401)
+  await field('动态码或恢复码').fill(code)
+  await click('验证并登录')
+  await visitor.getByRole('link', { name: '个人中心' }).click()
+  await field('活动').check()
+  await expect(visitor.getByText('使用恢复码', { exact: true })).toBeVisible()
+  await layout(visitor)
+  await admin.getByLabel('搜索账号').fill(email)
+  await manage('查询用户')
+  await admin.getByRole('article').filter({ hasText: email }).getByRole('button').click()
+  await expect(admin.getByText('MFA 已绑定')).toBeVisible()
+  await layout(admin)
+  await manage('停用账号')
+  await manage('确认操作')
+  await expect(admin.getByRole('button', { name: '启用账号' })).toBeVisible()
+  expect((await visitor.request.get(origin + '/api/v1/me')).status()).toBe(401)
+  await manage('启用账号')
+  await manage('确认操作')
+  await manage('重置多因素认证')
+  await admin.getByLabel('凭据遗失').check()
+  await manage('确认操作')
+  await expect(admin.getByText('MFA 未绑定')).toBeVisible()
+  await manage('签发恢复令牌')
+  await admin.getByLabel('身份核实').check()
+  await manage('确认操作')
+  const grant = await admin.locator('[data-grant]').innerText()
+  await manage('完成交付')
+  await visitor.context().clearCookies()
+  await visitor.goto(origin + '/recover')
+  await field('邮箱').fill(email)
+  await field('恢复令牌').fill(grant)
+  password = randomBytes(18).toString('hex') + '1eQ!'
+  await field('新密码').fill(password)
+  await field('确认密码').fill(password)
+  await click('重设密码')
+  await expect(visitor.getByRole('status')).toContainText('密码已更新')
+  await admin.getByLabel('审计日志', { exact: true }).check()
+  await admin.getByLabel('操作', { exact: true }).fill('recovery.complete')
+  await manage('查询审计日志')
+  await expect(admin.getByRole('heading', { name: '重设密码', exact: true })).toBeVisible()
+  await layout(admin)
 }
