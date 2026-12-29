@@ -1,8 +1,9 @@
-// Command mkbundle prints deterministic TEST-ONLY signed sample plugin bundles
+// Command mkbundle prints TEST-ONLY signed sample plugin bundles
 // as JSON for local end-to-end tests. Never use TEST-ONLY keys in production.
 package main
 
 import (
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"os"
@@ -24,14 +25,27 @@ func pack(b samples.Bundle) bundleJSON {
 }
 
 func main() {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		panic(err)
+	}
+	t1, t2 := samples.ThemeBundle("1.0.0", priv), samples.ThemeBundle("1.1.0", priv)
+	e1, e2 := samples.Entry(t1), samples.Entry(t2)
+	catalog := samples.SignedCatalog(priv, e1, e2)
+	e1.Revoked = true
 	out := map[string]any{
-		"keyId":     samples.TestOnlyKeyID,
-		"publisher": samples.TestOnlyPublisher,
-		"publicKey": samples.TestOnlyPublicKeyBase64(),
-		"v1":        pack(samples.SampleV1()),
-		"v2":        pack(samples.SampleV2()),
-		"v2Fail":    pack(samples.SampleV2FailUpgrade()),
-		"badSig":    pack(samples.SampleBadSignature()),
+		"themeKey":       base64.StdEncoding.EncodeToString(pub),
+		"themeV1":        pack(t1),
+		"themeV2":        pack(t2),
+		"catalog":        catalog,
+		"revokedCatalog": samples.SignedCatalog(priv, e1, e2),
+		"keyId":          samples.TestOnlyKeyID,
+		"publisher":      samples.TestOnlyPublisher,
+		"publicKey":      samples.TestOnlyPublicKeyBase64(),
+		"v1":             pack(samples.SampleV1()),
+		"v2":             pack(samples.SampleV2()),
+		"v2Fail":         pack(samples.SampleV2FailUpgrade()),
+		"badSig":         pack(samples.SampleBadSignature()),
 	}
 	_ = json.NewEncoder(os.Stdout).Encode(out)
 }

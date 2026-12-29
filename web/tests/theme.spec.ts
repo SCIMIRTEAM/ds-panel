@@ -164,3 +164,31 @@ test('rendered text, charts, pseudo-elements, SVG and button paints stay clean',
     }
   }
 })
+
+test('stage 12 · validate complete theme, reject unsafe literals, layouts, markup and low contrast', async ({ page }) => {
+  const theme = JSON.parse(readFileSync('../extensions/samples/theme.json', 'utf8'))
+  await page.goto('/')
+  const accepted = await page.evaluate(async ({ theme, validator }) => {
+    const { validateTheme }: Validator = await import(validator)
+    validateTheme(theme)
+    const invalid = [
+      (t: typeof theme) => { delete t.dark },
+      (t: typeof theme) => { delete t.light['chart-bar'] },
+      (t: typeof theme) => { t.light['text-primary'] = '#fff' },
+      (t: typeof theme) => { t.mark.fill = '#FF514B00' },
+      (t: typeof theme) => { t.mark.stroke = 'hsl(2 100% 64.705882%)' },
+      (t: typeof theme) => { t.dark['chart-selected'] = 'rgba(255, 81, 75, .2)' },
+      (t: typeof theme) => { t.layout['space-lg'] = 99 },
+      (t: typeof theme) => { t.layout.display = 'none' },
+      (t: typeof theme) => { t.mark.path = '<script>alert(1)</script>' },
+      (t: typeof theme) => { t.dark.shadow = 'url(https://example.invalid)' },
+      (t: typeof theme) => { t.overrides = { color: 'expression(1)' } },
+    ]
+    return invalid.flatMap((change, i) => {
+      const t = structuredClone(theme)
+      change(t)
+      try { validateTheme(t); return [i] } catch { return [] }
+    })
+  }, { theme, validator })
+  expect(accepted).toEqual([])
+})

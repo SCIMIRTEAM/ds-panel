@@ -61,11 +61,6 @@ type ManifestEvent struct {
 	Handler string `json:"handler"`
 }
 
-type ManifestSlot struct {
-	Slot string `json:"slot"`
-	View string `json:"view"`
-}
-
 type Manifest struct {
 	ManifestVersion int               `json:"manifestVersion"`
 	ID              string            `json:"id"`
@@ -292,8 +287,21 @@ func ParseManifest(raw []byte) (Manifest, error) {
 	if len(m.Slots) > 0 && !slices.Contains(m.Capabilities, "ui.slot") {
 		return Manifest{}, errors.New("slots declared without ui.slot capability")
 	}
+	if len(m.Slots) > 12 {
+		return Manifest{}, errors.New("too many slots")
+	}
+	if m.Kind == "theme" {
+		if len(m.Events)+len(m.Hooks) > 0 || m.Settings != nil || !safeText(m.Name, 96) || !safeText(m.Publisher, 96) {
+			return Manifest{}, errors.New("theme must be declarative")
+		}
+		for _, c := range m.Capabilities {
+			if c != "ui.slot" {
+				return Manifest{}, errors.New("unsupported theme capability")
+			}
+		}
+	}
 	for _, sl := range m.Slots {
-		if !slices.Contains(AllowedSlots, sl.Slot) || !cleanLabel(sl.View, 64) {
+		if !sl.valid() {
 			return Manifest{}, fmt.Errorf("invalid slot declaration: %s", sl.Slot)
 		}
 	}

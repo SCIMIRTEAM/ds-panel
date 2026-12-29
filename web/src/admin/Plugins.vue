@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import Market from './Market.vue'
+import ThemePreview from './ThemePreview.vue'
+import PluginSlots from '../ui/PluginSlots.vue'
+import { announceAppearance } from '../themes/appearance'
+import { validateTheme, type Theme } from '../themes/validate'
 import Card from '../ui/Card.vue'
 import Field from '../ui/Field.vue'
 import Icon from '../ui/Icon.vue'
@@ -18,15 +23,19 @@ type TrustKey = {
 }
 type Endpoint = { id: string; name: string; baseUrl: string; status: 'enabled' | 'disabled'; createdAt: string }
 type SchemaProp = {
+  $ref?: string; title?: string; description?: string
   type?: string; enum?: string[]; const?: unknown; default?: unknown
   minimum?: number; maximum?: number; minLength?: number; maxLength?: number
-  'x-secret'?: boolean; 'x-ui'?: { widget?: string; label?: string }
+  'x-secret'?: boolean; 'x-ui'?: { widget?: string; label?: string; order?: number; group?: string }
 }
 type SettingsSchema = {
+  $defs?: Record<string, SchemaProp>; definitions?: Record<string, SchemaProp>
+  dependentRequired?: Record<string, string[]>; else?: { required?: string[] }
   properties?: Record<string, SchemaProp>; required?: string[]
   if?: { properties?: Record<string, { const?: unknown }> }; then?: { required?: string[] }
 }
 type PluginVersion = {
+  revoked?: boolean
   version: string; digest: string; settingsSchema?: SettingsSchema; settingsVersion: number
   keyId?: string; signatureVerified: boolean; packageSize: number; installedAt: string; grants: string[]
   manifest: {
@@ -47,6 +56,7 @@ type Invocation = {
   errorCode?: string; safeMessage?: string; durationMs: number; occurredAt: string
 }
 type PluginItem = {
+  themeAreas?: string[]
   pluginId: string; name: string; kind: string; publisher: string; license: string
   activeVersion?: string; state: string; inFlight: number; consecutiveFailures: number
   circuitOpenUntil?: string; lastError?: string; lastErrorAt?: string; lastDurationMs: number
@@ -88,7 +98,10 @@ function deliveryBadge(state: string) {
   return 'unpaid' as const
 }
 
-const tab = ref<'installed' | 'trust' | 'events'>('installed')
+const tab = ref<'installed' | 'market' | 'updates' | 'trust' | 'events'>('installed')
+const marketRevision = ref(0)
+const preview = ref<Theme>()
+const area = ref('both')
 const plugins = ref<PluginItem[]>([])
 const trustKeys = ref<TrustKey[]>([])
 const endpoints = ref<Endpoint[]>([])
@@ -122,7 +135,7 @@ const epUrl = ref('')
 
 // Plugin detail & management sheet
 const detailOpen = ref(false)
-const detailView = ref<'overview' | 'grants' | 'settings' | 'upgrade' | 'uninstall'>('overview')
+const detailView = ref<'overview' | 'preview' | 'grants' | 'settings' | 'upgrade' | 'uninstall'>('overview')
 const selected = ref<PluginItem>()
 const targetVersion = ref('')
 const selectedGrants = ref<string[]>([])
@@ -153,15 +166,25 @@ const activeOrLatestVersion = computed(() => {
 const schemaEntries = computed(() => {
   const schema = activeOrLatestVersion.value?.settingsSchema
   if (!schema?.properties) return []
-  return Object.entries(schema.properties)
+  return Object.entries(schema.properties).map(([key, prop]): [string, SchemaProp] => {
+    if (!prop.$ref) return [key, prop]
+    const [, kind, name] = prop.$ref.split('/')
+    const base = (kind === '$defs' ? schema.$defs : schema.definitions)?.[name]
+    return [key, { ...base, ...prop }]
+  }).sort(([, a], [, b]) => (a['x-ui']?.order ?? 0) - (b['x-ui']?.order ?? 0))
 })
 
 function isConditionallyRequired(field: string) {
   const schema = activeOrLatestVersion.value?.settingsSchema
   if (!schema) return false
   if (schema.required?.includes(field)) return true
-  if (schema.if?.properties && schema.then?.required?.includes(field)) {
-    return Object.entries(schema.if.properties).every(([k, rule]) => formValues.value[k] === rule.const)
+  for (const [trigger, required] of Object.entries(schema.dependentRequired ?? {})) {
+    const value = formValues.value[trigger]
+    if (required.includes(field) && (value !== '' && value != null || formSecrets.value[trigger] || selected.value?.settings?.secrets[trigger]?.configured)) return true
+  }
+  if (schema.if?.properties) {
+    const matches = Object.entries(schema.if.properties).every(([k, rule]) => formValues.value[k] === rule.const)
+    return !!(matches ? schema.then : schema.else)?.required?.includes(field)
   }
   return false
 }
@@ -195,12 +218,44 @@ async function openPlugin(p: PluginItem) {
   try {
     const res = await api<{ plugins: PluginItem[] }>('admin/plugins?id=' + encodeURIComponent(p.pluginId))
     selected.value = res.plugins[0] ?? p
+    const bound = selected.value.themeAreas
+    area.value = bound?.length === 1 ? bound[0] : 'both'
     targetVersion.value = selected.value.activeVersion || selected.value.versions[0]?.version || ''
     detailView.value = 'overview'
     detailOpen.value = true
   } catch (err) { failure.value = message(err) }
   finally { busy.value = false }
 }
+
+async function previewTheme() {
+  const p = selected.value
+  if (!p || busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    const result = await api<{ theme: unknown }>('admin/plugins/preview', { pluginId: p.pluginId, version: targetVersion.value })
+    preview.value = validateTheme(result.theme)
+    detailView.value = 'preview'
+  } catch (err) { error.value = message(err) }
+  finally { busy.value = false }
+}
+
+async function reviewUpgrade(id: string, version: string) {
+  const p = plugins.value.find(x => x.pluginId === id)
+  if (!p || busy.value) return
+  await openPlugin(p)
+  if (!detailOpen.value || selected.value?.pluginId !== id) return
+  openUpgrade()
+  upgradeTarget.value = version
+}
+
+watch(upgradeTarget, () => { approveCaps.value = []; requiredNewCaps.value = [] })
+const upgradeDiff = computed(() => {
+  const p = selected.value
+  const grants = p?.versions.find(v => v.version === p.activeVersion)?.grants ?? []
+  const capabilities = p?.versions.find(v => v.version === upgradeTarget.value)?.manifest.capabilities ?? []
+  return { added: capabilities.filter(c => !grants.includes(c)), removed: grants.filter(c => !capabilities.includes(c)) }
+})
 
 function openGrants() {
   const v = activeOrLatestVersion.value
@@ -214,9 +269,9 @@ function openSettings() {
   const p = selected.value
   const v = activeOrLatestVersion.value
   if (!p || !v?.settingsSchema?.properties) return
-  const vals: Record<string, unknown> = {}
-  const secs: Record<string, string> = {}
-  for (const [k, prop] of Object.entries(v.settingsSchema.properties)) {
+  const vals: Record<string, unknown> = Object.create(null)
+  const secs: Record<string, string> = Object.create(null)
+  for (const [k, prop] of schemaEntries.value) {
     if (prop['x-secret']) {
       secs[k] = ''
     } else if (p.settings?.values && k in p.settings.values) {
@@ -239,7 +294,7 @@ function openSettings() {
 function openUpgrade() {
   const p = selected.value
   if (!p) return
-  const other = p.versions.find(v => v.version !== p.activeVersion)
+  const other = p.versions.find(v => v.version !== p.activeVersion && !v.revoked)
   upgradeTarget.value = other?.version ?? ''
   approveCaps.value = []
   requiredNewCaps.value = []
@@ -274,7 +329,7 @@ async function submitImport() {
   } catch (err) {
     error.value = err instanceof SyntaxError ? '签名信封不是合法的 JSON 格式。' : message(err)
   } finally { busy.value = false }
-  if (!error.value) await load()
+  if (!error.value) { marketRevision.value++; await load() }
 }
 
 async function submitTrust() {
@@ -306,6 +361,7 @@ async function revokeKey(k: TrustKey) {
   failure.value = notice.value = ''
   try {
     await api('admin/plugins/keys/revoke', { keyId: k.keyId })
+    void announceAppearance()
     notice.value = '已撤销签名密钥 ' + k.keyId + '。'
   } catch (err) { failure.value = message(err) }
   finally { busy.value = false }
@@ -322,6 +378,7 @@ async function saveGrants() {
     await api('admin/plugins/grants', {
       pluginId: p.pluginId, version: v.version, scope: 'site', capabilities: selectedGrants.value,
     })
+    void announceAppearance()
     notice.value = '已更新版本 ' + v.version + ' 的能力授权。'
     detailView.value = 'overview'
     await refreshSelected(p.pluginId)
@@ -337,13 +394,17 @@ async function saveSettings() {
   error.value = ''
   conflictDiff.value = []
   try {
-    const payload: Record<string, unknown> = {}
-    for (const [k, prop] of Object.entries(v.settingsSchema.properties)) {
+    const payload: Record<string, unknown> = Object.create(null)
+    for (const [k, prop] of schemaEntries.value) {
       if (prop['x-secret']) {
         if (formSecrets.value[k]) payload[k] = formSecrets.value[k]
       } else if (prop.type === 'integer') {
         const raw = formValues.value[k]
-        if (raw !== '' && raw !== undefined && raw !== null) payload[k] = parseInt(String(raw), 10)
+        if (raw !== '' && raw !== undefined && raw !== null) {
+          const n = Number(raw)
+          if (!/^-?\d+$/.test(String(raw)) || !Number.isSafeInteger(n) || n < (prop.minimum ?? -Infinity) || n > (prop.maximum ?? Infinity)) throw new Error('invalid_settings')
+          payload[k] = n
+        }
       } else if (prop.type === 'boolean') {
         payload[k] = Boolean(formValues.value[k])
       } else if (formValues.value[k] !== '' && formValues.value[k] !== undefined) {
@@ -405,7 +466,7 @@ async function runLifecycle(action: 'enable' | 'disable' | 'isolate' | 'upgrade'
   error.value = notice.value = ''
   try {
     if (action === 'enable') {
-      await api('admin/plugins/enable', { pluginId: p.pluginId, version: targetVersion.value })
+      await api('admin/plugins/enable', { pluginId: p.pluginId, version: targetVersion.value, area: area.value })
       notice.value = '插件已通过校验与健康检查并启用。'
     } else if (action === 'disable') {
       await api('admin/plugins/disable', { pluginId: p.pluginId })
@@ -417,6 +478,7 @@ async function runLifecycle(action: 'enable' | 'disable' | 'isolate' | 'upgrade'
       await api('admin/plugins/upgrade', {
         pluginId: p.pluginId, version: upgradeTarget.value, approveCapabilities: approveCaps.value,
       })
+      targetVersion.value = upgradeTarget.value
       notice.value = '已原子切换至版本 ' + upgradeTarget.value + '。'
       detailView.value = 'overview'
     } else if (action === 'uninstall') {
@@ -424,7 +486,8 @@ async function runLifecycle(action: 'enable' | 'disable' | 'isolate' | 'upgrade'
       notice.value = purgeData.value ? '插件已卸载并清除私有 KV 与无引用凭据。' : '插件已卸载，配置历史与审计已保留。'
       detailOpen.value = false
     }
-    await load()
+    await announceAppearance()
+    marketRevision.value++
     if (detailOpen.value) await refreshSelected(p.pluginId)
   } catch (err) {
     if (err instanceof ApiError && err.message === 'capability_approval_required') {
@@ -432,6 +495,7 @@ async function runLifecycle(action: 'enable' | 'disable' | 'isolate' | 'upgrade'
     }
     error.value = message(err)
   } finally { busy.value = false }
+  if (!error.value) await load()
 }
 
 async function submitReplay() {
@@ -452,7 +516,9 @@ async function refreshSelected(pluginId: string) {
   const res = await api<{ plugins: PluginItem[] }>('admin/plugins?id=' + encodeURIComponent(pluginId))
   if (res.plugins[0]) {
     selected.value = res.plugins[0]
-    targetVersion.value = selected.value.activeVersion || selected.value.versions[0]?.version || ''
+    if (!selected.value.versions.some(v => v.version === targetVersion.value)) {
+      targetVersion.value = selected.value.activeVersion || selected.value.versions[0]?.version || ''
+    }
   }
 }
 
@@ -463,12 +529,14 @@ onMounted(load)
   <div class="row spread">
     <h1>插件宿主管理</h1>
     <div class="row">
-      <PillButton variant="ghost" icon="refresh" :disabled="busy" @click="load">刷新</PillButton>
+      <PillButton variant="ghost" icon="refresh" :disabled="busy" @click="marketRevision++; load()">刷新</PillButton>
       <PillButton icon="layers" @click="error = ''; importOpen = true">离线导入包</PillButton>
     </div>
   </div>
-  <Segments v-model="tab" label="插件管理视图" :options="[
+  <Segments v-model="tab" class="tabs" label="插件管理视图" :options="[
     { value: 'installed', label: '已安装 (' + plugins.length + ')' },
+    { value: 'market', label: '市场' },
+    { value: 'updates', label: '待处理更新' },
     { value: 'trust', label: '信任根与端点' },
     { value: 'events', label: '事件队列 (' + deliveries.filter(d => d.state === 'isolated').length + ' 隔离)' },
   ]" />
@@ -477,7 +545,10 @@ onMounted(load)
     <LoadState state="error" :title="failure" @retry="load" />
   </Card>
 
+  <Market v-else-if="tab === 'market' || tab === 'updates'" :updates="tab === 'updates'" :revision="marketRevision"
+    :keys="trustKeys" :endpoints="endpoints" :kinds="kindLabels" @changed="load" @upgrade="reviewUpgrade" />
   <template v-else-if="tab === 'installed'">
+    <PluginSlots v-if="!detailOpen" name="admin.plugin.settings" />
     <form class="plugin-filters" @submit.prevent="load">
       <label class="stack">插件类型
         <select v-model="kindFilter">
@@ -506,6 +577,13 @@ onMounted(load)
           <span>最近耗时 {{ p.lastDurationMs }} ms</span>
           <span>连续失败 {{ p.consecutiveFailures }} 次</span>
         </div>
+        <div v-if="p.kind === 'theme'" class="row spread small">
+          <span class="secondary">当前应用范围</span>
+          <strong>{{ p.themeAreas?.map(a => a === 'admin' ? '管理后台' : '用户端').join('、') || '未应用' }}</strong>
+        </div>
+        <p v-for="v in p.versions.filter(x => x.revoked)" :key="v.version" role="alert" class="small">
+          版本 {{ v.version }} 或签名密钥已撤销，请核查并停用或升级。
+        </p>
         <p v-if="p.circuitOpenUntil" role="alert" class="small">熔断中，截止 {{ localDate(p.circuitOpenUntil) }}</p>
         <p v-if="p.lastError" class="small secondary">最近异常：{{ p.lastError }}</p>
         <template #footer>
@@ -639,7 +717,8 @@ onMounted(load)
       <p v-if="testResult" role="status">{{ testResult }}</p>
       <p v-if="error" role="alert">{{ error }}</p>
 
-      <template v-if="detailView === 'overview'">
+      <ThemePreview v-if="detailView === 'preview' && preview" :theme="preview" @exit="detailView = 'overview'" />
+      <template v-else-if="detailView === 'overview'">
         <label v-if="selected.versions.length > 1" class="stack">查看版本
           <select v-model="targetVersion">
             <option v-for="v in selected.versions" :key="v.version" :value="v.version">
@@ -661,6 +740,15 @@ onMounted(load)
           </div>
         </div>
 
+        <p v-if="activeOrLatestVersion?.revoked" role="alert">此版本已撤销，请选择其他可信版本。</p>
+        <template v-if="selected.kind === 'theme'">
+          <PillButton variant="secondary" @click="previewTheme">安全预览</PillButton>
+          <label class="stack">应用范围
+            <select v-model="area"><option value="both">用户端和管理后台</option><option value="portal">仅用户端</option><option value="admin">仅管理后台</option></select>
+          </label>
+          <PillButton v-if="selected.state === 'enabled' && targetVersion === selected.activeVersion" :disabled="!session?.account.recent || activeOrLatestVersion?.revoked"
+            :loading="busy" @click="runLifecycle('enable')">应用主题范围</PillButton>
+        </template>
         <Reauth v-if="!session?.account.recent" />
         <div class="row">
           <PillButton variant="secondary" icon="check" @click="openGrants">能力授权</PillButton>
@@ -668,7 +756,7 @@ onMounted(load)
           <PillButton variant="secondary" icon="monitor" :loading="busy" @click="runReadOnlyTest">只读测试</PillButton>
         </div>
         <div class="row">
-          <PillButton v-if="selected.state !== 'enabled' && selected.state !== 'draining'" icon="power" :loading="busy" :disabled="!session?.account.recent" @click="runLifecycle('enable')">启用插件</PillButton>
+          <PillButton v-if="selected.state !== 'enabled' && selected.state !== 'draining'" icon="power" :loading="busy" :disabled="!session?.account.recent || activeOrLatestVersion?.revoked" @click="runLifecycle('enable')">启用插件</PillButton>
           <PillButton v-if="selected.state === 'enabled'" variant="secondary" icon="pause" :loading="busy" :disabled="!session?.account.recent" @click="runLifecycle('disable')">排空并停用</PillButton>
           <PillButton v-if="selected.state === 'enabled' && selected.versions.length > 1" icon="refresh" @click="openUpgrade">升级版本</PillButton>
           <PillButton v-if="selected.state === 'enabled' || selected.state === 'installed'" variant="outline" icon="alert" :loading="busy" :disabled="!session?.account.recent" @click="runLifecycle('isolate')">紧急隔离</PillButton>
@@ -705,10 +793,12 @@ onMounted(load)
           <span>当前修订 #{{ expectedRev }}</span>
           <span>Schema v{{ activeOrLatestVersion.settingsVersion }}</span>
         </div>
+        <PluginSlots name="admin.plugin.settings" />
         <form class="stack" @submit.prevent="saveSettings">
-          <template v-for="[field, prop] in schemaEntries" :key="field">
-            <label v-if="prop['x-ui']?.widget === 'authorized-endpoint'" class="stack">
-              {{ prop['x-ui']?.label || field }}{{ isConditionallyRequired(field) ? ' *' : '' }}
+          <template v-for="([field, prop], i) in schemaEntries" :key="field">
+            <h3 v-if="prop['x-ui']?.group && prop['x-ui'].group !== schemaEntries[i-1]?.[1]['x-ui']?.group" class="group">{{ prop['x-ui'].group }}</h3>
+            <label v-if="!prop['x-secret'] && prop['x-ui']?.widget === 'authorized-endpoint'" class="stack">
+              {{ prop['x-ui']?.label || prop.title || field }}{{ isConditionallyRequired(field) ? ' *' : '' }}
               <select v-model="formValues[field]" :required="isConditionallyRequired(field)">
                 <option value="">请选择已授权 HTTPS 端点</option>
                 <option v-for="ep in endpoints.filter(e => e.status === 'enabled')" :key="ep.id" :value="ep.id">{{ ep.name }}（{{ ep.id }}）</option>
@@ -716,7 +806,7 @@ onMounted(load)
             </label>
             <div v-else-if="prop['x-secret']" class="stack">
               <Field v-model="formSecrets[field]" type="password"
-                :label="(prop['x-ui']?.label || field) + (selected.settings?.secrets[field]?.configured ? '（已配置，留空保留）' : ' *')"
+                :label="(prop['x-ui']?.label || prop.title || field) + (selected.settings?.secrets[field]?.configured ? '（已配置，留空保留）' : isConditionallyRequired(field) ? ' *' : '')"
                 :required="isConditionallyRequired(field) && !selected.settings?.secrets[field]?.configured"
                 autocomplete="off" />
               <span v-if="selected.settings?.secrets[field]?.configured" class="small secondary">
@@ -724,25 +814,26 @@ onMounted(load)
               </span>
             </div>
             <label v-else-if="prop.enum" class="stack">
-              {{ prop['x-ui']?.label || field }}{{ isConditionallyRequired(field) ? ' *' : '' }}
+              {{ prop['x-ui']?.label || prop.title || field }}{{ isConditionallyRequired(field) ? ' *' : '' }}
               <select v-model="formValues[field]" :required="isConditionallyRequired(field)">
                 <option v-for="opt in prop.enum" :key="opt" :value="opt">{{ opt }}</option>
               </select>
             </label>
             <label v-else-if="prop.type === 'boolean'" class="row">
               <input v-model="formValues[field]" type="checkbox" />
-              <span>{{ prop['x-ui']?.label || field }}</span>
+              <span>{{ prop['x-ui']?.label || prop.title || field }}</span>
             </label>
             <Field v-else-if="prop.type === 'integer'"
               :model-value="String(formValues[field] ?? '')"
               @update:model-value="formValues[field] = $event"
-              :label="(prop['x-ui']?.label || field) + (prop.minimum != null && prop.maximum != null ? '（' + prop.minimum + '-' + prop.maximum + '）' : '')"
-              inputmode="numeric" :required="isConditionallyRequired(field)" />
-            <Field v-else
+              :label="(prop['x-ui']?.label || prop.title || field) + (prop.minimum != null && prop.maximum != null ? '（' + prop.minimum + '-' + prop.maximum + '）' : '')"
+              inputmode="numeric" pattern="-?[0-9]+" :required="isConditionallyRequired(field)" />
+            <Field v-else :minlength="prop.minLength" :maxlength="prop.maxLength"
               :model-value="String(formValues[field] ?? '')"
               @update:model-value="formValues[field] = $event"
-              :label="(prop['x-ui']?.label || field) + (isConditionallyRequired(field) ? ' *' : '')"
+              :label="(prop['x-ui']?.label || prop.title || field) + (isConditionallyRequired(field) ? ' *' : '')"
               :required="isConditionallyRequired(field)" />
+            <span v-if="prop.description" class="small secondary">{{ prop.description }}</span>
           </template>
 
           <div v-if="conflictDiff.length" class="stack detail small" role="alert">
@@ -769,12 +860,15 @@ onMounted(load)
       </template>
 
       <template v-else-if="detailView === 'upgrade'">
-        <p class="secondary small">升级将先备份私有 KV 与设置，在新版本执行 migrateSettings、validateSettings 与 healthCheck；任一步失败均自动回退保留旧版。</p>
+        <p v-if="selected.kind === 'theme'" class="secondary small">校验新主题和版本权限后切换当前应用范围。任何检查失败都会保留旧版。</p>
+        <p v-else class="secondary small">升级将先备份私有 KV 与设置，在新版本执行 migrateSettings、validateSettings 与 healthCheck；任一步失败均自动回退保留旧版。</p>
         <label class="stack">选择目标版本
           <select v-model="upgradeTarget">
-            <option v-for="v in selected.versions.filter(x => x.version !== selected?.activeVersion)" :key="v.version" :value="v.version">{{ v.version }}</option>
+            <option v-for="v in selected.versions.filter(x => x.version !== selected?.activeVersion)" :key="v.version" :value="v.version" :disabled="v.revoked">{{ v.version }}</option>
           </select>
         </label>
+        <p class="small">新增权限　{{ upgradeDiff.added.join('、') || '无' }}</p>
+        <p class="small">移除权限　{{ upgradeDiff.removed.join('、') || '无' }}</p>
         <div v-if="requiredNewCaps.length" class="stack detail">
           <strong class="small">新版本申请的新增能力（须逐项勾选批准）：</strong>
           <label v-for="c in requiredNewCaps" :key="c" class="row">
@@ -784,7 +878,7 @@ onMounted(load)
         </div>
         <Reauth />
         <div class="row">
-          <PillButton :loading="busy" :disabled="!upgradeTarget || !session?.account.recent" @click="runLifecycle('upgrade')">验证并切换版本</PillButton>
+          <PillButton :loading="busy" :disabled="!upgradeTarget || !session?.account.recent || selected.versions.find(v => v.version === upgradeTarget)?.revoked" @click="runLifecycle('upgrade')">验证并切换版本</PillButton>
           <PillButton variant="secondary" @click="detailView = 'overview'">返回</PillButton>
         </div>
       </template>
@@ -814,6 +908,14 @@ onMounted(load)
 </template>
 
 <style scoped>
+.group { padding-top: var(--space-md); border-top: 1px solid var(--divider) }
+.trade { overflow-wrap: anywhere }
+@media (max-width: 900px) {
+  .tabs { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(min(100%, 108px), 1fr)); border-radius: var(--radius-card) }
+  .tabs :deep(label) { border-radius: var(--radius-pill) }
+}
+.tabs :deep(label) { min-width: 0 }
+
 .plugin-filters { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-sm) }
 .plugin-filters > :not(button) { flex: 1 1 200px; min-width: 0 }
 summary { min-height: var(--touch); cursor: pointer; font: var(--button); color: var(--link) }

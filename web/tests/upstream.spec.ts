@@ -175,7 +175,7 @@ test('demo · upstream lifecycle, disconnect recovery, risk suspend, termination
     await checkLayout(page)
 
     // Verify /home reflects configured upstream.
-    await page.getByRole('link', { name: '概览' }).click()
+    await page.getByRole('link', { name: '概览', exact: true }).click()
     await expect(page.getByText('上游已配置')).toBeVisible()
 
     // 2. Publish product mapped to the Mock account.
@@ -258,8 +258,17 @@ test('demo · upstream lifecycle, disconnect recovery, risk suspend, termination
       await userBtn('查看详情').click()
       const dialog = user.getByRole('dialog')
       const serviceNo = (await dialog.locator('.mono').first().innerText()).trim()
+      // A completed sync advances the optimistic version used for renewal.
+      const readVersion = () => user.evaluate(async () => {
+        const result = await (await fetch('/api/v1/services')).json()
+        return result.services[0].version as number
+      })
+      const beforeSync = await readVersion()
       await userBtn('手动刷新').click()
       await expect(user.getByText('已加入同步队列')).toBeVisible()
+      await expect.poll(readVersion, { timeout: 15_000 }).toBeGreaterThan(beforeSync)
+      await userBtn('关闭弹层').click()
+      await userBtn('查看详情').click()
       await userBtn('续费').click()
       await userBtn('创建续费订单').click()
       await userBtn('确认余额支付').click()

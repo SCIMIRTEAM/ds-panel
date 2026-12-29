@@ -47,7 +47,10 @@ func migrate(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requ
 	if err := applyGenericRest(ctx, tx, c.Connection.User); err != nil {
 		return err
 	}
-	return applySupportContent(ctx, tx, c.Connection.User)
+	if err := applySupportContent(ctx, tx, c.Connection.User); err != nil {
+		return err
+	}
+	return applyThemesMarket(ctx, tx, c.Connection.User)
 }
 
 func migrateInitial(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requestID string) error {

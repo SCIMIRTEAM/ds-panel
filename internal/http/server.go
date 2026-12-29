@@ -25,7 +25,7 @@ func New(c Config) http.Handler {
 	mux := http.NewServeMux()
 	c.register(mux)
 	sandbox := extensions.NewSandbox(extensions.DefaultSandboxLimits())
-	accounts := auth{demoTopUp: c.DemoTopUp, key: []byte(identity.Token()), sandbox: sandbox}
+	accounts := auth{productionMarket: marketProxy("production"), demoMarket: marketProxy("demo"), demoTopUp: c.DemoTopUp, key: []byte(identity.Token()), sandbox: sandbox}
 	deployment := &install.Deployment{Store: c.Gate.Store, Origin: c.Access.origin}
 	if _, err := deployment.Current(context.Background()); err != nil {
 		log.Print(err)

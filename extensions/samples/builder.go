@@ -237,7 +237,7 @@ func SampleV2() Bundle {
     { "type": "order.paid", "handler": "onOrderPaid" }
   ],
   "slots": [
-    { "slot": "portal.service.summary", "view": "sample-summary" }
+    { "slot": "portal.service.summary", "view": "link", "label": "查看服务工单", "href": "/tickets" }
   ],
   "dependencies": {}
 }`

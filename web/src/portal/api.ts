@@ -1,9 +1,10 @@
 import { ref } from 'vue'
+import type { Mode } from '../themes/mode'
 
 export type User = {
   id: string; email: string; name: string; mfa: boolean; roles: string[]
 }
-export type Account = User & { permissions: string[]; recent: boolean }
+export type Account = User & { theme?: Mode; permissions: string[]; recent: boolean }
 export type State = {
   account: Account; site: string; mode: string; demoTopUp: boolean; mockAllowed: boolean
   demoPaymentAllowed: boolean; paymentConfigured: boolean; upstreamConfigured: boolean
@@ -15,6 +16,11 @@ export const roles: Record<string, string> = {
 }
 
 const messages: Record<string, string> = {
+  invalid_theme: '主题令牌、布局或配色不符合要求，已保留当前外观。',
+  catalog_invalid: '目录格式或包内清单与签名目录不一致，请核对版本和权限。',
+  market_off: '市场已关闭或来源已切换，请刷新。',
+  market_unavailable: '市场暂不可达，已保留上次核验的目录。请检查授权端点后重试。',
+  release_revoked: '此版本或签名密钥已撤销，无法安装、启用或升级。',
   insufficient_balance: '可用余额不足，请核对钱包流水与冻结金额。',
   ledger_frozen: '对账发现差异，资金操作已暂停。请联系站点管理员。',
   demo_disabled: '本站未开放演示充值。',

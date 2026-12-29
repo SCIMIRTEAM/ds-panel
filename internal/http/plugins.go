@@ -28,14 +28,39 @@ func (a *auth) pluginHost(run *install.Runtime) *extensions.Host {
 func (a *auth) plugins(w http.ResponseWriter, r *http.Request, run *install.Runtime, token string) bool {
 	route := r.Method + " " + strings.TrimPrefix(r.URL.Path, "/api/v1/")
 	switch route {
+	case "GET appearance", "GET admin/appearance":
+		viewer, err := identity.Session(r.Context(), run.DB, token)
+		if err != nil {
+			reject(w, 503, "unavailable")
+			return true
+		}
+		area := "portal"
+		if route == "GET admin/appearance" {
+			if !viewer.Has("overview.read") && !viewer.Has("order.summary") && !viewer.Has("extensions.manage") {
+				reject(w, 403, "forbidden")
+				return true
+			}
+			area = "admin"
+		}
+		h := a.pluginHost(run)
+		slots, _ := h.Slots(r.Context(), viewer, area)
+		respond(w, 200, payload{"theme": h.ActiveTheme(r.Context(), area), "slots": slots})
+		return true
+	case "POST admin/plugins/market/refresh", "POST admin/plugins/market/review":
+		a.marketFetch(w, r, run, token, route == "POST admin/plugins/market/review")
+		return true
 	case "POST admin/plugins/test", "POST admin/plugins/enable", "POST admin/plugins/disable", "POST admin/plugins/upgrade":
 		a.pluginLifecycle(w, r, run, token, route)
 		return true
 	}
 
 	var (
-		keyIn      extensions.TrustKeyInput
-		revokeIn   struct{ KeyID string `json:"keyId"` }
+		configIn  extensions.MarketConfig
+		packageIn extensions.MarketPackage
+		keyIn     extensions.TrustKeyInput
+		revokeIn  struct {
+			KeyID string `json:"keyId"`
+		}
 		epIn       extensions.EndpointInput
 		importIn   extensions.ImportInput
 		grantIn    extensions.GrantInput
@@ -53,6 +78,14 @@ func (a *auth) plugins(w http.ResponseWriter, r *http.Request, run *install.Runt
 	)
 
 	switch route {
+	case "GET admin/plugins/market":
+		event = "admin.market.read"
+	case "POST admin/plugins/market/config":
+		event, recent, form = "admin.market.config", true, &configIn
+	case "POST admin/plugins/market/install":
+		event, recent, form, maxLen = "admin.market.install", true, &packageIn, 15<<20
+	case "POST admin/plugins/preview":
+		event, form = "admin.theme.preview.read", &lifeIn
 	case "GET admin/plugins":
 		event = "admin.plugins.read"
 	case "GET admin/plugins/events":
@@ -91,6 +124,31 @@ func (a *auth) plugins(w http.ResponseWriter, r *http.Request, run *install.Runt
 
 	out, err := identity.Audited(ctx, run.DB, token, event, "extensions.manage", recent, func(tx *sql.Tx, actor access.Account, audit identity.Audit) (payload, string, error) {
 		switch route {
+		case "GET admin/plugins/market":
+			cfg, err := host.MarketConfig(ctx, tx)
+			if err != nil {
+				return nil, "", err
+			}
+			items, err := host.MarketItems(ctx, tx, cfg)
+			if errors.Is(err, extensions.ErrSignatureRejected) {
+				return payload{"config": cfg, "entries": []extensions.MarketItem{}, "invalidKey": true}, "", nil
+			}
+			return payload{"config": cfg, "entries": items, "core": extensions.HostCoreVersion, "api": extensions.HostAPIVersion}, "", err
+		case "POST admin/plugins/market/config":
+			err := host.ConfigureMarket(ctx, tx, configIn)
+			return payload{"config": configIn}, configIn.Mode, err
+		case "POST admin/plugins/market/install":
+			cfg, err := host.MarketConfig(ctx, tx)
+			if err != nil {
+				return nil, "", err
+			}
+			v, order, err := host.InstallMarketPackage(ctx, tx, actor.ID, cfg, packageIn)
+			audit.Metadata["version"] = v.Version
+			audit.Metadata["digest"] = v.Digest
+			return payload{"version": v, "installOrder": order}, packageIn.ID, err
+		case "POST admin/plugins/preview":
+			t, err := host.PreviewTheme(ctx, tx, lifeIn.PluginID, lifeIn.Version)
+			return payload{"theme": t}, lifeIn.PluginID, err
 		case "GET admin/plugins":
 			q, err := url.ParseQuery(r.URL.RawQuery)
 			if err != nil {
@@ -258,7 +316,7 @@ func (a *auth) pluginLifecycle(w http.ResponseWriter, r *http.Request, run *inst
 		opErr = err
 		body = payload{"result": res, "durationMs": durMs}
 	case "POST admin/plugins/enable":
-		opErr = host.Enable(ctx, actorID, in.PluginID, in.Version)
+		opErr = host.EnableFor(ctx, actorID, in.PluginID, in.Version, in.Area)
 		body = payload{"enabled": true, "version": in.Version}
 	case "POST admin/plugins/disable":
 		opErr = host.Disable(ctx, actorID, in.PluginID)
