@@ -62,14 +62,22 @@ func New(c Config) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		// Reject unexpected parameters before ServeMux could canonicalize and redirect them.
-		filterable := r.Method == "GET" && (r.URL.Path == "/api/v1/orders" || r.URL.Path == "/api/v1/services" || strings.HasPrefix(r.URL.Path, "/api/v1/admin/") || strings.HasPrefix(r.URL.Path, "/api/v1/me"))
+		filterable := r.Method == "GET" && (r.URL.Path == "/api/v1/orders" || r.URL.Path == "/api/v1/orders/payments" || r.URL.Path == "/api/v1/payments/checkout" || r.URL.Path == "/api/v1/services" || strings.HasPrefix(r.URL.Path, "/api/v1/admin/") || strings.HasPrefix(r.URL.Path, "/api/v1/me"))
 		if r.URL.RawPath != "" || (r.URL.RawQuery != "" && !filterable) || strings.Contains(r.URL.Path, "//") || strings.Contains(r.URL.Path, "/.") {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if r.URL.Path != "/healthz" && !c.Access.allowed(r) {
-			reject(w, 403, "untrusted_origin")
-			return
+		_, isCallback := isPaymentCallbackPath(r.URL.Path)
+		if r.URL.Path != "/healthz" {
+			if r.Method == "POST" && isCallback {
+				if !c.Access.allowedMachine(r) {
+					reject(w, 403, "untrusted_origin")
+					return
+				}
+			} else if !c.Access.allowed(r) {
+				reject(w, 403, "untrusted_origin")
+				return
+			}
 		}
 		path := r.URL.Path
 		if path == "/healthz" || strings.HasPrefix(path, "/assets/") || path == "/mark.svg" || path == "/mode.js" {

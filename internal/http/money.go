@@ -66,7 +66,34 @@ func (a *auth) money(w http.ResponseWriter, r *http.Request, run *install.Runtim
 		key = headers[0]
 	}
 	ctx := r.Context()
-	out, err := identity.Audited(ctx, run.DB, token, event, permission, event == "admin.refund", func(tx *sql.Tx, actor access.Account, audit identity.Audit) (payload, string, error) {
+	if event == "admin.refund" {
+		var actorID, reqID string
+		check, err := identity.Audited(ctx, run.DB, token, "admin.refund.check", "refund.review", true, func(_ *sql.Tx, actor access.Account, audit identity.Audit) (payload, string, error) {
+			actorID, reqID = actor.ID, audit.RequestID
+			return payload{}, reversal.ID, nil
+		})
+		if err != nil {
+			reject(w, 503, "unavailable")
+			return true
+		}
+		if check.Status != 200 {
+			respond(w, check.Status, check.Body)
+			return true
+		}
+		eng := a.paymentEngine(run)
+		result, rfView, rerr := eng.InitiateOrderRefund(ctx, actorID, reqID, reversal, key)
+		if rerr != nil {
+			writePaymentErr(w, rerr)
+			return true
+		}
+		body := payload{"settlement": result}
+		if rfView != nil {
+			body["refund"] = rfView
+		}
+		respond(w, 200, body)
+		return true
+	}
+	out, err := identity.Audited(ctx, run.DB, token, event, permission, false, func(tx *sql.Tx, actor access.Account, audit identity.Audit) (payload, string, error) {
 		book := ledger.Store{Tx: tx, Currency: run.Settings.Currency}
 		service := payments.Store{Store: book, Actor: actor.ID, RequestID: audit.RequestID, Demo: a.demoTopUp && run.Settings.Mode == "demo"}
 		start, err := offset(r)

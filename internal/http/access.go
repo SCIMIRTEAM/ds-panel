@@ -68,3 +68,22 @@ func (a Access) allowed(r *http.Request) bool {
 	return peer.IsLoopback() && len(r.Header.Values("Forwarded")) == 0 &&
 		len(r.Header.Values("X-Forwarded-For")) == 0 && len(r.Header.Values("X-Forwarded-Proto")) == 0
 }
+
+// allowedMachine validates canonical host and loopback/trusted-proxy origin for
+// machine-to-machine payment callbacks without requiring browser Origin headers.
+func (a Access) allowedMachine(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil || !strings.EqualFold(r.Host, a.host) {
+		return false
+	}
+	peer, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	if a.proxy.IsValid() {
+		return a.proxy.Contains(peer.Unmap()) && len(r.Header.Values("X-Forwarded-Proto")) == 1 &&
+			r.Header.Get("X-Forwarded-Proto") == "https"
+	}
+	return peer.IsLoopback() && len(r.Header.Values("Forwarded")) == 0 &&
+		len(r.Header.Values("X-Forwarded-For")) == 0 && len(r.Header.Values("X-Forwarded-Proto")) == 0
+}

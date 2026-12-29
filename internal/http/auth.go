@@ -125,9 +125,25 @@ func (a *auth) serve(w http.ResponseWriter, r *http.Request, run *install.Runtim
 		token = cookies[0].Value
 	}
 	path := r.URL.Path
+	// Machine payment callback endpoint: exempt from browser CSRF, explicitly
+	// rejects browser session cookies, authenticates via raw HMAC + timestamp.
+	if r.Method == "POST" {
+		if chID, ok := isPaymentCallbackPath(path); ok {
+			if len(r.CookiesNamed(authCookie)) > 0 {
+				reject(w, 403, "session_not_allowed")
+				return
+			}
+			a.paymentCallback(w, r, run, chID)
+			return
+		}
+	}
 	if r.Method == "GET" {
+		if strings.HasPrefix(path, "/checkout/demo/") && len(path) > len("/checkout/demo/") && !strings.Contains(strings.TrimPrefix(path, "/checkout/demo/"), "/") {
+			a.page(w, r, run, index, token)
+			return
+		}
 		switch path {
-		case "/", "/login", "/register", "/recover", "/home", "/account", "/admin", "/shop", "/orders", "/services", "/admin/products", "/admin/orders", "/admin/services", "/admin/upstreams", "/admin/plugins", "/wallet", "/admin/ledger", authPrefix + "session":
+		case "/", "/login", "/register", "/recover", "/home", "/account", "/admin", "/shop", "/orders", "/services", "/admin/products", "/admin/orders", "/admin/services", "/admin/upstreams", "/admin/plugins", "/admin/payments", "/wallet", "/admin/ledger", authPrefix + "session":
 			a.page(w, r, run, index, token)
 			return
 		}
@@ -135,7 +151,7 @@ func (a *auth) serve(w http.ResponseWriter, r *http.Request, run *install.Runtim
 		reject(w, 403, "session_required")
 		return
 	}
-	if strings.HasPrefix(path, "/api/v1/") && (a.plugins(w, r, run, token) || a.services(w, r, run, token) || a.money(w, r, run, token) || a.commerce(w, r, run, token)) {
+	if strings.HasPrefix(path, "/api/v1/") && (a.payments(w, r, run, token) || a.plugins(w, r, run, token) || a.services(w, r, run, token) || a.money(w, r, run, token) || a.commerce(w, r, run, token)) {
 		return
 	}
 	event, ok := routes[r.Method+" "+strings.TrimPrefix(path, "/api/v1/")]
@@ -192,9 +208,10 @@ func (a *auth) page(w http.ResponseWriter, r *http.Request, run *install.Runtime
 	path := r.URL.Path
 	anonymous := account.ID == ""
 	if path == authPrefix+"session" {
-		var registration, upstreamConfigured bool
+		var registration, upstreamConfigured, paymentConfigured bool
 		if run.DB.QueryRowContext(ctx, `SELECT (SELECT value::boolean FROM registration_setting),
- EXISTS(SELECT FROM upstream_accounts WHERE status='enabled' AND plugin_id<>'placeholder')`).Scan(&registration, &upstreamConfigured) != nil {
+ EXISTS(SELECT FROM upstream_accounts WHERE status='enabled' AND plugin_id<>'placeholder'),
+ EXISTS(SELECT FROM payment_channels WHERE status='enabled' AND secret_ref IS NOT NULL)`).Scan(&registration, &upstreamConfigured, &paymentConfigured) != nil {
 			reject(w, 503, "unavailable")
 			return
 		}
@@ -212,6 +229,7 @@ func (a *auth) page(w http.ResponseWriter, r *http.Request, run *install.Runtime
 		}
 		respond(w, 200, map[string]any{"account": account, "email": account.Email, "site": run.Settings.Name,
 			"mode": run.Settings.Mode, "demoTopUp": a.demoTopUp && run.Settings.Mode == "demo", "mockAllowed": run.Settings.Mode == "demo",
+			"demoPaymentAllowed": run.Settings.Mode == "demo", "paymentConfigured": paymentConfigured,
 			"upstreamConfigured": upstreamConfigured, "currency": run.Settings.Currency, "timezone": run.Settings.Timezone,
 			"csrf": a.csrf(token), "registration": registration, "challenge": challenge})
 		return
@@ -229,7 +247,11 @@ func (a *auth) page(w http.ResponseWriter, r *http.Request, run *install.Runtime
 		"/wallet": "shop.use", "/services": "service.use", "/shop": "shop.use", "/orders": "shop.use",
 		"/admin/ledger": "ledger.reconcile", "/admin/products": "catalog.manage",
 		"/admin/upstreams": "catalog.manage", "/admin/orders": "order.summary",
-		"/admin/plugins": "extensions.manage",
+		"/admin/plugins": "extensions.manage", "/admin/payments": "refund.review",
+	}
+	if strings.HasPrefix(path, "/checkout/demo/") && !account.Has("shop.use") {
+		reject(w, 403, "forbidden")
+		return
 	}
 	if path == "/admin/services" && !account.Has("delivery.read") && !account.Has("refund.review") {
 		reject(w, 403, "forbidden")
