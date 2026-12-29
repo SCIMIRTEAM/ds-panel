@@ -95,14 +95,25 @@ onMounted(() => {
 
 <template>
   <main class="wizard stack">
-    <div class="heading row">
-      <h1 ref="title" tabindex="-1">安装向导</h1>
-      <span class="step secondary">0{{ step }} / 05</span>
-    </div>
-    <ol aria-label="安装进度">
-      <li v-for="(label, i) in labels" :key="label" :aria-current="step === i + 1 ? 'step' : undefined"
-        :class="{ done: step > i + 1 }">{{ label }}</li>
-    </ol>
+    <header class="wizard-head stack">
+      <div class="heading row">
+        <h1 ref="title" tabindex="-1">安装向导</h1>
+        <span class="step secondary">0{{ step }} / 05</span>
+      </div>
+      <ol v-if="!(phase === 'checking' && step >= 3)" class="stepper" aria-label="安装进度">
+        <li v-for="(label, i) in labels" :key="label" :aria-current="step === i + 1 ? 'step' : undefined"
+          :class="{ done: step > i + 1, current: step === i + 1 }">
+          <span class="node" aria-hidden="true">
+            <Icon v-if="step > i + 1" name="check" :size="14" />
+            <template v-else>{{ i + 1 }}</template>
+          </span>
+          <span class="label">{{ label }}</span>
+        </li>
+      </ol>
+      <p v-if="!(phase === 'checking' && step >= 3)" class="mobile-step" aria-hidden="true">
+        第 {{ step }} 步 · {{ labels[step - 1] }}
+      </p>
+    </header>
 
     <Card v-if="phase === 'waiting'"><LoadState state="loading" /></Card>
     <template v-else-if="phase === 'ready'">
@@ -159,35 +170,90 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.wizard { width: min(100%, 640px); margin: clamp(16px, 5vh, 64px) auto 0 }
+.wizard {
+  width: min(100%, 880px);
+  margin: clamp(16px, 5vh, 64px) auto 0;
+  padding-bottom: var(--space-xxxl);
+}
+.wizard-head { gap: var(--space-md) }
 .heading, .help { justify-content: space-between }
 .step { font: var(--code) }
-ol {
+.stepper {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--space-sm);
-  padding: 0;
   list-style: none;
-  margin: var(--space-sm) 0 var(--space-md);
+  margin: 0;
+  padding: 0;
 }
-li {
+.stepper li {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  min-width: 0;
+  text-align: center;
   font: var(--label);
   color: var(--text-secondary);
-  display: grid;
-  gap: var(--space-sm);
 }
-li::before { content: ""; height: 4px; background: var(--border); border-radius: var(--radius-pill) }
-li[aria-current] { color: var(--link); font-weight: 600 }
-li.done::before, li[aria-current]::before { background: var(--brand-primary) }
-.intro { grid-template-columns: minmax(0, 1fr) auto; align-items: center }
-.intro h2 { font: var(--app-bar-title) }
-.intro p { color: var(--paper-secondary); max-width: 26em }
+.stepper .node {
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  border: var(--line) solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font: var(--label);
+}
+.stepper .label { overflow-wrap: anywhere }
+.stepper li.done { color: var(--text-primary) }
+.stepper li.done .node { background: var(--brand-soft); border-color: transparent; color: var(--brand-primary) }
+.stepper li.current { color: var(--link); font-weight: 600 }
+.stepper li.current .node { background: var(--brand-primary); border-color: var(--brand-primary); color: var(--on-primary); font-weight: 600 }
+.stepper li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 14px;
+  left: calc(50% + 22px);
+  width: calc(100% - 44px);
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--border);
+}
+.stepper li.done:not(:last-child)::after { background: var(--brand-primary) }
+.mobile-step { display: none; margin: 0; font: var(--label); color: var(--text-secondary) }
+.wizard .intro { grid-template-columns: minmax(0, 1fr) auto; align-items: center }
+.wizard .intro h2 { font: var(--app-bar-title) }
+.wizard .intro p { color: var(--paper-secondary); max-width: 26em }
 .help { font: var(--body-small) }
 code { font: var(--code) }
 .error { color: var(--danger) }
+@media (max-width: 639px) {
+  .stepper {
+    gap: 6px;
+    padding: var(--space-sm) var(--space-md);
+    background: var(--surface);
+    border: var(--line) solid var(--border);
+    border-radius: var(--radius-control);
+  }
+  .stepper li { display: block }
+  .stepper .node, .stepper .label { display: none }
+  .stepper li::before {
+    content: "";
+    display: block;
+    height: 6px;
+    border-radius: var(--radius-pill);
+    background: var(--border);
+  }
+  .stepper li.done::before, .stepper li.current::before { background: var(--brand-primary) }
+  .stepper li::after { display: none }
+  .mobile-step { display: block }
+}
 @media (max-width: 520px) {
-  li { font: var(--caption) }
-  .intro { grid-template-columns: minmax(0, 1fr) }
-  .intro svg { display: none }
+  .wizard .intro { grid-template-columns: minmax(0, 1fr) }
+  .wizard .intro svg { display: none }
 }
 </style>

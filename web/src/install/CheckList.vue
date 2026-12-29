@@ -16,8 +16,9 @@ const warnings = computed(() => props.checks.filter(row => row.status === 'warn'
 </script>
 
 <template>
-  <Card>
+  <Card class="checklist">
     <template #title><Icon name="server" module />检测结果</template>
+    <template #action><span class="chip">{{ checks.length }} 项</span></template>
     <p role="status" class="summary">
       <strong v-if="blocked">{{ blocked }} 项阻断，请按提示修复后重新检测。</strong>
       <strong v-else-if="warnings">无阻断项，请检查警告。</strong>
@@ -26,29 +27,60 @@ const warnings = computed(() => props.checks.filter(row => row.status === 'warn'
     </p>
     <ul>
       <li v-for="item in checks" :key="item.id" :data-check="item.id">
-        <div class="row">
-          <h3>{{ item.title }}</h3>
-          <span :class="['badge', item.status]">
-            {{ labels[item.status][0] }}
-            <Icon :name="labels[item.status][1]" :size="14" />
-          </span>
+        <span class="mark" :class="item.status" aria-hidden="true">
+          <Icon :name="labels[item.status][1]" :size="16" />
+        </span>
+        <div class="body">
+          <div class="head">
+            <h3>{{ item.title }}</h3>
+            <span :class="['badge', item.status]">{{ labels[item.status][0] }}</span>
+          </div>
+          <p class="reason">{{ item.reason }}</p>
+          <p v-if="item.fix" class="fix">{{ item.fix }}</p>
         </div>
-        <p class="secondary">{{ item.reason }}</p>
-        <p v-if="item.fix" class="fix">{{ item.fix }}</p>
       </li>
     </ul>
   </Card>
 </template>
 
 <style scoped>
-.summary, .row { display: flex; flex-wrap: wrap; gap: var(--space-sm); justify-content: space-between }
-.summary { padding-bottom: var(--space-xs) }
-ul { list-style: none; margin: 0; padding: 0 }
-li { padding-block: var(--space-md); border-top: var(--line) solid var(--divider) }
-li:last-child { padding-bottom: 0 }
+.summary { display: flex; flex-wrap: wrap; gap: var(--space-sm); justify-content: space-between; margin: 0 }
+.summary strong { font: var(--body-strong) }
+ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-sm) }
+li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-md);
+  align-items: start;
+  padding: var(--space-md) var(--space-lg);
+  border: var(--line) solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+.mark {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-pill);
+}
+.mark.pass { color: var(--success); background: var(--success-soft) }
+.mark.warn { color: var(--warning); background: var(--warning-soft) }
+.mark.block { color: var(--danger); background: var(--danger-soft) }
+.body { display: grid; gap: 6px; min-width: 0 }
+.head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm) }
 h3 { font: var(--body-strong) }
-p.secondary { margin-top: var(--space-xs); font: var(--body-small) }
-.fix { margin-top: var(--space-sm); font: var(--body) }
+.reason { margin: 0; font: var(--code); color: var(--text-secondary); overflow-wrap: anywhere }
+.fix {
+  margin: 0;
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-small);
+  background: var(--surface-subtle);
+  border: var(--line) solid var(--border);
+  font: var(--code);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
 .badge {
   display: inline-flex;
   align-items: center;
@@ -56,16 +88,13 @@ p.secondary { margin-top: var(--space-xs); font: var(--body-small) }
   border-radius: var(--radius-pill);
   font: var(--caption);
   font-weight: 600;
-  padding: 4px 9px;
+  padding: 4px 10px;
 }
-.badge::before {
-  content: "";
-  background: currentColor;
-  width: var(--dot);
-  height: var(--dot);
-  border-radius: 50%;
+.badge.pass { color: var(--success); background: var(--success-soft) }
+.badge.warn { color: var(--warning); background: var(--warning-soft) }
+.badge.block { color: var(--danger); background: var(--danger-soft) }
+@media (max-width: 520px) {
+  li { padding: var(--space-md) }
+  .mark { width: 28px; height: 28px }
 }
-.pass { color: var(--success); background: var(--success-soft) }
-.warn { color: var(--warning); background: var(--warning-soft) }
-.block { color: var(--danger); background: var(--danger-soft) }
 </style>
