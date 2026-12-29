@@ -39,6 +39,12 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	if len(args) > 0 {
 		command, args = args[0], args[1:]
 	}
+	switch command {
+	case "backup":
+		return runBackup(ctx, args, stdout)
+	case "restore", "restore-resume":
+		return runRestore(ctx, command, args, stdout)
+	}
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var store install.Store
@@ -112,7 +118,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		ext := install.ExternalTarget{Address: env("EXTERNAL_DB_ADDR", ""), Host: env("EXTERNAL_DB_HOST", ""), Name: env("EXTERNAL_DB_NAME", "")}
 		return serve(ctx, ln, httpapi.New(httpapi.Config{WorkerContext: ctx, DemoTopUp: env("DEMO_TOPUP", "") == "true", Gate: install.NewGate(store), Access: access, Database: db, External: ext}))
 	default:
-		return errors.New("usage: ds-panel init|reissue-code|recover|migrate|serve|health [--data dir] [--key-file path] [--listen host:port]")
+		return errors.New("usage: ds-panel init|reissue-code|recover|migrate|serve|health|backup|restore|restore-resume ...")
 	}
 }
 
