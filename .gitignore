@@ -1,0 +1,18 @@
+# Local settings and runtime data
+.env
+.env.*
+!.env.example
+*.local
+*.log
+.DS_Store
+.idea/
+.vscode/
+/data/
+
+# Frontend and browser tests
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+test-results/
+playwright-report/
