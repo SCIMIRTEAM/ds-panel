@@ -1,0 +1,96 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	httpapi "ds-panel/internal/http"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func env(key, fallback string) string {
+	if value := os.Getenv("DS_" + key); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func run(ctx context.Context, args []string, stdout io.Writer) error {
+	command := "serve"
+	if len(args) > 0 {
+		command, args = args[0], args[1:]
+	}
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	listen := flags.String("listen", env("LISTEN", "127.0.0.1:8080"), "HTTP listen address")
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
+		return errors.New("invalid options")
+	}
+	switch command {
+	case "health":
+		_, port, err := net.SplitHostPort(*listen)
+		if err != nil {
+			return errors.New("invalid listen address")
+		}
+		client := http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		res, err := client.Get("http://127.0.0.1:" + port + "/healthz")
+		if err != nil {
+			return errors.New("HTTP check failed")
+		}
+		defer res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			return errors.New("HTTP check failed")
+		}
+		return nil
+	case "serve":
+		return serve(ctx, *listen, httpapi.New())
+	default:
+		return errors.New("usage: ds-panel serve|health [--listen host:port]")
+	}
+}
+
+func serve(ctx context.Context, addr string, handler http.Handler) error {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return errors.New("cannot bind HTTP listener")
+	}
+	srv := &http.Server{
+		Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		WriteTimeout: 15 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16 << 10,
+		ErrorLog: log.New(io.Discard, "", 0),
+	}
+	log.Printf("HTTP listening on %s", ln.Addr())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdown); err != nil {
+			srv.Close()
+		}
+	}()
+	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+		return errors.New("HTTP service stopped unexpectedly")
+	}
+	<-done
+	return nil
+}

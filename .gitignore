@@ -16,3 +16,10 @@ dist/
 coverage/
 test-results/
 playwright-report/
+
+# Local binary and private installation files
+/ds-panel
+/ds-panel.exe
+/secrets/
+/deploy/secrets/
+*.bundle
