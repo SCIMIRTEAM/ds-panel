@@ -114,6 +114,6 @@ func (a *auth) serve(w http.ResponseWriter, r *http.Request, run *install.Runtim
 		setAuth(w, next, 12*3600)
 		respond(w, 200, map[string]string{"csrf": a.csrf(next)})
 	default:
-		w.WriteHeader(404)
+		reject(w, 404, "not_found")
 	}
 }

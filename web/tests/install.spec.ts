@@ -22,9 +22,9 @@ test.beforeAll(() => {
 
 test.afterAll(() => rmSync(root, { recursive: true, force: true }))
 
-async function site(page: Page) {
+async function site(page: Page, config: Record<string, string> = {}) {
   const cwd = mkdtempSync(join(root, 'site-'))
-  const child = spawn(binary, ['serve', '--listen', '127.0.0.1:0'], { cwd, env })
+  const child = spawn(binary, ['serve', '--listen', '127.0.0.1:0'], { cwd, env: { ...env, ...config } })
   let logs = ''
   child.stdout.on('data', data => { logs += data })
   child.stderr.on('data', data => { logs += data })
@@ -162,5 +162,140 @@ for (const colorScheme of ['light', 'dark'] as const) {
     } finally {
       await app.stop()
     }
+  })
+}
+
+for (const source of ['bundled', 'external']) {
+  test(source + ' · PostgreSQL install, concurrent confirmation, sign in and logout', async ({ page, browser }) => {
+    test.skip(!process.env.DS_TEST_PG_DSN, 'Requires a disposable loopback PostgreSQL cluster')
+    test.setTimeout(90_000)
+    const dir = mkdtempSync(join(root, 'db-'))
+    const fixture = spawn('go', ['run', './tests/pgfixture', dir], { cwd: '..' })
+    let output = ''
+    fixture.stdout.on('data', data => { output += data })
+    const done = once(fixture, 'close')
+    try {
+      await expect.poll(() => output.includes('\n') || fixture.exitCode !== null, { timeout: 30000 }).toBe(true)
+      const db: Record<string, string> = JSON.parse(output.split('\n')[0])
+      const external = source === 'external'
+      const app = await site(page, external ? {
+        DS_EXTERNAL_DB_ADDR: db.DS_DB_ADDR, DS_EXTERNAL_DB_NAME: db.DS_DB_NAME,
+      } : db)
+      const password = randomBytes(24).toString('base64url') + '1zA!'
+      const email = 'Admin@example.invalid'
+      const field = (label: string) => page.getByLabel(label, { exact: true })
+      const button = (name: string) => page.getByRole('button', { name, exact: true })
+      const checkView = async () => {
+        await checkColors(page)
+        for (const width of [360, 390, 768, 1440]) {
+          await page.setViewportSize({ width, height: 840 })
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+        }
+      }
+      try {
+        await page.emulateMedia({ colorScheme: external ? 'light' : 'dark' })
+        const code = app.issue('init')
+        await page.goto(app.origin)
+        await field('一次性安装码').fill(code)
+        await button('验证并检测环境').click()
+        await button('配置数据库').click()
+        await expect(field('随包数据库')).toBeChecked()
+        if (external) {
+          await field('外部数据库').check()
+          const peer = new URL('http://' + db.DS_DB_ADDR)
+          await field('主机').fill(peer.hostname.replace(/^\[|\]$/g, ''))
+          await field('端口').fill(peer.port)
+          await field('库名').fill(db.DS_DB_NAME)
+          await field('关闭（仅回环）').check()
+          await field('迁移账号').fill(db.DS_DB_USER)
+          await field('迁移密码').fill(readFileSync(db.DS_DB_PASSWORD_FILE, 'utf8'))
+          await field('运行账号').fill(db.DS_DB_RUNTIME_USER)
+          await field('运行密码').fill(readFileSync(db.DS_DB_RUNTIME_PASSWORD_FILE, 'utf8'))
+        }
+        await checkView()
+        await button('验证并继续').click()
+        await field('站点名称').fill('星空站点')
+        await expect(field('规范站点地址')).toHaveValue(app.origin)
+        if (external) await field('正式').check()
+        await field('管理员邮箱').fill(email)
+        await field('管理员密码').fill(password)
+        await field('确认密码').fill(randomBytes(8).toString('hex'))
+        await button('核对安装信息').click()
+        await expect(page.getByRole('alert')).toContainText('两次密码须一致')
+        await expect(field('管理员密码')).toHaveValue('')
+        await checkView()
+        await field('管理员密码').fill(password)
+        await field('确认密码').fill(password)
+        await button('核对安装信息').click()
+        await expect(button('确认并安装')).toBeVisible()
+        await expect(page.locator('main')).not.toContainText(email)
+        await expect(page.locator('main input')).toHaveCount(0)
+        await checkView()
+
+        // Share only the already claimed cookie, as if two browsers resumed one
+        // installation. Release both confirmations at the same network boundary.
+        const second = await browser.newContext({ storageState: await page.context().storageState() })
+        try {
+          const other = await second.newPage()
+          await other.goto(app.origin + '/install')
+          await expect(other.getByText('检测结果')).toBeVisible()
+          let statuses: number[] = []
+          await page.route('**/api/v1/install/submit', async route => {
+            const url = route.request().url()
+            const body = route.request().postData()!
+            const csrf = route.request().headers()['x-csrf-token']
+            const [first, rival] = await Promise.all([
+              route.fetch(),
+              other.evaluate(async ({ url, body, csrf }) => (await fetch(url, {
+                method: 'POST', body, headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+              })).status, { url, body, csrf }),
+            ])
+            statuses = [first.status(), rival]
+            await route.fulfill({ response: first })
+          })
+          await button('确认并安装').click()
+          await expect.poll(() => statuses.slice().sort()).toEqual([201, 409])
+          if (statuses[0] === 409) {
+            await expect(page.getByRole('alert')).toContainText('确认信息已失效')
+            await page.getByRole('link', { name: '查看首页' }).click()
+          }
+          await expect(page).toHaveURL(app.origin + '/login')
+          expect((await other.goto(app.origin + '/install'))?.status()).toBe(404)
+        } finally {
+          await second.close()
+        }
+
+        expect((await page.request.get(app.origin + '/api/v1/install/status')).status()).toBe(404)
+        await checkView()
+        await field('邮箱').fill(email)
+        await field('密码').fill(randomBytes(24).toString('hex'))
+        await button('登录').click()
+        await expect(page.getByRole('alert')).toHaveText('邮箱或密码不正确。')
+        await field('密码').fill(password)
+        await button('登录').click()
+        await expect(page).toHaveURL(app.origin + '/home')
+        for (const text of ['已安装', '支付未配置', '上游未配置', '绑定多因素认证', external ? '正式环境' : '演示环境']) {
+          await expect(page.getByText(text).first()).toBeVisible()
+        }
+        await checkView()
+        for (const value of [password, code, readFileSync(db.DS_DB_RUNTIME_PASSWORD_FILE, 'utf8')]) {
+          expect(await app.leaked(value)).toBe(false)
+        }
+        expect(await page.evaluate(async () => (await fetch('/api/v1/auth/logout', { method: 'POST' })).status)).toBe(403)
+        await button('退出登录').click()
+        await expect(page).toHaveURL(app.origin + '/login')
+        await page.goto(app.origin + '/home')
+        await expect(page).toHaveURL(app.origin + '/login')
+        rmSync(join(app.cwd, 'data', 'state', 'install.lock'))
+        expect((await page.goto(app.origin))?.status()).toBe(503)
+        await expect(page.locator('body')).toContainText('DS-I301')
+      } finally {
+        await app.stop()
+      }
+    } finally {
+      fixture.stdin.end()
+      await done
+    }
+    expect(output.trim().split('\n').at(-1)).toBe('1')
   })
 }
