@@ -12,20 +12,28 @@ import (
 )
 
 type Input struct {
-	Email                                                                    string   `json:"email"`
-	Password                                                                 string   `json:"password"`
-	Confirm                                                                  string   `json:"confirm"`
-	Current                                                                  string   `json:"current"`
-	Code                                                                     string   `json:"code"`
-	Name                                                                     string   `json:"name"`
-	ID                                                                       string   `json:"id"`
-	Theme                                                                    string   `json:"theme"`
-	Others                                                                   bool     `json:"others"`
-	Enabled                                                                  *bool    `json:"enabled"`
-	Roles                                                                    []string `json:"roles"`
-	Reason                                                                   string   `json:"reason"`
-	Query, Sort, Direction, Role, Status, Action, Target, Outcome, RequestID string
-	Offset                                                                   int
+	Email     string   `json:"email"`
+	Password  string   `json:"password"`
+	Confirm   string   `json:"confirm"`
+	Current   string   `json:"current"`
+	Code      string   `json:"code"`
+	Name      string   `json:"name"`
+	ID        string   `json:"id"`
+	Theme     string   `json:"theme"`
+	Others    bool     `json:"others"`
+	Enabled   *bool    `json:"enabled"`
+	Roles     []string `json:"roles"`
+	Reason    string   `json:"reason"`
+	Query     string   `json:"-"`
+	Sort      string   `json:"-"`
+	Direction string   `json:"-"`
+	Role      string   `json:"-"`
+	Status    string   `json:"-"`
+	Action    string   `json:"-"`
+	Target    string   `json:"-"`
+	Outcome   string   `json:"-"`
+	RequestID string   `json:"-"`
+	Offset    int      `json:"-"`
 }
 
 type Result struct {
@@ -85,9 +93,16 @@ func (r *request) audit(event, outcome string) error {
 	if err != nil {
 		return err
 	}
+	target := r.subject
+	if strings.HasPrefix(event, "admin.") && uuid.MatchString(r.in.ID) {
+		// Resolve references server-side. Never copy an untrusted target into the audit trail.
+		if err := r.row("SELECT coalesce((SELECT id::text FROM users WHERE id=$1),'')", r.in.ID).Scan(&target); err != nil {
+			return err
+		}
+	}
 	return r.exec(`INSERT INTO audit_logs(actor,subject,action,target,outcome,request_id,metadata)
- VALUES(NULLIF($1,'')::uuid,NULLIF($2,'')::uuid,$3,coalesce(NULLIF($2,''),'site'),$4,$5,$6::jsonb)`,
-		r.actor.ID, r.subject, event, outcome, r.requestID, string(meta))
+ VALUES(NULLIF($1,'')::uuid,NULLIF($2,'')::uuid,$3,coalesce(NULLIF($7,''),'site'),$4,$5,$6::jsonb)`,
+		r.actor.ID, r.subject, event, outcome, r.requestID, string(meta), target)
 }
 
 func (r *request) authorize(op operation) error {
@@ -112,6 +127,9 @@ func (r *request) authorize(op operation) error {
 	}
 	r.actor = account
 	r.subject = account.ID
+	if !strings.HasPrefix(r.event, "admin.") && r.event != "session.revoke" && r.in.ID != "" && r.in.ID != account.ID {
+		return denied
+	}
 	if !account.Has(op.permission) {
 		return denied
 	}

@@ -180,6 +180,12 @@ func (r *request) manage() error {
 	default:
 		return denied
 	}
+	// Remove unredeemed recovery authorizations from a former operator.
+	if r.event == "admin.roles" || r.event == "admin.status" || r.event == "admin.revoke" {
+		if err := r.exec("DELETE FROM password_recoveries WHERE issued_by=$1", id); err != nil {
+			return err
+		}
+	}
 	if err := r.revokeAll(id); err != nil {
 		return err
 	}
@@ -219,9 +225,6 @@ type auditEntry struct {
 
 func (r *request) auditList() error {
 	own := r.event == "activity.read"
-	if own && r.in.ID != "" && r.in.ID != r.actor.ID {
-		return denied
-	}
 	rows, err := r.tx.QueryContext(r.ctx, `SELECT coalesce(actor::text,''),action,target,outcome,request_id,occurred_at,metadata
  FROM audit_logs WHERE (NOT $1 OR subject=$2 OR (subject IS NULL AND actor=$2 AND action IN ('session.login','session.logout')))
  AND ($3='' OR target=$3) AND ($4='' OR action=$4) AND ($5='' OR outcome=$5)

@@ -120,9 +120,6 @@ func (r *request) recoverPassword() error {
 }
 
 func (r *request) profile() error {
-	if r.in.ID != "" && r.in.ID != r.actor.ID {
-		return denied
-	}
 	name := strings.TrimSpace(r.in.Name)
 	if utf8.RuneCountInString(name) > 64 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return invalid
@@ -130,9 +127,6 @@ func (r *request) profile() error {
 	return r.exec("UPDATE users SET display_name=$2 WHERE id=$1", r.actor.ID, name)
 }
 func (r *request) me() error {
-	if r.in.ID != "" && r.in.ID != r.actor.ID {
-		return denied
-	}
 	r.out.Body["account"] = r.actor
 	return nil
 }
@@ -186,9 +180,6 @@ type SessionInfo struct {
 }
 
 func (r *request) sessions() error {
-	if r.in.ID != "" && r.in.ID != r.actor.ID {
-		return denied
-	}
 	rows, err := r.tx.QueryContext(r.ctx, `SELECT s.id,s.created_at,s.last_seen_at,s.expires_at,s.id=$2 FROM sessions s JOIN users u ON `+access.ValidSession+`
  WHERE u.id=$1 ORDER BY s.last_seen_at DESC LIMIT 100`, r.actor.ID, r.actor.SessionID)
 	if err != nil {

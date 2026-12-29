@@ -145,6 +145,7 @@ func TestIdentityBoundaries(t *testing.T) {
 	a.do("me/profile", data{"name": "Alice"}, 200)
 	b.do("me/profile", data{"name": "Bob"}, 200)
 	a.do("me/profile", data{"id": b.id, "name": "Alice"}, 403)
+	a.do("me/password", data{"id": b.id}, 403)
 	for _, path := range []string{"me", "me/sessions", "me/activity"} {
 		a.do(path+"?id="+b.id, nil, 403)
 		raw, _ := json.Marshal(a.do(path, nil, 200))
@@ -180,8 +181,13 @@ func TestIdentityBoundaries(t *testing.T) {
 	support.do("admin/users/roles", data{"id": b.id, "roles": []string{"admin"}}, 403)
 	support.do("admin/users", nil, 403)
 	logs := owner.do("admin/audit?action=admin.adjust_check&outcome=denied", nil, 200)["events"].([]any)
-	if len(logs) != 1 || logs[0].(data)["actor"] != a.id {
+	if len(logs) != 1 || logs[0].(data)["actor"] != a.id || logs[0].(data)["target"] != b.id {
 		t.Fatal("missing denied audit")
+	}
+	requestID := logs[0].(data)["requestId"].(string)
+	matched := owner.do("admin/audit?target="+b.id+"&request_id="+requestID, nil, 200)["events"].([]any)
+	if len(matched) != 1 {
+		t.Fatal("audit filters")
 	}
 	owner.do("admin/ledger/adjust-check", adjust, 200)
 	owner.do("admin/users/roles", data{"id": a.id, "roles": []string{"finance"}}, 200)

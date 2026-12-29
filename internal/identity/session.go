@@ -5,8 +5,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
-	"ds-panel/internal/access"
 	"encoding/base64"
+
+	"ds-panel/internal/access"
 )
 
 func Token() string {
