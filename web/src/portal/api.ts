@@ -93,6 +93,11 @@ const messages: Record<string, string> = {
   refund_amount_mismatch: '渠道返回的退款金额或币种与原支付记录不符。',
   internal_channel_no_query: '站内余额或直充渠道无需外部主动查询。',
   session_not_allowed: '机器回调端点禁用浏览器会话授权。',
+  local_endpoint_forbidden: '正式环境严禁注册或启用本地/非 HTTPS 端点，仅演示环境允许受控本地测试目标。',
+  endpoint_ssrf_blocked: '目标地址命中内网、回环或云元数据防护策略，已被受限出站代理拦截。',
+  endpoint_unauthorized: '所选出站端点未授权，请先由站点所有者登记授权端点。',
+  endpoint_disabled: '所选出站端点已停用，无法绑定或发起请求。',
+  evidence_mismatch: '实时远端状态与结案结论不符，禁止无证据伪造成功或违背实况结案。',
 }
 export class ApiError extends Error {
   data: Record<string, unknown>

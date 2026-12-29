@@ -40,7 +40,7 @@ const confirmNo = ref('')
 
 const opSheet = ref(false)
 const selectedOp = ref<Operation>()
-const opAction = ref<'lookup' | 'link' | 'retry' | 'refund'>('lookup')
+const opAction = ref<'lookup' | 'link' | 'close_verified' | 'close_unexecuted' | 'retry' | 'refund'>('lookup')
 const remoteId = ref('')
 const reason = ref('')
 const evidence = ref('')
@@ -155,6 +155,12 @@ async function runIntervention() {
     } else if (opAction.value === 'link') {
       await api('admin/operations/link', { ...base, remoteId: remoteId.value.trim() })
       notice.value = '已核验远端资源并关联实例。'
+    } else if (opAction.value === 'close_verified') {
+      await api('admin/operations/close', { ...base, resolution: 'verified_succeeded' })
+      notice.value = '已通过实时同步核验远端实况并完成结案。'
+    } else if (opAction.value === 'close_unexecuted') {
+      await api('admin/operations/close', { ...base, resolution: 'confirmed_unexecuted' })
+      notice.value = '已核实未执行并结案，现可按需重试或由财务发起原路退款。'
     } else if (opAction.value === 'retry') {
       await api('admin/operations/retry', base)
       notice.value = '已确认未执行并按原操作键重新入队。'
@@ -379,6 +385,8 @@ onMounted(load)
         <select v-model="opAction">
           <option v-if="canManage" value="lookup">重新查询上游（LookupOperation）</option>
           <option v-if="canManage && selectedOp.action === 'provision' && !selectedOp.remoteId" value="link">核实后关联已有远端资源</option>
+          <option v-if="canManage && selectedOp.remoteId && ['manual', 'uncertain', 'checking'].includes(selectedOp.state)" value="close_verified">实时同步核验远端实况后结案（成功）</option>
+          <option v-if="canManage && ['manual', 'uncertain', 'checking'].includes(selectedOp.state) && !(selectedOp.action === 'provision' && selectedOp.remoteId)" value="close_unexecuted">核实未执行后结案（解锁重试或退款）</option>
           <option v-if="canManage && (selectedOp.state === 'rejected' || selectedOp.resultOutcome === 'rejected')" value="retry">确认未执行后按原键重试</option>
           <option v-if="canRefund && selectedOp.orderId && (selectedOp.state === 'rejected' || selectedOp.resultOutcome === 'rejected')" value="refund">确认未执行后触发整单退款</option>
         </select>

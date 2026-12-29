@@ -74,9 +74,21 @@ export type CapabilitySet = {
   adapterVersion: string; cycles: string[]; provision: boolean; renew: boolean; suspend: boolean; resume: boolean
   terminate: boolean; syncStatus: boolean; idempotent: boolean; asyncQuery: boolean
 }
+export type AuthorizedEndpoint = {
+  id: string; name: string; baseUrl: string; status: 'enabled' | 'disabled'; allowLocal: boolean; createdAt: string
+}
+export type RestConfig = {
+  timeoutSeconds: number; authScheme: 'bearer' | 'header'; authHeader?: string
+  supportsResume: boolean; supportsLookup: boolean; regionMode: 'mapped' | 'fixed'; regionCode?: string
+  allowedOptionFields?: string[]; cycleMap?: Record<string, string>; statusMap?: Record<string, string>
+}
+export type RestSummary = {
+  endpointId?: string; endpointName?: string; endpointBaseUrl?: string; endpointAllowLocal?: boolean
+  secretConfigured: boolean; secretRotatedAt?: string; config: RestConfig
+}
 export type UpstreamSummary = {
   id: string; name: string; pluginId: string; status: 'enabled' | 'disabled'; syncMinutes: number
-  version: number; serviceCount: number; capabilities?: CapabilitySet; mock?: MockState
+  version: number; serviceCount: number; capabilities?: CapabilitySet; mock?: MockState; rest?: RestSummary
 }
 export type OperationSummary = {
   id: string; action: string; state: string; errorCode?: string; safeMessage?: string; attempts: number
