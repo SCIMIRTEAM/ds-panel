@@ -1,0 +1,210 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from 'vue'
+import Activity from '../portal/Activity.vue'
+import Reauth from '../portal/Reauth.vue'
+import { api, date, message, refresh, roles, session, type User } from '../portal/api'
+import Card from '../ui/Card.vue'
+import Field from '../ui/Field.vue'
+import Icon from '../ui/Icon.vue'
+import PillButton from '../ui/PillButton.vue'
+import Segments from '../ui/Segments.vue'
+import Sheet from '../ui/Sheet.vue'
+import StatusBadge from '../ui/StatusBadge.vue'
+
+type Detail = User & { status: 'active' | 'disabled'; created: string }
+const tab = ref('users')
+const users = ref<Detail[]>([])
+const selected = ref<Detail>()
+const assigned = ref<string[]>([])
+const filters = reactive({ q: '', role: '', status: '', sort: 'created', direction: 'desc' })
+const offset = ref(0)
+const error = ref('')
+const note = ref('')
+const token = ref('')
+const operation = ref('')
+const reason = ref('')
+const confirming = ref(false)
+const busy = ref(false)
+const owner = computed(() => session.value?.account.roles.includes('owner'))
+const self = computed(() => selected.value?.id === session.value?.account.id)
+const manageable = computed(() => owner.value || (!self.value && !selected.value?.roles.some(r => ['admin', 'owner'].includes(r))))
+const disabled = computed(() => busy.value || !session.value?.account.recent)
+const sensitive = computed(() => operation.value === 'recover' || operation.value === 'reset-mfa')
+const labels = computed<Record<string, string>>(() => ({
+  registration: session.value?.registration ? '关闭注册' : '开启注册',
+  roles: '保存角色', status: selected.value?.status === 'active' ? '停用账号' : '启用账号',
+  revoke: '撤销全部会话', recover: '签发恢复令牌', 'reset-mfa': '重置多因素认证',
+}))
+async function run(work: () => Promise<void>) {
+  if (busy.value) return
+  busy.value = true
+  error.value = note.value = ''
+  try { await work() }
+  catch (e) { error.value = message(e) }
+  finally { busy.value = false }
+}
+async function find(start: number) {
+  const query = new URLSearchParams({ ...filters, offset: String(start) })
+  users.value = (await api<{ users: Detail[] }>('admin/users?' + query)).users
+  offset.value = start
+}
+async function detail(id: string) {
+  const { user } = await api<{ user: Detail }>('admin/users?id=' + encodeURIComponent(id))
+  selected.value = user
+  assigned.value = [...user.roles]
+}
+function ask(action: string) {
+  operation.value = action
+  reason.value = ''
+  confirming.value = true
+}
+function apply() {
+  confirming.value = false
+  run(async () => {
+    const action = operation.value
+    if (action === 'registration') {
+      await api('admin/registration', { enabled: !session.value!.registration })
+      await refresh()
+    } else {
+      const target = selected.value!
+      const response = await api<{ recoveryToken?: string }>('admin/users/' + action, {
+        id: target.id, reason: reason.value, roles: assigned.value, enabled: target.status !== 'active',
+      })
+      if (self.value) { location.replace('/login'); return }
+      if (response.recoveryToken) token.value = response.recoveryToken
+      await detail(target.id)
+      await find(offset.value)
+    }
+    note.value = '操作已完成，已记录审计事件。'
+  })
+}
+onMounted(() => run(() => find(0)))
+</script>
+
+<template>
+  <template v-if="session">
+    <div class="row spread">
+      <h1>管理后台</h1>
+      <Segments v-model="tab" label="后台页面" :options="[
+        { label: '用户管理', value: 'users' }, { label: '审计日志', value: 'audit' },
+      ]" />
+    </div>
+    <Activity v-if="tab === 'audit'" admin />
+    <div v-else class="management">
+      <aside class="stack">
+        <Reauth />
+        <Card>
+          <template #title><Icon name="sliders" module />公开注册</template>
+          <StatusBadge :status="session.registration ? 'normal' : 'suspended'" :label="session.registration ? '已开启' : '已关闭'" />
+          <PillButton variant="secondary" :disabled="disabled" @click="ask('registration')">{{ labels.registration }}</PillButton>
+        </Card>
+      </aside>
+      <section class="stack">
+        <p v-if="error" role="alert">{{ error }}</p>
+        <p v-if="note" role="status">{{ note }}</p>
+        <Card v-if="token" paper>
+          <template #title>一次性恢复令牌</template>
+          <p>请核实目标身份，并通过独立安全渠道交付。令牌 15 分钟内有效，仅展示一次。</p>
+          <code class="mono" data-grant>{{ token }}</code>
+          <PillButton variant="secondary" @click="token = ''">完成交付</PillButton>
+        </Card>
+        <Card v-if="selected">
+          <template #title><Icon name="user" module />用户详情</template>
+          <template #action><PillButton variant="ghost" :disabled="busy || !!token" @click="selected = undefined">返回列表</PillButton></template>
+          <h3>{{ selected.name || selected.email }}</h3>
+          <p>{{ selected.email }}</p>
+          <span class="mono secondary">{{ selected.id }}</span>
+          <p>注册于 {{ date(selected.created) }}</p>
+          <div class="row">
+            <StatusBadge :status="selected.status === 'active' ? 'normal' : 'suspended'" :label="selected.status === 'active' ? '已启用' : '已停用'" />
+            <StatusBadge :status="selected.mfa ? 'normal' : 'suspended'" :label="selected.mfa ? 'MFA 已绑定' : 'MFA 未绑定'" />
+          </div>
+          <h3 class="detail">角色</h3>
+          <div class="role-grid">
+            <label v-for="(label, value) in roles" :key="value" class="row">
+              <input v-model="assigned" type="checkbox" :value="value"
+                :disabled="!manageable || (!owner && ['owner', 'admin'].includes(value))" />
+              {{ label }}
+            </label>
+          </div>
+          <template v-if="manageable && !token">
+            <template v-if="selected.status === 'active'">
+              <PillButton :disabled="disabled || !assigned.length" @click="ask('roles')">保存角色</PillButton>
+              <PillButton variant="secondary" :disabled="disabled" @click="ask('revoke')">撤销全部会话</PillButton>
+              <PillButton v-if="!self" variant="secondary" :disabled="disabled" @click="ask('recover')">签发恢复令牌</PillButton>
+              <PillButton v-if="!self && selected.mfa" variant="outline" :disabled="disabled" @click="ask('reset-mfa')">重置多因素认证</PillButton>
+            </template>
+            <PillButton variant="outline" :disabled="disabled" @click="ask('status')">{{ labels.status }}</PillButton>
+          </template>
+          <p v-if="!manageable" class="secondary">仅站点所有者可管理此账号。</p>
+        </Card>
+        <Card v-else>
+          <template #title><Icon name="user" module />用户列表</template>
+          <form class="stack" @submit.prevent="run(() => find(0))">
+            <Field v-model.trim="filters.q" label="搜索账号" placeholder="邮箱或显示名称" />
+            <div class="pair">
+              <label class="stack">角色
+                <select v-model="filters.role">
+                  <option value="">全部角色</option>
+                  <option v-for="(name, key) in roles" :key="key" :value="key">{{ name }}</option>
+                </select>
+              </label>
+              <label class="stack">状态
+                <select v-model="filters.status">
+                  <option value="">全部状态</option><option value="active">启用</option><option value="disabled">停用</option>
+                </select>
+              </label>
+              <label class="stack">排序字段
+                <select v-model="filters.sort">
+                  <option value="created">注册时间</option><option value="email">邮箱</option><option value="name">显示名称</option>
+                </select>
+              </label>
+              <label class="stack">顺序
+                <select v-model="filters.direction"><option value="desc">降序</option><option value="asc">升序</option></select>
+              </label>
+            </div>
+            <PillButton type="submit" :loading="busy">查询用户</PillButton>
+          </form>
+          <p v-if="!users.length && !busy" class="secondary">没有符合条件的用户。</p>
+          <article v-for="user in users" :key="user.id" class="row spread detail">
+            <div class="stack">
+              <h3>{{ user.email }}</h3>
+              <span class="secondary">{{ user.roles.map(r => roles[r]).join(' · ') }} · {{ user.status === 'active' ? '启用' : '停用' }}</span>
+            </div>
+            <PillButton variant="secondary" icon="right" :disabled="busy" @click="run(() => detail(user.id))">查看详情</PillButton>
+          </article>
+          <div class="row spread">
+            <PillButton variant="ghost" :disabled="busy || !offset" @click="run(() => find(offset - 50))">上一页</PillButton>
+            <PillButton variant="ghost" :disabled="busy || users.length < 50" @click="run(() => find(offset + 50))">下一页</PillButton>
+          </div>
+        </Card>
+      </section>
+    </div>
+    <Sheet v-model="confirming" :title="labels[operation] || '确认操作'">
+      <p>{{ operation === 'registration' ? session.site : selected?.email }}</p>
+      <p v-if="operation === 'registration'">将立即更改本站公开注册入口。</p>
+      <p v-else-if="operation === 'recover'">请确认已核对用户身份。签发新令牌会作废此前的恢复令牌。</p>
+      <template v-else>
+        <p v-if="operation === 'roles'">新角色为 {{ assigned.map(r => roles[r]).join('、') }}。</p>
+        <p v-if="operation === 'reset-mfa'">原验证器和恢复码将失效。</p>
+        <p>此账号的全部会话会立即失效。</p>
+      </template>
+      <template v-if="sensitive">
+        <h3>操作原因</h3>
+        <Segments v-model="reason" label="操作原因" :options="[
+          { value: 'lost_access', label: '凭据遗失' }, { value: 'identity_verified', label: '身份核实' },
+          { value: 'security_incident', label: '安全事件' },
+        ]" />
+      </template>
+      <PillButton variant="danger" :disabled="disabled || (sensitive && !reason)" @click="apply">确认操作</PillButton>
+    </Sheet>
+  </template>
+</template>
+
+<style scoped>
+.management, .role-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-lg); align-items: start }
+.role-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-sm) }
+.role-grid label { min-height: var(--touch); cursor: pointer }
+.role-grid input { width: 20px; height: 20px; accent-color: var(--brand-primary) }
+@media (min-width: 768px) { .management { grid-template-columns: minmax(0, 4fr) minmax(0, 7fr) } }
+</style>

@@ -8,6 +8,7 @@ import PillButton from '../ui/PillButton.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
 import PublicAccess from './PublicAccess.vue'
 import SecurityCenter from './SecurityCenter.vue'
+import Users from '../admin/Users.vue'
 import { api, message, refresh, roles, session } from './api'
 
 const path = location.pathname
@@ -64,6 +65,7 @@ onMounted(load)
         <PillButton variant="secondary" icon="power" :loading="busy" @click="logout">退出登录</PillButton>
       </nav>
       <SecurityCenter v-if="path === '/account'" />
+      <Users v-if="path === '/admin'" />
       <template v-if="path === '/home'">
         <h1>站点概览</h1>
         <Card paper :entrance="0">
