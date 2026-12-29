@@ -1,11 +1,13 @@
 package httpapi
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"ds-panel/internal/platform"
 )
@@ -101,6 +103,12 @@ func TestLedgerSettlement(t *testing.T) {
 	bad.money(payPath, "bad", orders[0], 403)
 	buyer.money(payPath, "bad", data{"id": orders[0]["id"], "version": 1, "amountMinor": "1"}, 400)
 	buyer.money(payPath, "stale", data{"id": orders[0]["id"], "version": 2}, 409)
+	execTest(t, db, "UPDATE ds_panel.accounts SET held_minor=2500 WHERE owner_id=$1", buyer.id)
+	if buyer.wallet()["availableMinor"] != "7500" {
+		t.Fatal("held amount counted as available")
+	}
+	buyer.money(payPath, "held", orders[0], 409)
+	execTest(t, db, "UPDATE ds_panel.accounts SET held_minor=0 WHERE owner_id=$1", buyer.id)
 	secondSession := buyer.another()
 	secondSession.login()
 	type answer struct {
@@ -264,12 +272,65 @@ func TestOutboxRestart(t *testing.T) {
 	if b.wallet()["balanceMinor"] != "100" {
 		t.Fatal("duplicate credit")
 	}
-	for i := 0; i < 3; i++ {
-		execTest(t, db, "UPDATE jobs SET status='queued',run_at=now() WHERE id=$1", old.ID)
-		lease, err := next.Claim(ctx)
-		if err != nil || next.Finish(ctx, lease, true) != nil {
+	// Simulate a persistently inconsistent notification. The timeline can
+	// still complete while the independent settlement subscriber backs off.
+	b.money(creditPath, "another", topup("100"), 200)
+	execTest(t, db, "UPDATE outbox_events SET payload='{}' WHERE event_id NOT IN (SELECT event_id FROM order_timeline)")
+	for range 5 {
+		if err := next.Drain(ctx); err != nil {
 			t.Fatal("retry")
 		}
+		execTest(t, db, "UPDATE jobs SET run_at=now() WHERE status='queued'")
 	}
-	requireSQL(t, db, "SELECT EXISTS(SELECT FROM jobs WHERE status='review') AND EXISTS(SELECT FROM audit_logs WHERE action='outbox.review')")
+	requireSQL(t, db, `SELECT (SELECT count(*) FROM jobs WHERE status='review' AND subscriber='settlement' AND attempts=5)=1
+ AND (SELECT count(*) FROM jobs WHERE status='done' AND subscriber='timeline')=2
+ AND EXISTS(SELECT FROM audit_logs WHERE action='outbox.review')`)
+}
+
+func TestCreditAtomicity(t *testing.T) {
+	b, db := configuredSite(t, "demo", true)
+	// Force the last write of the business transaction to fail.
+	execTest(t, db, "ALTER TABLE ds_panel.jobs ADD CONSTRAINT simulated_outage CHECK (false)")
+	b.money(creditPath, "same", topup("9007199254740993"), 503)
+	requireSQL(t, db, `SELECT NOT EXISTS(SELECT FROM ds_panel.orders) AND NOT EXISTS(SELECT FROM ds_panel.payments)
+ AND NOT EXISTS(SELECT FROM ds_panel.ledger_transactions) AND NOT EXISTS(SELECT FROM ds_panel.outbox_events)
+ AND NOT EXISTS(SELECT FROM ds_panel.idempotency_keys) AND NOT EXISTS(SELECT FROM ds_panel.accounts WHERE balance_minor<>0)`)
+	execTest(t, db, "ALTER TABLE ds_panel.jobs DROP CONSTRAINT simulated_outage")
+	replies := make(chan *httptest.ResponseRecorder, 6)
+	for range 6 {
+		go func() { replies <- b.postMoney(creditPath, "same", topup("9007199254740993")) }()
+	}
+	fresh := 0
+	for range 6 {
+		if result(t, <-replies, 200)["settlement"].(data)["replay"] == false {
+			fresh++
+		}
+	}
+	if fresh != 1 || b.wallet()["balanceMinor"] != "9007199254740993" {
+		t.Fatal("duplicate credit or loss of precision")
+	}
+	b.money(creditPath, "overflow", topup("9223372036854775807"), 409)
+	requireSQL(t, db, "SELECT count(*)=1 FROM ds_panel.payments")
+
+	// Hold one candidate in another connection. The worker must claim the other
+	// job without waiting for this transaction to be released.
+	db.SetMaxOpenConns(1)
+	execTest(t, db, "SET search_path TO ds_panel,pg_catalog")
+	db.SetMaxOpenConns(2)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal("lock fixture")
+	}
+	defer tx.Rollback()
+	var locked string
+	if tx.QueryRow("SELECT id FROM ds_panel.jobs ORDER BY run_at,id LIMIT 1 FOR UPDATE").Scan(&locked) != nil {
+		t.Fatal("job fixture")
+	}
+	execTest(t, db, "SET search_path TO ds_panel,pg_catalog")
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	l, err := (platform.Worker{DB: db}).Claim(ctx)
+	if err != nil || l.ID == locked {
+		t.Fatal("did not skip locked job")
+	}
 }
