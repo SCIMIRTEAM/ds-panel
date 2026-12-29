@@ -68,12 +68,12 @@ async function submit() {
         <SiteBrand />
         <span class="chip mode-chip">{{ state.mode === 'demo' ? '演示环境' : '正式环境' }}</span>
       </div>
-      <DotGlobe class="globe" />
       <div class="stack site-block">
         <span class="eyebrow">云服务控制台</span>
         <strong>{{ state.site }}</strong>
         <p class="showcase-desc">弹性算力 · 自助交付 · 一站式云服务门户</p>
       </div>
+      <DotGlobe class="globe" />
       <div class="showcase-status">
         <div class="status-item"><span>服务门户</span><strong>在线运行</strong></div>
         <div class="status-item"><span>自助注册</span><strong>{{ state.registration ? '已开放' : '已关闭' }}</strong></div>
@@ -184,7 +184,13 @@ form button { margin-top: var(--space-sm) }
   .site-block strong { font: 600 clamp(1.5rem, 2.4vw, 2.1rem)/1.25 var(--sans); color: var(--on-paper) }
   .site-block .eyebrow { letter-spacing: .12em }
   .showcase-desc { color: var(--paper-secondary); font: var(--body-small); letter-spacing: .04em }
-  .globe { position: absolute; width: 80%; max-width: 380px; right: -6%; top: 43%; opacity: .72; z-index: -1 }
+  .globe {
+    justify-self: end;
+    align-self: end;
+    width: min(76%, 340px);
+    margin-right: calc(-1 * var(--space-huge) - 6%);
+    opacity: .72;
+  }
   .showcase-status {
     position: relative;
     z-index: 1;

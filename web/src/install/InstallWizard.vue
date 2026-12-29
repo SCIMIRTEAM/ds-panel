@@ -103,6 +103,7 @@ onMounted(() => {
       <ol v-if="!(phase === 'checking' && step >= 3)" class="stepper" aria-label="安装进度">
         <li v-for="(label, i) in labels" :key="label" :aria-current="step === i + 1 ? 'step' : undefined"
           :class="{ done: step > i + 1, current: step === i + 1 }">
+          <span class="bar" aria-hidden="true"></span>
           <span class="node" aria-hidden="true">
             <Icon v-if="step > i + 1" name="check" :size="14" />
             <template v-else>{{ i + 1 }}</template>
@@ -209,6 +210,7 @@ onMounted(() => {
   font: var(--label);
 }
 .stepper .label { overflow-wrap: anywhere }
+.stepper .bar { display: none }
 .stepper li.done { color: var(--text-primary) }
 .stepper li.done .node { background: var(--brand-soft); border-color: transparent; color: var(--brand-primary) }
 .stepper li.current { color: var(--link); font-weight: 600 }
@@ -241,14 +243,16 @@ code { font: var(--code) }
   }
   .stepper li { display: block }
   .stepper .node, .stepper .label { display: none }
-  .stepper li::before {
-    content: "";
+  .stepper .bar {
     display: block;
+    width: 100%;
+    min-width: 0;
+    min-height: 6px;
     height: 6px;
     border-radius: var(--radius-pill);
     background: var(--border);
   }
-  .stepper li.done::before, .stepper li.current::before { background: var(--brand-primary) }
+  .stepper li.done .bar, .stepper li.current .bar { background: var(--brand-primary) }
   .stepper li::after { display: none }
   .mobile-step { display: block }
 }
