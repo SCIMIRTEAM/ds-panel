@@ -96,7 +96,7 @@ function readModuleLicense(dir) {
     return { license: 'unverified', copyright: '' };
   }
   const copyrightLine = text.split('\n').map((l) => l.trim())
-    .find((l) => /^copyright/i.test(l)) || '';
+    .find((l) => /^copyright\b/i.test(l) && /\d{4}/.test(l) && l.length <= 200) || '';
   return { license: detectLicense(text), copyright: copyrightLine };
 }
 
