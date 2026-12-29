@@ -1,10 +1,10 @@
-# 第 09 阶段 · 支付契约、可信回调与异常款处置
+# 第 10 阶段 · 通用 REST 上游与受限出站代理
 
 每个站点需要独立的空数据库、数据卷和根密钥。先确定规范访问地址，再进行安装。演示与正式环境相互独立，环境在安装后固定。正常启动不会重新初始化或自动运行迁移。
 
-## 从第 03、04、05、06、07 或 08 阶段升级
+## 从第 03、04、05、06、07、08 或 09 阶段升级
 
-新站点在同一安装事务中顺序执行 001、002、003、004、005、006、007。已有站点需要停服备份，在原服务身份下用新版程序执行一次 `ds-panel migrate`。升级从原加密配置读取目标库、证书和运行账号，另行提供 `DS_DB_USER` 与 `DS_DB_PASSWORD_FILE` 指向原 schema 所有者及其私有凭据文件。原有数据路径、根密钥及双标记必须匹配。请勿重跑初始化。升级完成后卸载迁移凭据，再以运行账号启动。
+新站点在同一安装事务中顺序执行 001、002、003、004、005、006、007、008。已有站点需要停服备份，在原服务身份下用新版程序执行一次 `ds-panel migrate`。升级从原加密配置读取目标库、证书和运行账号，另行提供 `DS_DB_USER` 与 `DS_DB_PASSWORD_FILE` 指向原 schema 所有者及其私有凭据文件。原有数据路径、根密钥及双标记必须匹配。请勿重跑初始化。升级完成后卸载迁移凭据，再以运行账号启动。
 
 随包 Compose 在 `deploy/` 中执行以下命令。保留原项目名、端口、卷及规范地址。请先确认数据库进程健康。
 
@@ -324,6 +324,37 @@ CREATE SCHEMA ds_panel AUTHORIZATION ds_migration;
 | POST | `admin/payments/channels` | 仅所有者（`channels.manage`）：新增/启停渠道与加密轮换签名密钥（正式站禁演示渠道） |
 | POST | `admin/payments/query`、`admin/payments/refunds/query` | 财务/所有者主动查询支付与退款远端状态并安全落账 |
 | POST | `admin/payments/refund`、`admin/payments/refunds/resolve` | 财务/所有者发起原路退款（含异常款退款）及处置余额不足人工退款单 |
+
+## 通用 REST 上游、受限出站代理与人工结案
+
+升级至 008 会保留已有用户、商品、订单、账本、实例、插件与支付数据，在 `authorized_endpoints` 增加受控本地测试标识 `allow_local` 及环境隔离数据库触发器（`guard_authorized_endpoint`），扩展 `upstream_accounts` 支持 `generic-rest` 上游适配器（关联已授权出站端点、站点 Vault 加密凭据引用与轮换时间、字段/周期/状态白名单映射），并在 `manual_interventions` 与 `service_operation_events` 中支持受审计的人工结案记录。运行角色继续遵循最小权限原则。
+
+### 受限网络出站代理与 SSRF 防护
+
+- 所有通用 REST 上游请求均经宿主受限出站代理发出，仅允许访问管理员显式授权并启用的 `authorized_endpoints`；请求路径校验禁止路径穿越、凭证嵌入及跨源逃逸。
+- **环境边界隔离**：正式环境（`production`）在服务端校验与 PostgreSQL 触发器两层强制要求 HTTPS，并拒绝 `allow_local=true`、回环、私网或内网目标；仅演示/测试环境（`demo`）允许管理员复核身份后登记标记 `allow_local=true` 的受控本地回环目标（`127.0.0.1` / `::1` / `localhost`）用于契约测试与本地演示，且演示环境的受控本地目标严格限定为回环地址，同样禁止访问 RFC1918 内网及云元数据服务。
+- **连接阶段真实 IP 校验与防 DNS Rebinding**：代理在 `DialContext` 阶段解析目标主机并校验全部返回 IP，阻断未授权的回环、RFC1918 私网、CGNAT（`100.64.0.0/10`）、链路本地、云元数据（`169.254.169.254` / `fd00:ec2::254` 等）、未指定、组播、保留地址及 IPv4 映射 IPv6 地址，随后直接拨号已校验的固定 IP，防止 DNS 重绑定。
+- **重定向与资源硬限**：完全禁用 HTTP 自动重定向（防止 30x 跳转到内网/元数据地址），强制限制单次请求体大小（默认 256 KiB）、响应体大小（默认 512 KiB）、超时时间（默认 10 秒）与单账号并发上限（默认 4）。错误输出与日志严格脱敏，绝不记录认证头、令牌或敏感凭据。
+
+### 通用 REST 适配器与严格白名单映射
+
+- `generic-rest` 适配器实现与 `Mock` 相同的 `upstream.Adapter` 核心契约，遵循统一 REST 约定：`POST /instances`、`POST /instances/{id}/renewals`、`POST /instances/{id}/suspend`、`POST /instances/{id}/resume`、`POST /instances/{id}/termination`、`GET /instances/{id}`、`GET /operations/{key}`，携带稳定 `X-Operation-Id`、`Idempotency-Key` 与 `X-Expected-Version` 请求头，重试严格复用原操作键与冻结载荷。
+- 上游认证凭据（支持 `bearer` 或受控自定义认证头 `header`）使用站点根密钥经 AES-256-GCM Vault 加密落盘至 `secrets` 表；管理接口与前端页面仅展示打码状态及轮换时间，轮换凭据须先完成近期身份复核，绝不回传或打印明文。
+- 仅支持声明式的选项字段名、计费周期单位及远端状态枚举白名单映射，绝不提供任意脚本、表达式或模板执行能力。
+- **证据完整性与故障归一化**：同步 HTTP 200/201 必须具备完整证据（例如开通缺少 `remoteId` 或续费缺少有效 `expiresAt` 不得标为成功，须返回 `unknown` / `invalid_evidence`）；HTTP 202 异步受理保存 `remoteTaskId` 进入 `pending`；HTTP 429 限流解析 `Retry-After` 返回 `rate_limited`；网络超时与连接中断返回 `unknown` 而非直接判 `rejected`；无效 JSON 或未识别远端状态保持安全待核对；上游声明不支持对查或返回 HTTP 501 `not_supported` 时直接转入 `manual` 人工处置。
+
+### 受审计的人工结案与相关接口
+
+- 针对转入 `manual` / `uncertain` / `checking` 的操作，具备 `service.manage` 权限且完成近期身份复核的管理员可在 `/admin/services` 的人工处置抽屉中执行受审计结案（`POST /api/v1/admin/operations/close`）：
+  - `verified_succeeded`（核验远端实况后结案）：必须具备已关联远端 ID，服务端会实时调用 `SyncStatus` 校验远端实例实况（例如开通/恢复/暂停/终止对应真实态、续费到期时间晚于原到期时间）后才推进状态，杜绝无证据伪造远端成功。
+  - `confirmed_unexecuted`（核实未执行后结案）：确认未产生远端实例或未执行后关闭未决状态，解锁后续按原键重试或由财务/所有者按标准路径发起整单退款，绝不绕过核心账本。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `admin/upstreams` | 上游账号列表、已授权出站端点列表、能力摘要与打码凭据状态 |
+| POST | `admin/upstreams/endpoints` | 管理员（`extensions.manage` + 身份复核）登记或启停已授权出站端点（正式站阻断本地/HTTP 端点） |
+| POST | `admin/upstreams` | 新增或编辑上游账号（支持 `generic-rest`、端点绑定、Vault 凭据轮换与严格白名单配置） |
+| POST | `admin/operations/close` | 管理员（`service.manage` + 身份复核）执行受审计人工结案（`verified_succeeded` / `confirmed_unexecuted`） |
 
 ## 本地验证
 
