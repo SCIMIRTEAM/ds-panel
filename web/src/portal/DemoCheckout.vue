@@ -64,7 +64,7 @@ onMounted(load)
   <template v-else>
     <Card paper :entrance="0">
       <div class="row spread">
-        <h2>{{ payment.channelName }}</h2>
+        <h2>收银渠道 · {{ payment.channelName }}</h2>
         <StatusBadge :status="paymentBadge(payment.state)" :label="paymentStates[payment.state] ?? payment.state" />
       </div>
       <strong class="amount kpi">{{ money(payment.amountMinor, payment.currency) }}</strong>
