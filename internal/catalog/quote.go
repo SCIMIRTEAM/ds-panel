@@ -71,7 +71,7 @@ func (s Store) Quote(ctx context.Context, user string, in Selection) (Quote, err
 		return Quote{}, err
 	}
 	q := Quote{Snapshot: o.Snapshot}
-	err = s.Tx.QueryRowContext(ctx, `INSERT INTO quotes(user_id,product_id,price_id,mapping_id,snapshot,expires_at)
- VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, user, o.ProductID, o.PriceID, o.MappingID, string(raw), o.ExpiresAt).Scan(&q.ID)
+	err = s.Tx.QueryRowContext(ctx, `INSERT INTO quotes(user_id,product_id,price_id,mapping_id,snapshot,expires_at,currency,amount_minor,renew_minor)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, user, o.ProductID, o.PriceID, o.MappingID, string(raw), o.ExpiresAt, o.Currency, o.Amount, o.Renew).Scan(&q.ID)
 	return q, err
 }

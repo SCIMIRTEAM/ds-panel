@@ -19,7 +19,7 @@ CREATE TABLE product_prices (
   revision integer NOT NULL CHECK (revision>0),
   valid_from timestamptz NOT NULL DEFAULT clock_timestamp(),
   UNIQUE(product_id,cycle,currency,revision),
-  UNIQUE(product_id,id)
+  UNIQUE(product_id,id,currency,amount_minor,renew_minor)
 );
 CREATE FUNCTION check_currency() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -56,13 +56,20 @@ CREATE TABLE quotes (
   user_id uuid NOT NULL REFERENCES users,
   product_id uuid NOT NULL REFERENCES products,
   price_id uuid NOT NULL,
+  currency text NOT NULL,
+  amount_minor bigint NOT NULL,
+  renew_minor bigint NOT NULL,
   mapping_id uuid NOT NULL,
   snapshot jsonb NOT NULL CHECK (jsonb_typeof(snapshot)='object'),
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   expires_at timestamptz NOT NULL,
-  FOREIGN KEY(product_id,price_id) REFERENCES product_prices(product_id,id),
+  CHECK ((snapshot->'amountMinor') IS NOT DISTINCT FROM to_jsonb(amount_minor::text)
+     AND (snapshot->'renewMinor') IS NOT DISTINCT FROM to_jsonb(renew_minor::text)
+     AND (snapshot->'currency') IS NOT DISTINCT FROM to_jsonb(currency)),
+  FOREIGN KEY(product_id,price_id,currency,amount_minor,renew_minor)
+    REFERENCES product_prices(product_id,id,currency,amount_minor,renew_minor),
   FOREIGN KEY(product_id,mapping_id) REFERENCES product_mappings(product_id,id),
-  UNIQUE(user_id,id)
+  UNIQUE(user_id,id,currency,amount_minor)
 );
 CREATE INDEX quotes_by_expiry ON quotes(expires_at);
 CREATE TABLE orders (
@@ -79,9 +86,9 @@ CREATE TABLE orders (
   version bigint NOT NULL DEFAULT 1 CHECK (version>0),
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   expires_at timestamptz NOT NULL DEFAULT clock_timestamp()+interval '30 minutes',
-  FOREIGN KEY(user_id,quote_id) REFERENCES quotes(user_id,id)
+  FOREIGN KEY(user_id,quote_id,currency,amount_minor) REFERENCES quotes(user_id,id,currency,amount_minor)
 );
-CREATE TRIGGER site_order BEFORE INSERT ON orders FOR EACH ROW EXECUTE FUNCTION check_currency();
+
 CREATE INDEX user_orders ON orders(user_id,created_at DESC);
 CREATE INDEX orders_by_state ON orders(pay_state,created_at DESC);
 CREATE TABLE order_items (
@@ -93,6 +100,19 @@ CREATE TABLE order_items (
   mapping_id uuid NOT NULL,
   FOREIGN KEY(product_id,mapping_id) REFERENCES product_mappings(product_id,id)
 );
+CREATE FUNCTION check_order_item() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NOT EXISTS (
+   SELECT FROM orders o JOIN quotes q ON q.id=o.quote_id
+   WHERE o.id=NEW.order_id AND q.product_id=NEW.product_id
+     AND q.mapping_id=NEW.mapping_id AND q.snapshot=NEW.snapshot
+ ) THEN
+   RAISE EXCEPTION 'item does not match confirmed quote';
+ END IF;
+ RETURN NEW;
+END;
+$$;
+CREATE TRIGGER quoted_item BEFORE INSERT ON order_items FOR EACH ROW EXECUTE FUNCTION check_order_item();
 -- The reverse reference checks that the single line exists at commit time.
 ALTER TABLE orders ADD FOREIGN KEY(id) REFERENCES order_items(order_id) DEFERRABLE INITIALLY DEFERRED;
 CREATE TABLE idempotency_keys (

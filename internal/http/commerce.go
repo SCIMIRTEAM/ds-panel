@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"database/sql"
-	"ds-panel/internal/orders"
 	"net/http"
 	"net/url"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"ds-panel/internal/catalog"
 	"ds-panel/internal/identity"
 	"ds-panel/internal/install"
+	"ds-panel/internal/orders"
 )
 
 type payload = map[string]any

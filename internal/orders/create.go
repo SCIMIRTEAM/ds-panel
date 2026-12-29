@@ -74,10 +74,10 @@ func (s Store) Create(ctx context.Context, in Purchase, key string) (Order, erro
 	// A scheduled price can become effective without any concurrent writer.
 	// Check it and the deadline at the insertion statement's timestamp.
 	err = s.Tx.QueryRowContext(ctx, `INSERT INTO orders(user_id,quote_id,amount_minor,currency)
- SELECT user_id,id,$2,$3 FROM quotes q WHERE id=$1 AND expires_at>statement_timestamp()
- AND price_id=(SELECT id FROM product_prices WHERE product_id=q.product_id AND currency=$3 AND cycle=$4
+ SELECT user_id,id,amount_minor,currency FROM quotes q WHERE id=$1 AND expires_at>statement_timestamp()
+ AND price_id=(SELECT id FROM product_prices WHERE product_id=q.product_id AND currency=q.currency AND cycle=$2
  AND valid_from<=statement_timestamp() ORDER BY revision DESC LIMIT 1)
- ON CONFLICT(quote_id) DO NOTHING RETURNING id`, in.QuoteID, offer.Amount, offer.Currency, offer.Cycle).Scan(&id)
+ ON CONFLICT(quote_id) DO NOTHING RETURNING id`, in.QuoteID, offer.Cycle).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Order{}, changed
 	}

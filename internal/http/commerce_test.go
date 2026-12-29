@@ -136,7 +136,10 @@ func TestCommerce(t *testing.T) {
 		t.Fatal("expiry ignored")
 	}
 	tampered := quote(a)
-	if _, err := db.Exec("UPDATE ds_panel.quotes SET snapshot=jsonb_set(snapshot,'{amountMinor}','\"1\"') WHERE id=$1", tampered["quoteId"]); err != nil {
+	if _, err := db.Exec("UPDATE ds_panel.quotes SET snapshot=jsonb_set(snapshot,'{amountMinor}','\"1\"') WHERE id=$1", tampered["quoteId"]); err == nil {
+		t.Fatal("database accepted inconsistent amount")
+	}
+	if _, err := db.Exec(`UPDATE ds_panel.quotes SET snapshot=jsonb_set(snapshot,'{sku}','"WRONG"') WHERE id=$1`, tampered["quoteId"]); err != nil {
 		t.Fatal("quote fixture")
 	}
 	result(t, a.purchase("tamper", tampered), 409)
@@ -162,17 +165,38 @@ func TestCommerce(t *testing.T) {
 	}
 	fresh := result(t, b.purchase("retry", quote(b)), 200)["order"].(data)
 	owner.do("admin/orders/cancel", data{"id": fresh["id"], "version": 1}, 200)
-	state["version"], state["status"] = 2, "offline"
+	unused := quote(a)
+	upstream := data{"name": "通用账号", "id": account, "status": "disabled", "version": 1}
+	owner.do("admin/upstreams", upstream, 200)
+	a.do("quotes", selection, 409)
+	result(t, a.purchase("disabled", unused), 409)
+	upstream["version"], upstream["status"] = 2, "enabled"
+	owner.do("admin/upstreams", upstream, 200)
+	later := result(t, a.purchase("later", quote(a)), 200)["order"].(data)
+	if _, err := db.Exec("UPDATE ds_panel.orders SET expires_at=now() WHERE id=$1", later["id"]); err != nil {
+		t.Fatal("order expiry fixture")
+	}
+	expiredOrder := data{"id": later["id"], "version": 1}
+	a.do("orders/cancel", expiredOrder, 409)
+	a.do("orders/pay", expiredOrder, 409)
+	if len(a.do("orders?status=expired", nil, 200)["orders"].([]any)) != 1 {
+		t.Fatal("expired filter")
+	}
+	product["id"], product["version"], product["name"] = id, 2, "通用计算新版"
+	owner.do("admin/products", product, 200)
+	owner.do("admin/products", product, 409)
+	result(t, a.purchase("edited", unused), 409)
+	state["version"], state["status"] = 3, "offline"
 	owner.do("admin/products/status", state, 200)
 	if len(items(a)) != 0 {
 		t.Fatal("offline visible")
 	}
-	state["version"], state["status"] = 3, "archived"
+	state["version"], state["status"] = 4, "archived"
 	owner.do("admin/products/status", state, 200)
 	owner.do("admin/prices", price, 409)
 	a.do("quotes", selection, 409)
 	old := a.do("orders?id="+oid, nil, 200)["orders"].([]any)[0].(data)
-	if old["amountMinor"] != "9007199254740993" || old["snapshot"].(data)["amountMinor"] != old["amountMinor"] || old["snapshot"].(data)["mappingRevision"] != 1.0 {
+	if old["name"] != "通用计算" || old["amountMinor"] != "9007199254740993" || old["snapshot"].(data)["amountMinor"] != old["amountMinor"] || old["snapshot"].(data)["mappingRevision"] != 1.0 {
 		t.Fatal("snapshot changed")
 	}
 	owner.do("admin/users/roles", data{"id": b.id, "roles": []string{"support"}}, 200)
