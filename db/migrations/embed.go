@@ -11,3 +11,6 @@ var Identity string
 
 //go:embed 003_catalog.sql
 var Catalog string
+
+//go:embed 004_ledger.sql
+var Ledger string

@@ -29,7 +29,10 @@ func migrate(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requ
 	if err := applyIdentity(ctx, tx, c.Connection.User); err != nil {
 		return err
 	}
-	return applyCatalog(ctx, tx, c.Connection.User)
+	if err := applyCatalog(ctx, tx, c.Connection.User); err != nil {
+		return err
+	}
+	return applyLedger(ctx, tx, c.Connection.User)
 }
 
 func migrateInitial(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requestID string) error {

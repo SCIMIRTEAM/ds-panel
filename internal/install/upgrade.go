@@ -53,7 +53,29 @@ func applyCatalog(ctx context.Context, tx *sql.Tx, user string) error {
 	return err
 }
 
-const latestSchema = 3
+func applyLedger(ctx context.Context, tx *sql.Tx, user string) error {
+	role := pq.QuoteIdentifier(user)
+	for _, stmt := range []string{
+		migrations.Ledger,
+		"REVOKE ALL ON accounts,ledger_control,ledger_transactions,ledger_entries,payments,refunds,outbox_events,event_deliveries,jobs,order_timeline,settlement_receipts,reconciliation_runs FROM PUBLIC, " + role,
+		"GRANT SELECT ON accounts,ledger_control TO " + role,
+		"GRANT SELECT,INSERT ON ledger_transactions,ledger_entries,payments,refunds,outbox_events,event_deliveries,jobs,order_timeline,settlement_receipts,reconciliation_runs TO " + role,
+		"GRANT UPDATE(frozen) ON ledger_control TO " + role,
+		"GRANT UPDATE(held_minor) ON accounts TO " + role,
+		"GRANT UPDATE(state) ON payments TO " + role,
+		"GRANT UPDATE(settled_payment_id) ON orders TO " + role,
+		"GRANT UPDATE(status,run_at,lease_until,lease_token,attempts,last_error) ON jobs TO " + role,
+		"GRANT UPDATE(state,attempts,confirmed_at) ON event_deliveries TO " + role,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version,checksum) VALUES(4,$1)", digest([]byte(migrations.Ledger)))
+	return err
+}
+
+const latestSchema = 4
 
 func schemaVersion(ctx context.Context, q queryer) int {
 	var count int
@@ -62,7 +84,7 @@ func schemaVersion(ctx context.Context, q queryer) int {
 	if err != nil || count > latestSchema || len(checksums) != count {
 		return 0
 	}
-	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog}
+	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger}
 	for i, sum := range checksums {
 		if sum != digest([]byte(sources[i])) {
 			return 0
@@ -135,7 +157,12 @@ func (s Store) Upgrade(ctx context.Context, user, file string) error {
 			if applyCatalog(ctx, tx, c.Connection.User) != nil {
 				return ErrUpgrade
 			}
-			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','003','success',gen_random_uuid())`); err != nil {
+			fallthrough
+		case 3:
+			if applyLedger(ctx, tx, c.Connection.User) != nil {
+				return ErrUpgrade
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','004','success',gen_random_uuid())`); err != nil {
 				return ErrUpgrade
 			}
 		default:
