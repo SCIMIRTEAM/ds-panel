@@ -15,10 +15,18 @@ import Icon from './Icon.vue'
 import { spring } from './motion'
 
 const selected = defineModel<Tab>({ required: true })
-defineProps<{ unread?: number }>()
+const props = defineProps<{ unread?: number; backoffice?: boolean }>()
+const adminTabs = [
+  { key: 'overview', label: '概览', icon: 'overview' },
+  { key: 'shop', label: '交易', icon: 'order' },
+  { key: 'server', label: '服务', icon: 'server' },
+  { key: 'ticket', label: '工单', icon: 'ticket' },
+  { key: 'user', label: '更多', icon: 'sliders' },
+] as const
 const bar = ref<HTMLElement>()
 const beam = ref<HTMLElement>()
-const index = () => tabs.findIndex(tab => tab.key === selected.value)
+const entries = () => props.backoffice ? adminTabs : tabs
+const index = () => entries().findIndex(tab => tab.key === selected.value)
 const light = spring(index(), x => {
   beam.value!.style.transform = 'translateX(' + x * 100 + '%)'
 })
@@ -55,12 +63,12 @@ watch(selected, () => {
   <nav aria-label="主导航">
     <div ref="bar" class="bar">
       <div ref="beam" class="beam" aria-hidden="true" />
-      <button v-for="{ key, label } in tabs" :key="key" type="button"
+      <button v-for="({ key, label }, i) in entries()" :key="key" type="button"
         :aria-current="key === selected ? 'page' : undefined"
         :aria-label="key === 'ticket' && unread ? label + '，' + unread + ' 条未读' : label"
         @click="selected = key">
         <span class="symbol">
-          <Icon :name="key" :size="24" />
+          <Icon :name="backoffice ? adminTabs[i].icon : key" :size="24" />
           <span v-if="key === 'ticket' && unread" aria-hidden="true" class="count">
             {{ unread > 99 ? '99+' : unread }}
           </span>

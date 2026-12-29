@@ -347,7 +347,8 @@ async function layout(page: Page) {
     for (const size of ['200%', '100%']) {
       const fits = await page.evaluate(fontSize => {
         document.documentElement.style.fontSize = fontSize
-        return document.documentElement.scrollWidth <= innerWidth
+        return document.documentElement.scrollWidth <= innerWidth &&
+          [...document.querySelectorAll('dialog[open]')].every(el => el.scrollWidth <= el.clientWidth)
       }, size)
       expect(fits, String(width) + 'px at ' + size).toBe(true)
     }
@@ -509,6 +510,12 @@ async function commerceJourney(admin: Page, user: Page, origin: string, ownerPas
   await manage('确认上架')
   await expect(admin.getByText('已上架', { exact: true })).toBeVisible()
   await layout(admin)
+  const updated = admin.waitForResponse('**/api/v1/auth/theme')
+  await admin.getByLabel('深色', { exact: true }).check()
+  expect((await updated).status()).toBe(204)
+  await layout(admin)
+  await admin.setViewportSize({ width: 390, height: 880 })
+  await expect(admin.getByRole('button', { name: '服务', exact: true })).toHaveAttribute('aria-current', 'page')
 
   await click('商城')
   await expect(user.getByText('通用计算')).toBeVisible()
@@ -548,8 +555,11 @@ async function commerceJourney(admin: Page, user: Page, origin: string, ownerPas
   await click('关闭弹层')
   await expect(user.getByRole('button', { name: '查看详情' })).toHaveCount(1)
   await layout(user)
+  await user.getByLabel('浅色', { exact: true }).check()
+  await expect(user.locator('html')).toHaveAttribute('data-theme', 'light')
+  await layout(user)
   await addPrice('2900')
-  await admin.getByRole('link', { name: '订单管理' }).click()
+  await manage('交易')
   await expect(admin.getByText('CNY 27.00')).toBeVisible()
   await expect(admin.getByRole('button', { name: /已支付|发起付款/ })).toHaveCount(0)
   await layout(admin)

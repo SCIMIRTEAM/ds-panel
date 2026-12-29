@@ -199,8 +199,8 @@ onMounted(load)
       <template v-else-if="form === 'price'">
         <label class="stack">计费周期<select v-model="cycle"><option v-for="(label, value) in cycles" :key="value" :value="value">{{ label }}</option></select></label>
         <p>按 {{ currency }} 最小单位填写非负整数，已有订单金额不变。</p>
-        <Field v-model="amount" required inputmode="numeric" pattern="0|[1-9][0-9]{0,18}" label="新购金额" />
-        <Field v-model="renew" required inputmode="numeric" pattern="0|[1-9][0-9]{0,18}" label="续费金额" />
+        <Field v-model="amount" required inputmode="numeric" maxlength="19" pattern="0|[1-9][0-9]{0,18}" label="新购金额" />
+        <Field v-model="renew" required inputmode="numeric" maxlength="19" pattern="0|[1-9][0-9]{0,18}" label="续费金额" />
         <p v-if="amount && renew" class="amount">{{ money(amount, currency) }} / {{ money(renew, currency) }}</p>
         <label class="stack">生效时间（本机时区，留空立即生效）<input v-model="validFrom" type="datetime-local" /></label>
       </template>
