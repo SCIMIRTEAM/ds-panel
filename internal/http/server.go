@@ -10,10 +10,12 @@ import (
 	"strings"
 	"time"
 
+	"ds-panel/internal/backup"
 	"ds-panel/internal/content"
 	"ds-panel/internal/extensions"
 	"ds-panel/internal/identity"
 	"ds-panel/internal/install"
+	"ds-panel/internal/monitor"
 	"ds-panel/internal/platform"
 	"ds-panel/internal/services"
 	"ds-panel/web"
@@ -28,6 +30,7 @@ func New(c Config) http.Handler {
 	if _, err := deployment.Current(context.Background()); err != nil {
 		log.Print(err)
 	}
+	mon := monitor.New(monitor.Config{DataDir: c.Gate.Store.Data, Deployment: deployment})
 	if c.WorkerContext != nil {
 		go consume(c.WorkerContext, deployment, sandbox)
 	}
@@ -57,7 +60,7 @@ func New(c Config) http.Handler {
 	for _, pattern := range []string{"GET /assets/{file}", "GET /mark.svg", "GET /mode.js"} {
 		mux.Handle(pattern, static)
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return mon.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -68,7 +71,19 @@ func New(c Config) http.Handler {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		if r.URL.Path == "/readyz" {
+			mon.Ready(w, r)
+			return
+		}
+		if r.URL.Path == "/metrics" {
+			mon.Metrics(w, r)
+			return
+		}
 		_, isCallback := isPaymentCallbackPath(r.URL.Path)
+		if r.Method == http.MethodPost && isCallback && backup.Paused(c.Gate.Store.Data) {
+			reject(w, http.StatusServiceUnavailable, "restore_paused")
+			return
+		}
 		if r.URL.Path != "/healthz" {
 			if r.Method == "POST" && isCallback {
 				if !c.Access.allowedMachine(r) {
@@ -109,11 +124,12 @@ func New(c Config) http.Handler {
 			return
 		}
 		mux.ServeHTTP(w, r)
-	})
+	}))
 }
 
 // Recheck installation markers on each batch, including after an in-process
-// installation. A site in maintenance mode cannot run background effects.
+// installation. A site in maintenance or restore-paused isolation cannot run
+// background effects.
 func consume(ctx context.Context, d *install.Deployment, sandbox *extensions.Sandbox) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
@@ -126,6 +142,10 @@ func consume(ctx context.Context, d *install.Deployment, sandbox *extensions.San
 			return
 		case <-tick.C:
 			batch, cancel := context.WithTimeout(ctx, 10*time.Second)
+			if backup.Paused(d.Store.Data) {
+				cancel()
+				continue
+			}
 			run, err := d.Current(batch)
 			if err == nil && run != nil {
 				if err = (platform.Worker{DB: run.DB}).Drain(batch); err != nil && ctx.Err() == nil {
