@@ -1,6 +1,7 @@
 package extensions
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
@@ -20,7 +21,7 @@ var (
 	ErrMissingDependency = errors.New("missing dependency")
 	ErrDependencyCycle   = errors.New("circular plugin dependency")
 
-	semverPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$`)
+	semverPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
 )
 
 type Semver struct {
@@ -28,10 +29,19 @@ type Semver struct {
 	Prerelease          string
 }
 
+func numericIdentifier(s string) bool {
+	return s != "" && strings.Trim(s, "0123456789") == ""
+}
+
 func ParseSemver(s string) (Semver, error) {
 	m := semverPattern.FindStringSubmatch(s)
 	if m == nil {
 		return Semver{}, ErrInvalidSemver
+	}
+	for _, part := range strings.Split(m[4], ".") {
+		if len(part) > 1 && part[0] == '0' && numericIdentifier(part) {
+			return Semver{}, ErrInvalidSemver
+		}
 	}
 	maj, err1 := strconv.Atoi(m[1])
 	min, err2 := strconv.Atoi(m[2])
@@ -70,10 +80,20 @@ func CompareSemver(a, b Semver) int {
 	if b.Prerelease == "" {
 		return -1
 	}
-	if a.Prerelease < b.Prerelease {
-		return -1
-	}
-	return 1
+	// Compare dot-separated identifiers numerically without overflowing on long digits.
+	return slices.CompareFunc(strings.Split(a.Prerelease, "."), strings.Split(b.Prerelease, "."), func(x, y string) int {
+		nx, ny := numericIdentifier(x), numericIdentifier(y)
+		if nx != ny {
+			if nx {
+				return -1
+			}
+			return 1
+		}
+		if nx && len(x) != len(y) {
+			return cmp.Compare(len(x), len(y))
+		}
+		return strings.Compare(x, y)
+	})
 }
 
 // SatisfiesRange evaluates npm/Semver range expressions supporting ^, ~, >=,

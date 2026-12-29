@@ -26,20 +26,20 @@ var (
 	keyIDPattern    = regexp.MustCompile(`^[a-zA-Z0-9._:-]{1,64}$`)
 	endpointPattern = regexp.MustCompile(`^[a-zA-Z0-9._:-]{1,64}$`)
 
-	ErrInvalidInput         = access.Problem{Status: 422, Code: "invalid_plugin"}
-	ErrMissing              = access.Problem{Status: 404, Code: "not_found"}
-	ErrConflict             = access.Problem{Status: 409, Code: "plugin_conflict"}
-	ErrInUseServices        = access.Problem{Status: 409, Code: "plugin_in_use_services"}
-	ErrInUseOperations      = access.Problem{Status: 409, Code: "plugin_in_use_operations"}
-	ErrHasDependents        = access.Problem{Status: 409, Code: "plugin_has_dependents"}
-	ErrTestKeyBlocked       = access.Problem{Status: 403, Code: "test_key_forbidden"}
-	ErrSignatureRejected    = access.Problem{Status: 422, Code: "signature_invalid"}
-	ErrPackageRejected      = access.Problem{Status: 422, Code: "package_invalid"}
-	ErrDependencyRejected   = access.Problem{Status: 409, Code: "dependency_error"}
-	ErrSettingsInvalid      = access.Problem{Status: 422, Code: "invalid_settings"}
-	ErrEnableFailed         = access.Problem{Status: 409, Code: "plugin_enable_failed"}
-	ErrUpgradeFailed        = access.Problem{Status: 409, Code: "plugin_upgrade_failed"}
-	ErrCapabilityApproval   = access.Problem{Status: 409, Code: "capability_approval_required"}
+	ErrInvalidInput       = access.Problem{Status: 422, Code: "invalid_plugin"}
+	ErrMissing            = access.Problem{Status: 404, Code: "not_found"}
+	ErrConflict           = access.Problem{Status: 409, Code: "plugin_conflict"}
+	ErrInUseServices      = access.Problem{Status: 409, Code: "plugin_in_use_services"}
+	ErrInUseOperations    = access.Problem{Status: 409, Code: "plugin_in_use_operations"}
+	ErrHasDependents      = access.Problem{Status: 409, Code: "plugin_has_dependents"}
+	ErrTestKeyBlocked     = access.Problem{Status: 403, Code: "test_key_forbidden"}
+	ErrSignatureRejected  = access.Problem{Status: 422, Code: "signature_invalid"}
+	ErrPackageRejected    = access.Problem{Status: 422, Code: "package_invalid"}
+	ErrDependencyRejected = access.Problem{Status: 409, Code: "dependency_error"}
+	ErrSettingsInvalid    = access.Problem{Status: 422, Code: "invalid_settings"}
+	ErrEnableFailed       = access.Problem{Status: 409, Code: "plugin_enable_failed"}
+	ErrUpgradeFailed      = access.Problem{Status: 409, Code: "plugin_upgrade_failed"}
+	ErrCapabilityApproval = access.Problem{Status: 409, Code: "capability_approval_required"}
 )
 
 type SettingsConflictError struct {
@@ -131,6 +131,7 @@ type RestoreSettingsInput struct {
 }
 
 type LifecycleInput struct {
+	Area                string   `json:"area"`
 	PluginID            string   `json:"pluginId"`
 	Version             string   `json:"version"`
 	ApproveCapabilities []string `json:"approveCapabilities"`
@@ -138,6 +139,7 @@ type LifecycleInput struct {
 }
 
 type VersionView struct {
+	Revoked           bool           `json:"revoked"`
 	Version           string         `json:"version"`
 	Digest            string         `json:"digest"`
 	Manifest          Manifest       `json:"manifest"`
@@ -177,6 +179,7 @@ type InvocationView struct {
 }
 
 type PluginView struct {
+	ThemeAreas          []string               `json:"themeAreas,omitempty"`
 	PluginID            string                 `json:"pluginId"`
 	Name                string                 `json:"name"`
 	Kind                string                 `json:"kind"`
@@ -381,9 +384,16 @@ func (h *Host) ListPlugins(ctx context.Context, tx *sql.Tx, filterID string) ([]
 }
 
 func (h *Host) hydratePlugin(ctx context.Context, tx *sql.Tx, p *PluginView, detail bool) error {
+	if p.Kind == "theme" {
+		if err := tx.QueryRowContext(ctx, `SELECT ARRAY(SELECT audience FROM theme_bindings WHERE plugin_id=$1 ORDER BY audience)`, p.PluginID).Scan(pq.Array(&p.ThemeAreas)); err != nil {
+			return err
+		}
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT version,digest,manifest,settings_schema,settings_version,
- coalesce(key_id,''),signature_verified,package_size,installed_at,removed_at
- FROM plugin_versions WHERE plugin_id=$1 AND removed_at IS NULL ORDER BY installed_at DESC,version DESC`, p.PluginID)
+ coalesce(key_id,''),signature_verified,package_size,installed_at,removed_at,
+ NOT EXISTS(SELECT FROM trusted_keys k WHERE k.key_id=v.key_id AND k.status='active')
+ OR EXISTS(SELECT FROM market_entries e WHERE e.publisher=v.manifest->>'publisher' AND e.plugin_id=v.plugin_id AND e.version=v.version AND e.revoked)
+ FROM plugin_versions v WHERE plugin_id=$1 AND removed_at IS NULL ORDER BY installed_at DESC,version DESC`, p.PluginID)
 	if err != nil {
 		return err
 	}
@@ -393,7 +403,7 @@ func (h *Host) hydratePlugin(ctx context.Context, tx *sql.Tx, p *PluginView, det
 		var mRaw, sRaw []byte
 		var rem sql.NullTime
 		if err = rows.Scan(&v.Version, &v.Digest, &mRaw, &sRaw, &v.SettingsVersion,
-			&v.KeyID, &v.SignatureVerified, &v.PackageSize, &v.InstalledAt, &rem); err != nil {
+			&v.KeyID, &v.SignatureVerified, &v.PackageSize, &v.InstalledAt, &rem, &v.Revoked); err != nil {
 			return err
 		}
 		_ = json.Unmarshal(mRaw, &v.Manifest)
@@ -535,6 +545,13 @@ func (h *Host) ImportPackage(ctx context.Context, tx *sql.Tx, actor string, in I
 		}
 	}
 
+	return h.registerPackage(ctx, tx, actor, zipBytes, verified)
+}
+
+func (h *Host) registerPackage(ctx context.Context, tx *sql.Tx, actor string, zipBytes []byte, verified *VerifiedPackage) (VersionView, []string, error) {
+	if err := checkRelease(ctx, tx, verified.Manifest, verified.KeyID, true); err != nil {
+		return VersionView{}, nil, err
+	}
 	// Load existing non-uninstalled plugins to verify dependencies and install order.
 	known, err := loadInstalledManifests(ctx, tx)
 	if err != nil {
@@ -543,11 +560,6 @@ func (h *Host) ImportPackage(ctx context.Context, tx *sql.Tx, actor string, in I
 	order, err := ResolveInstallOrder(verified.Manifest, known)
 	if err != nil {
 		return VersionView{}, nil, ErrDependencyRejected
-	}
-
-	relPath, err := StorePackage(h.DataDir, verified.Manifest.ID, verified.Manifest.Version, zipBytes)
-	if err != nil {
-		return VersionView{}, nil, err
 	}
 
 	m := verified.Manifest
@@ -563,8 +575,8 @@ func (h *Host) ImportPackage(ctx context.Context, tx *sql.Tx, actor string, in I
 	}
 
 	// Check existing plugin row (if re-importing after uninstall or adding a new version).
-	var existingState string
-	err = tx.QueryRowContext(ctx, `SELECT state FROM plugins WHERE plugin_id=$1 FOR UPDATE`, m.ID).Scan(&existingState)
+	var existingState, kind, publisher string
+	err = tx.QueryRowContext(ctx, `SELECT state,kind,publisher FROM plugins WHERE plugin_id=$1 FOR UPDATE`, m.ID).Scan(&existingState, &kind, &publisher)
 	if errors.Is(err, sql.ErrNoRows) {
 		_, err = tx.ExecContext(ctx, `INSERT INTO plugins(plugin_id,name,kind,publisher,license,state)
  VALUES($1,$2,$3,$4,$5,'installed')`, m.ID, m.Name, m.Kind, m.Publisher, m.License)
@@ -574,20 +586,35 @@ func (h *Host) ImportPackage(ctx context.Context, tx *sql.Tx, actor string, in I
 	} else if err != nil {
 		return VersionView{}, nil, err
 	} else {
+		if kind != m.Kind || publisher != m.Publisher {
+			return VersionView{}, nil, ErrConflict
+		}
 		nextState := existingState
 		if existingState == "uninstalled" {
 			nextState = "installed"
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE plugins SET name=$2,license=$3,state=$4,version=version+1,updated_at=clock_timestamp()
+		_, err = tx.ExecContext(ctx, `UPDATE plugins SET name=CASE WHEN active_version IS NULL THEN $2 ELSE name END,
+ license=CASE WHEN active_version IS NULL THEN $3 ELSE license END,state=$4,version=version+1,updated_at=clock_timestamp()
  WHERE plugin_id=$1`, m.ID, m.Name, m.License, nextState)
 		if err != nil {
 			return VersionView{}, nil, err
 		}
 	}
 
-	var existingDigest string
+	var existingDigest, existingKey string
 	var removedAt sql.NullTime
-	err = tx.QueryRowContext(ctx, `SELECT digest,removed_at FROM plugin_versions WHERE plugin_id=$1 AND version=$2`, m.ID, m.Version).Scan(&existingDigest, &removedAt)
+	err = tx.QueryRowContext(ctx, `SELECT digest,removed_at,coalesce(key_id,'') FROM plugin_versions WHERE plugin_id=$1 AND version=$2`, m.ID, m.Version).Scan(&existingDigest, &removedAt, &existingKey)
+	if err == nil && (!removedAt.Valid || existingDigest != verified.Digest || existingKey != verified.KeyID) {
+		return VersionView{}, nil, ErrConflict
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return VersionView{}, nil, err
+	}
+	// Never overwrite the active ZIP on a conflicting re-import.
+	relPath, storeErr := StorePackage(h.DataDir, m.ID, m.Version, zipBytes)
+	if storeErr != nil {
+		return VersionView{}, nil, storeErr
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		_, err = tx.ExecContext(ctx, `INSERT INTO plugin_versions(
  plugin_id,version,digest,manifest,settings_schema,settings_version,key_id,signature_verified,package_size,storage_path,entry_path,installed_by)
@@ -597,19 +624,12 @@ func (h *Host) ImportPackage(ctx context.Context, tx *sql.Tx, actor string, in I
 		if err != nil {
 			return VersionView{}, nil, err
 		}
-	} else if err != nil {
-		return VersionView{}, nil, err
-	} else if existingDigest != verified.Digest {
-		// Same (plugin_id, version) with different digest is strictly forbidden (PLAN 5.1).
-		return VersionView{}, nil, ErrConflict
-	} else if removedAt.Valid {
+	} else {
 		// Re-importing the exact same digest after uninstall restores removed_at to NULL.
 		_, err = tx.ExecContext(ctx, `UPDATE plugin_versions SET removed_at=NULL WHERE plugin_id=$1 AND version=$2`, m.ID, m.Version)
 		if err != nil {
 			return VersionView{}, nil, err
 		}
-	} else {
-		return VersionView{}, nil, ErrConflict
 	}
 
 	return VersionView{
@@ -665,7 +685,8 @@ func (h *Host) SetGrants(ctx context.Context, tx *sql.Tx, actor string, in Grant
 		scope = "site"
 	}
 	var mRaw []byte
-	err := tx.QueryRowContext(ctx, `SELECT manifest FROM plugin_versions WHERE plugin_id=$1 AND version=$2 AND removed_at IS NULL`,
+	err := tx.QueryRowContext(ctx, `SELECT v.manifest FROM plugin_versions v JOIN plugins p USING(plugin_id)
+ WHERE v.plugin_id=$1 AND v.version=$2 AND v.removed_at IS NULL FOR UPDATE OF p`,
 		in.PluginID, in.Version).Scan(&mRaw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrMissing
@@ -905,6 +926,7 @@ func loadEnabledEndpoints(ctx context.Context, tx *sql.Tx) (map[string]bool, err
 }
 
 type preparedModule struct {
+	keyID           string
 	pluginID        string
 	version         string
 	digest          string
@@ -919,12 +941,12 @@ type preparedModule struct {
 }
 
 func (h *Host) loadModuleForCall(ctx context.Context, tx *sql.Tx, pluginID, version string) (*preparedModule, error) {
-	var digest, storagePath, entryPath string
+	var digest, storagePath, entryPath, keyID string
 	var mRaw, sRaw []byte
 	var sVer int
-	err := tx.QueryRowContext(ctx, `SELECT digest,manifest,settings_schema,settings_version,storage_path,entry_path
+	err := tx.QueryRowContext(ctx, `SELECT digest,manifest,settings_schema,settings_version,storage_path,entry_path,coalesce(key_id,'')
  FROM plugin_versions WHERE plugin_id=$1 AND version=$2 AND removed_at IS NULL`, pluginID, version).Scan(
-		&digest, &mRaw, &sRaw, &sVer, &storagePath, &entryPath,
+		&digest, &mRaw, &sRaw, &sVer, &storagePath, &entryPath, &keyID,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrMissing
@@ -958,13 +980,17 @@ func (h *Host) loadModuleForCall(ctx context.Context, tx *sql.Tx, pluginID, vers
 	}
 
 	var wasmBytes []byte
-	if m.Kind != "theme" {
+	if m.Kind == "theme" {
+		if _, err := h.readTheme(storagePath, digest); err != nil {
+			return nil, err
+		}
+	} else {
 		wasmBytes, err = ReadEntryFromDisk(h.DataDir, storagePath, digest, entryPath)
 		if err != nil {
 			return nil, err
 		}
 	}
-	return &preparedModule{
+	return &preparedModule{keyID: keyID,
 		pluginID: pluginID, version: version, digest: digest, manifest: m,
 		settingsSchema: schema, settingsVersion: sVer, wasmBytes: wasmBytes,
 		grants: grants, settingsVals: vals, secretRefs: metas, settingsRev: rev,
@@ -1086,6 +1112,10 @@ func (h *Host) TestConnection(ctx context.Context, pluginID, version string) (sd
 // Enable checks dependencies, settings and executes validateSettings,
 // healthCheck and onEnable outside DB transactions before atomically enabling.
 func (h *Host) Enable(ctx context.Context, actor, pluginID, version string) error {
+	return h.EnableFor(ctx, actor, pluginID, version, "both")
+}
+
+func (h *Host) EnableFor(ctx context.Context, actor, pluginID, version, area string) error {
 	if !pluginIDPattern.MatchString(pluginID) {
 		return ErrInvalidInput
 	}
@@ -1116,6 +1146,14 @@ func (h *Host) Enable(ctx context.Context, actor, pluginID, version string) erro
 	}
 	mod, err := h.loadModuleForCall(ctx, tx, pluginID, version)
 	if err != nil {
+		tx.Rollback()
+		return err
+	}
+	if curState == "enabled" && (curActive != version || mod.manifest.Kind != "theme") {
+		tx.Rollback()
+		return ErrConflict
+	}
+	if err := checkRelease(ctx, tx, mod.manifest, mod.keyID, false); err != nil {
 		tx.Rollback()
 		return err
 	}
@@ -1167,10 +1205,22 @@ func (h *Host) Enable(ctx context.Context, actor, pluginID, version string) erro
 		return err
 	}
 	defer wtx.Rollback()
-	if _, err = wtx.ExecContext(ctx, `UPDATE plugins SET state='enabled',active_version=$2,consecutive_failures=0,
- circuit_open_until=NULL,last_error='',version=version+1,updated_at=clock_timestamp() WHERE plugin_id=$1 AND state<>'uninstalled'`,
-		pluginID, version); err != nil {
+	if err = checkRelease(ctx, wtx, mod.manifest, mod.keyID, true); err != nil {
 		return err
+	}
+	result, err := wtx.ExecContext(ctx, `UPDATE plugins SET state='enabled',active_version=$2,name=$5,license=$6,consecutive_failures=0,
+ circuit_open_until=NULL,last_error='',version=version+1,updated_at=clock_timestamp()
+ WHERE plugin_id=$1 AND state=$3 AND coalesce(active_version,'')=$4`, pluginID, version, curState, curActive, mod.manifest.Name, mod.manifest.License)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		return ErrConflict
+	}
+	if mod.manifest.Kind == "theme" {
+		if err = bindTheme(ctx, wtx, pluginID, area); err != nil {
+			return err
+		}
 	}
 	if err = wtx.Commit(); err != nil {
 		return err
@@ -1332,18 +1382,10 @@ func (h *Host) Upgrade(ctx context.Context, actor, pluginID, targetVersion strin
 	}
 
 	// Compare capability differences; any added capability requires explicit approval.
-	added := []string{}
-	removed := []string{}
-	for _, c := range newMod.manifest.Capabilities {
-		if !slices.Contains(oldGrants, c) {
-			added = append(added, c)
-		}
+	if err = checkRelease(ctx, tx, newMod.manifest, newMod.keyID, false); err != nil {
+		return err
 	}
-	for _, c := range oldGrants {
-		if !slices.Contains(newMod.manifest.Capabilities, c) {
-			removed = append(removed, c)
-		}
-	}
+	added, removed := diffCapabilities(oldGrants, newMod.manifest.Capabilities)
 	unapproved := []string{}
 	for _, c := range added {
 		if !slices.Contains(approveCaps, c) {
@@ -1424,9 +1466,15 @@ func (h *Host) Upgrade(ctx context.Context, actor, pluginID, targetVersion strin
 		}
 		// Validate migrated values against new version's schema (if present).
 		if newMod.settingsSchema != nil {
-			rtx, _ := h.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-			endpoints, _ := loadEnabledEndpoints(ctx, rtx)
+			rtx, err := h.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+			if err != nil {
+				return rollbackUpgrade("settings check unavailable")
+			}
+			endpoints, err := loadEnabledEndpoints(ctx, rtx)
 			rtx.Rollback()
+			if err != nil {
+				return rollbackUpgrade("endpoint check unavailable")
+			}
 			cleanMigrated, _, _, verr := ValidateSettingsValues(newMod.settingsSchema, migratedVals, newMod.secretRefs, endpoints)
 			if verr != nil {
 				return rollbackUpgrade("migrated settings invalid: " + verr.Error())
@@ -1459,9 +1507,25 @@ func (h *Host) Upgrade(ctx context.Context, actor, pluginID, targetVersion strin
 		return rollbackUpgrade("commit transaction error")
 	}
 	defer stx.Rollback()
+	if err = checkRelease(ctx, stx, newMod.manifest, newMod.keyID, true); err != nil {
+		stx.Rollback()
+		rollbackUpgrade("release revoked")
+		return err
+	}
 	var currentActive string
 	if err = stx.QueryRowContext(ctx, `SELECT coalesce(active_version,'') FROM plugins WHERE plugin_id=$1 AND state='enabled' FOR UPDATE`, pluginID).Scan(&currentActive); err != nil || currentActive != oldVer {
+		stx.Rollback()
 		return rollbackUpgrade("concurrent state change")
+	}
+	grants, err := loadActiveGrants(ctx, stx, pluginID, oldVer, "site")
+	if err != nil || !slices.Equal(grants, oldGrants) {
+		stx.Rollback()
+		return rollbackUpgrade("concurrent grant change")
+	}
+	var revision int
+	if err = stx.QueryRowContext(ctx, `SELECT coalesce(max(revision),0) FROM plugin_settings WHERE plugin_id=$1 AND scope='site'`, pluginID).Scan(&revision); err != nil || revision != newMod.settingsRev {
+		stx.Rollback()
+		return rollbackUpgrade("concurrent settings change")
 	}
 	if newMod.settingsSchema != nil {
 		vJSON, _ := json.Marshal(migratedVals)
@@ -1473,17 +1537,20 @@ func (h *Host) Upgrade(ctx context.Context, actor, pluginID, targetVersion strin
 		if _, err = stx.ExecContext(ctx, `INSERT INTO plugin_settings(plugin_id,scope,schema_version,revision,values,secret_refs,updated_by)
  SELECT $1,'site',$2,coalesce(max(revision),0)+1,$3::jsonb,$4::jsonb,$5 FROM plugin_settings WHERE plugin_id=$1 AND scope='site'`,
 			pluginID, sVer, string(vJSON), string(sJSON), actor); err != nil {
+			stx.Rollback()
 			return rollbackUpgrade("settings commit failed")
 		}
 	}
 	for _, capName := range nextGrants {
 		if _, err = stx.ExecContext(ctx, `INSERT INTO plugin_grants(plugin_id,version,capability,scope,granted_by)
  VALUES($1,$2,$3,'site',$4) ON CONFLICT DO NOTHING`, pluginID, targetVersion, capName, actor); err != nil {
+			stx.Rollback()
 			return rollbackUpgrade("grants commit failed")
 		}
 	}
-	if _, err = stx.ExecContext(ctx, `UPDATE plugins SET active_version=$2,consecutive_failures=0,circuit_open_until=NULL,
- last_error='',version=version+1,updated_at=clock_timestamp() WHERE plugin_id=$1`, pluginID, targetVersion); err != nil {
+	if _, err = stx.ExecContext(ctx, `UPDATE plugins SET active_version=$2,name=$3,license=$4,consecutive_failures=0,circuit_open_until=NULL,
+ last_error='',version=version+1,updated_at=clock_timestamp() WHERE plugin_id=$1`, pluginID, targetVersion, newMod.manifest.Name, newMod.manifest.License); err != nil {
+		stx.Rollback()
 		return rollbackUpgrade("version switch failed")
 	}
 	if err = stx.Commit(); err != nil {
