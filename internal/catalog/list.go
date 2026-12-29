@@ -37,14 +37,14 @@ func (s Store) List(ctx context.Context, admin bool) (Listing, error) {
 	if err = s.mappings(ctx, byID); err != nil {
 		return list, err
 	}
-	rows, err = s.Tx.QueryContext(ctx, "SELECT id,name,status,version FROM upstream_accounts ORDER BY name")
+	rows, err = s.Tx.QueryContext(ctx, "SELECT id,name,plugin_id,status,sync_minutes,version FROM upstream_accounts ORDER BY name")
 	if err != nil {
 		return list, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var a Account
-		if err = rows.Scan(&a.ID, &a.Name, &a.Status, &a.Version); err != nil {
+		if err = rows.Scan(&a.ID, &a.Name, &a.PluginID, &a.Status, &a.SyncMinutes, &a.Version); err != nil {
 			return list, err
 		}
 		list.Accounts = append(list.Accounts, a)

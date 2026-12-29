@@ -46,7 +46,7 @@ func (s Store) Post(ctx context.Context, p Posting) error {
 	case "topup":
 		system = "clearing"
 		delta = p.Amount
-	case "purchase":
+	case "purchase", "renew":
 	case "reversal":
 		var prev string
 		if err := s.Tx.QueryRowContext(ctx, "SELECT kind FROM ledger_transactions WHERE id=$1 AND currency=$2", p.Original, s.Currency).Scan(&prev); err != nil {

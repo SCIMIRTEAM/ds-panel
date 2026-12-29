@@ -76,6 +76,7 @@ type order struct {
 	id, user, kind, payment, original string
 	amount                            int64
 	version                           int64
+	deliver                           bool
 }
 
 func (s Store) TopUp(ctx context.Context, in Credit, key string) (Result, error) {
@@ -104,7 +105,7 @@ func (s Store) TopUp(ctx context.Context, in Credit, key string) (Result, error)
 	if err != nil {
 		return res, err
 	}
-	return s.settle(ctx, a, o, "demo", "wallet.credited")
+	return s.settle(ctx, a, o, "demo", "wallet.credited", "")
 }
 func (s Store) Pay(ctx context.Context, in orders.Change, key string) (Result, error) {
 	if !catalog.ValidID(in.ID) || in.Version < 1 {
@@ -114,10 +115,10 @@ func (s Store) Pay(ctx context.Context, in orders.Change, key string) (Result, e
 	if err != nil || res.Replay {
 		return res, err
 	}
-	o := order{id: in.ID, user: s.Actor, version: in.Version, kind: "purchase"}
+	o := order{id: in.ID, user: s.Actor, version: in.Version}
 	var ready bool
-	err = s.Tx.QueryRowContext(ctx, `SELECT amount_minor,kind='purchase' AND version=$3 AND currency=$4 AND pay_state='unpaid'
- AND expires_at>clock_timestamp() FROM orders WHERE id=$1 AND user_id=$2 FOR UPDATE`, in.ID, s.Actor, in.Version, s.Currency).Scan(&o.amount, &ready)
+	err = s.Tx.QueryRowContext(ctx, `SELECT kind,amount_minor,kind IN ('purchase','renew') AND version=$3 AND currency=$4 AND pay_state='unpaid'
+ AND expires_at>clock_timestamp() FROM orders WHERE id=$1 AND user_id=$2 FOR UPDATE`, in.ID, s.Actor, in.Version, s.Currency).Scan(&o.kind, &o.amount, &ready)
 	if errors.Is(err, sql.ErrNoRows) {
 		return res, missing
 	}
@@ -128,16 +129,28 @@ func (s Store) Pay(ctx context.Context, in orders.Change, key string) (Result, e
 		return res, conflict
 	}
 	var enabled bool
-	if err = s.Tx.QueryRowContext(ctx, `SELECT a.status='enabled' FROM order_items i JOIN product_mappings m ON m.id=i.mapping_id
- JOIN upstream_accounts a ON a.id=m.account_id WHERE i.order_id=$1 FOR SHARE OF a`, o.id).Scan(&enabled); err != nil {
+	var pluginID string
+	var targetService sql.NullString
+	if err = s.Tx.QueryRowContext(ctx, `SELECT a.status='enabled',a.plugin_id,i.target_service_id FROM order_items i JOIN product_mappings m ON m.id=i.mapping_id
+ JOIN upstream_accounts a ON a.id=m.account_id WHERE i.order_id=$1 FOR SHARE OF a`, o.id).Scan(&enabled, &pluginID, &targetService); err != nil {
 		return res, err
 	}
 	if !enabled {
 		return res, catalog.Unavailable
 	}
-	return s.settle(ctx, a, o, "balance", "order.paid")
+	o.deliver = pluginID != "placeholder"
+	if o.deliver && pluginID == "mock" {
+		var demo bool
+		if err = s.Tx.QueryRowContext(ctx, "SELECT environment='demo' FROM installation WHERE singleton").Scan(&demo); err != nil {
+			return res, err
+		}
+		if !demo {
+			return res, access.Problem{Status: 403, Code: "mock_forbidden"}
+		}
+	}
+	return s.settle(ctx, a, o, "balance", "order.paid", targetService.String)
 }
-func (s Store) settle(ctx context.Context, a attempt, o order, channel, event string) (Result, error) {
+func (s Store) settle(ctx context.Context, a attempt, o order, channel, event, targetService string) (Result, error) {
 	var txn string
 	// Inserting the unique payment owns its row before acquiring account locks.
 	err := s.Tx.QueryRowContext(ctx, `INSERT INTO payments(order_id,kind,channel_id,amount_minor,currency,txn_id)
@@ -147,6 +160,24 @@ func (s Store) settle(ctx context.Context, a attempt, o order, channel, event st
 	}
 	if err = s.Post(ctx, ledger.Posting{ID: txn, Key: "payment/" + o.id, Kind: o.kind, User: o.user, Amount: o.amount, RequestID: s.RequestID}); err != nil {
 		return Result{}, err
+	}
+	// Lock service after order -> payment -> accounts to prevent renewing a terminating/terminated service.
+	if o.kind == "renew" && targetService != "" {
+		var status string
+		var remoteID sql.NullString
+		var activeTerminate bool
+		err = s.Tx.QueryRowContext(ctx, `SELECT status,remote_id,
+ EXISTS(SELECT FROM service_operations WHERE service_id=s.id AND action='terminate' AND state IN ('queued','running','pending','checking','uncertain','manual'))
+ FROM services s WHERE id=$1 AND user_id=$2 FOR UPDATE`, targetService, o.user).Scan(&status, &remoteID, &activeTerminate)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Result{}, missing
+		}
+		if err != nil {
+			return Result{}, err
+		}
+		if status == "terminating" || status == "terminated" || !remoteID.Valid || activeTerminate {
+			return Result{}, access.Problem{Status: 409, Code: "service_terminating"}
+		}
 	}
 	err = s.Tx.QueryRowContext(ctx, `UPDATE orders SET settled_payment_id=$2,pay_state='paid',version=version+1
  WHERE id=$1 AND pay_state='unpaid' AND version=$3 AND expires_at>clock_timestamp() RETURNING version`, o.id, o.payment, o.version).Scan(&o.version)
@@ -186,6 +217,14 @@ func (s Store) Reverse(ctx context.Context, in Refund, key string) (Result, erro
 	if !ready {
 		return res, conflict
 	}
+	var blockedOp bool
+	if err = s.Tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM service_operations WHERE order_item_id=$1
+ AND state IN ('queued','running','pending','checking','uncertain','succeeded'))`, o.id).Scan(&blockedOp); err != nil {
+		return res, err
+	}
+	if blockedOp {
+		return res, conflict
+	}
 	var txn string
 	err = s.Tx.QueryRowContext(ctx, `SELECT txn_id,gen_random_uuid() FROM payments WHERE id=$1 AND order_id=$2 AND amount_minor=$3
  AND currency=$4 AND state='succeeded' FOR UPDATE`, o.payment, o.id, o.amount, s.Currency).Scan(&o.original, &txn)
@@ -197,6 +236,16 @@ func (s Store) Reverse(ctx context.Context, in Refund, key string) (Result, erro
 	}
 	_, err = s.Tx.ExecContext(ctx, `INSERT INTO refunds(payment_id,request_key,actor,reason,amount_minor,currency,txn_id) VALUES($1,$2,$3,$4,$5,$6,$7)`, o.payment, key, s.Actor, in.Reason, o.amount, s.Currency, txn)
 	if err != nil {
+		return res, err
+	}
+	if o.kind == "purchase" {
+		if _, err = s.Tx.ExecContext(ctx, `UPDATE services SET status='terminated',last_trusted_status='terminated',version=version+1,updated_at=clock_timestamp()
+ WHERE origin_item_id=$1 AND remote_id IS NULL AND status<>'terminated'`, o.id); err != nil {
+			return res, err
+		}
+	}
+	if _, err = s.Tx.ExecContext(ctx, `UPDATE service_operations SET state='refunded',completed_at=coalesce(completed_at,clock_timestamp()),updated_at=clock_timestamp()
+ WHERE order_item_id=$1 AND state IN ('rejected','manual')`, o.id); err != nil {
 		return res, err
 	}
 	err = s.Tx.QueryRowContext(ctx, `UPDATE orders SET pay_state='refunded',delivery_state='not_required',version=version+1 WHERE id=$1 AND version=$2 AND pay_state='paid' RETURNING version`, o.id, o.version).Scan(&o.version)
@@ -211,11 +260,15 @@ func (s Store) complete(ctx context.Context, a attempt, o order, txn, event, sta
 	if err != nil {
 		return Result{}, err
 	}
+	subscribers := "ARRAY['timeline','settlement']"
+	if event == "order.paid" && o.deliver {
+		subscribers = "ARRAY['timeline','settlement','delivery']"
+	}
 	_, err = s.Tx.ExecContext(ctx, `WITH emitted AS (
  INSERT INTO outbox_events(type,aggregate_id,sequence,txn_id,payload)
  VALUES($1,$2,$3,$4,jsonb_build_object('amountMinor',$5::text,'currency',$6::text)) RETURNING event_id
  ), fanout AS (
- INSERT INTO event_deliveries(event_id,subscriber) SELECT event_id,k FROM emitted CROSS JOIN unnest(ARRAY['timeline','settlement']) k
+ INSERT INTO event_deliveries(event_id,subscriber) SELECT event_id,k FROM emitted CROSS JOIN unnest(`+subscribers+`) k
  RETURNING event_id,subscriber)
  INSERT INTO jobs(kind,dedupe_key,event_id,subscriber)
  SELECT 'outbox',event_id::text||'/'||subscriber,event_id,subscriber FROM fanout`, event, o.id, o.version, txn, strconv.FormatInt(o.amount, 10), s.Currency)

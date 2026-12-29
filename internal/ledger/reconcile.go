@@ -32,7 +32,7 @@ WITH lines AS (
    OR (p.id IS NOT NULL AND (p.currency<>o.currency OR p.amount_minor<>o.amount_minor OR p.state<>'succeeded'
       OR t.kind IS DISTINCT FROM o.kind OR t.n<>2
       OR NOT EXISTS(SELECT FROM lines l WHERE l.txn_id=t.id AND owner_type='user' AND l.owner_id=o.user_id)
-      OR (o.kind='purchase' AND (t.customer IS DISTINCT FROM -o.amount_minor OR t.sales IS DISTINCT FROM o.amount_minor))
+      OR (o.kind IN ('purchase','renew') AND (t.customer IS DISTINCT FROM -o.amount_minor OR t.sales IS DISTINCT FROM o.amount_minor))
       OR (o.kind='topup' AND (t.customer IS DISTINCT FROM o.amount_minor OR t.clearing IS DISTINCT FROM -o.amount_minor)))))
  UNION ALL
  SELECT 'refund',o.id,o.amount_minor::text,r.amount_minor::text,t.request_id,r.refund_no

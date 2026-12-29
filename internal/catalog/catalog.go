@@ -15,12 +15,14 @@ import (
 	"unicode/utf8"
 
 	"ds-panel/internal/access"
+	"ds-panel/internal/upstream/mock"
 	"github.com/lib/pq"
 )
 
 type Store struct {
-	Tx       *sql.Tx
-	Currency string
+	Tx          *sql.Tx
+	Currency    string
+	Environment string
 }
 type Schema map[string][]string
 type ProductInput struct {
@@ -64,10 +66,13 @@ type Mapping struct {
 	Revision int `json:"revision"`
 }
 type Account struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Status  string `json:"status"`
-	Version int64  `json:"version"`
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	PluginID    string       `json:"pluginId,omitempty"`
+	Status      string       `json:"status"`
+	SyncMinutes int          `json:"syncMinutes,omitempty"`
+	Version     int64        `json:"version"`
+	Mock        *mock.Config `json:"mock,omitempty"`
 }
 type Transition struct {
 	ID      string `json:"id"`
@@ -181,17 +186,60 @@ func (s Store) SaveAccount(ctx context.Context, in Account) (string, error) {
 	if !text(in.Name, 64) || (in.Status != "enabled" && in.Status != "disabled") {
 		return "", invalid
 	}
+	if in.PluginID == "" {
+		in.PluginID = "placeholder"
+	}
+	if in.PluginID != "placeholder" && in.PluginID != "mock" {
+		return "", invalid
+	}
+	if in.SyncMinutes == 0 {
+		in.SyncMinutes = 15
+	}
+	if in.SyncMinutes < 5 || in.SyncMinutes > 1440 {
+		return "", invalid
+	}
+	if in.PluginID == "mock" {
+		var demo bool
+		if err := s.Tx.QueryRowContext(ctx, "SELECT environment='demo' FROM installation WHERE singleton").Scan(&demo); err != nil {
+			return "", err
+		}
+		if !demo || (s.Environment != "" && s.Environment != "demo") {
+			return "", access.Problem{Status: 403, Code: "mock_forbidden"}
+		}
+		if in.Mock != nil && ((in.Mock.Mode != "" && !mock.ValidMode(in.Mock.Mode)) || in.Mock.DelaySeconds < 0 || in.Mock.DelaySeconds > 3600) {
+			return "", invalid
+		}
+	} else if in.Mock != nil {
+		return "", invalid
+	}
 	var id string
 	var err error
 	switch {
 	case in.ID == "" && in.Version == 0:
-		err = s.Tx.QueryRowContext(ctx, "INSERT INTO upstream_accounts(name,status) VALUES($1,$2) RETURNING id", in.Name, in.Status).Scan(&id)
+		err = s.Tx.QueryRowContext(ctx, "INSERT INTO upstream_accounts(name,plugin_id,status,sync_minutes) VALUES($1,$2,$3,$4) RETURNING id",
+			in.Name, in.PluginID, in.Status, in.SyncMinutes).Scan(&id)
 	case ValidID(in.ID) && in.Version > 0:
-		err = s.Tx.QueryRowContext(ctx, `UPDATE upstream_accounts SET name=$1,status=$2,version=version+1 WHERE id=$3 AND version=$4 RETURNING id`, in.Name, in.Status, in.ID, in.Version).Scan(&id)
+		err = s.Tx.QueryRowContext(ctx, `UPDATE upstream_accounts SET name=$1,plugin_id=$2,status=$3,sync_minutes=$4,version=version+1,updated_at=clock_timestamp()
+ WHERE id=$5 AND version=$6 RETURNING id`, in.Name, in.PluginID, in.Status, in.SyncMinutes, in.ID, in.Version).Scan(&id)
 	default:
 		return "", invalid
 	}
-	return id, mutationError(err)
+	if err != nil {
+		var p *pq.Error
+		if errors.As(err, &p) && p.Code == "23514" {
+			if strings.Contains(p.Message, "mock") {
+				return "", access.Problem{Status: 403, Code: "mock_forbidden"}
+			}
+			return "", conflict
+		}
+		return "", mutationError(err)
+	}
+	if in.PluginID == "mock" {
+		if err := mock.EnsureAccount(ctx, s.Tx, id, in.Mock); err != nil {
+			return "", err
+		}
+	}
+	return id, nil
 }
 
 type row interface{ Scan(...any) error }

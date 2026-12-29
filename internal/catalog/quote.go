@@ -17,13 +17,17 @@ type Selection struct {
 }
 type Snapshot struct {
 	Price
-	ProductID       string            `json:"productId"`
-	Name            string            `json:"name"`
-	SKU             string            `json:"sku"`
-	Options         map[string]string `json:"options"`
-	Version         int64             `json:"productVersion"`
-	MappingRevision int               `json:"mappingRevision"`
-	ExpiresAt       time.Time         `json:"expiresAt"`
+	ProductID         string            `json:"productId"`
+	Name              string            `json:"name"`
+	SKU               string            `json:"sku"`
+	Options           map[string]string `json:"options"`
+	Version           int64             `json:"productVersion"`
+	MappingRevision   int               `json:"mappingRevision"`
+	ExpiresAt         time.Time         `json:"expiresAt"`
+	ServiceID         string            `json:"serviceId,omitempty"`
+	ServiceNo         string            `json:"serviceNo,omitempty"`
+	PreviousExpiresAt *time.Time        `json:"previousExpiresAt,omitempty"`
+	TargetPeriodEnd   *time.Time        `json:"targetPeriodEnd,omitempty"`
 }
 type Quote struct {
 	ID       string   `json:"id"`
