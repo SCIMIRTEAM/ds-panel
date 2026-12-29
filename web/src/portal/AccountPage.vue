@@ -18,6 +18,7 @@ import Ledger from '../admin/Ledger.vue'
 import Products from '../admin/Products.vue'
 import AdminServices from '../admin/Services.vue'
 import Upstreams from '../admin/Upstreams.vue'
+import Plugins from '../admin/Plugins.vue'
 import Users from '../admin/Users.vue'
 import { api, message, refresh, roles, session } from './api'
 
@@ -29,7 +30,7 @@ const active = computed<Tab>(() => {
   switch (path.value) {
     case '/services': case '/admin/products': case '/admin/services': case '/admin/upstreams': return 'server'
     case '/orders': case '/shop': case '/admin/orders': return 'shop'
-    case '/wallet': case '/account': case '/admin': return 'user'
+    case '/wallet': case '/account': case '/admin': case '/admin/plugins': return 'user'
     default: return 'overview'
   }
 })
@@ -76,7 +77,7 @@ watchEffect(() => {
   if (!session.value) return
   const title: Record<string, string> = {
     '/login': '登录', '/register': '注册', '/recover': '找回密码',
-    '/admin/ledger': '账本与对账', '/admin/products': '商品管理', '/admin/upstreams': '上游账号管理', '/admin/services': '实例与上游处置',
+    '/admin/ledger': '账本与对账', '/admin/products': '商品管理', '/admin/upstreams': '上游账号管理', '/admin/services': '实例与上游处置', '/admin/plugins': '插件宿主管理',
     '/shop': '商城', '/wallet': '我的钱包', '/orders': '我的订单', '/services': '我的服务器', '/admin/orders': '订单管理',
     '/home': '站点概览', '/account': '个人中心', '/admin': '管理后台',
   }
@@ -134,6 +135,8 @@ onMounted(load)
             :aria-current="path === '/admin/orders' ? 'page' : undefined">订单管理</a>
           <a v-if="session.account.permissions.includes('ledger.reconcile')" href="/admin/ledger"
             :aria-current="path === '/admin/ledger' ? 'page' : undefined">账本与对账</a>
+          <a v-if="session.account.permissions.includes('extensions.manage')" href="/admin/plugins"
+            :aria-current="path === '/admin/plugins' ? 'page' : undefined">插件宿主</a>
           <a v-if="session.account.permissions.includes('users.read')" href="/admin"
             :aria-current="path === '/admin' ? 'page' : undefined">管理后台</a>
         </div>
@@ -143,6 +146,7 @@ onMounted(load)
         <Ledger v-if="path === '/admin/ledger'" />
         <Products v-if="path === '/admin/products'" />
         <Upstreams v-if="path === '/admin/upstreams'" />
+        <Plugins v-if="path === '/admin/plugins'" />
         <AdminServices v-if="path === '/admin/services'" />
         <PortalServices v-if="path === '/services'" />
         <Wallet v-if="path === '/wallet'" />

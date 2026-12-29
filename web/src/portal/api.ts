@@ -59,6 +59,29 @@ const messages: Record<string, string> = {
   retry_not_allowed: '仅在确认上游未执行且订单未退款时，才允许按原操作键重试。',
   refund_not_allowed: '仅在确认未执行且未关联远端资源时，才允许触发整单退款。',
   upstream_disabled: '关联的上游账号未启用或未配置有效适配器。',
+  test_key_forbidden: '正式环境严禁注册或使用测试签名密钥。',
+  signature_invalid: '插件包签名无效、密钥未受信任、已撤销或发布者不匹配。',
+  package_invalid: '插件包结构非法、清单校验未通过或超出安全限制。',
+  dependency_error: '插件依赖缺失、版本范围不兼容或存在循环依赖。',
+  invalid_settings: '插件设置不符合 Schema 校验规则，请核对必填项与取值范围。',
+  settings_conflict: '插件设置已被他人更新，请核对下方差异后重新保存。',
+  plugin_enable_failed: '插件启用前校验或健康检查未通过，已保持停用状态。',
+  plugin_upgrade_failed: '插件升级校验、迁移或健康检查失败，已回退并保留原版本。',
+  plugin_in_use_services: '存在关联的活跃实例，禁止普通停用或卸载。',
+  plugin_in_use_operations: '存在未决上游操作，请等待排空后再停用或卸载。',
+  plugin_has_dependents: '存在依赖此插件的其他扩展，请先处理依赖方。',
+  capability_approval_required: '新版本申请了额外权限，请核对差异并勾选批准后再升级。',
+  hook_rejected: '扩展校验策略拒绝了本次操作。',
+  hook_unavailable: '扩展校验超时或暂不可用，请稍后重试。',
+  plugin_conflict: '插件状态或版本已变更，请刷新后重试。',
+  invalid_plugin: '请检查填写的插件参数、密钥或端点地址格式。',
+}
+export class ApiError extends Error {
+  data: Record<string, unknown>
+  constructor(code: string, data: Record<string, unknown> = {}) {
+    super(code)
+    this.data = data
+  }
 }
 export const passwordHint = '至少 12 位，含大写、小写、数字、符号中的三类，至少 6 个不同字符。'
 export function message(err: unknown) {
@@ -79,7 +102,7 @@ export async function api<T = void>(path: string, body?: object, key?: string): 
   if (!response.ok) {
     if (value.error === 'reauth_required' && session.value) session.value.account.recent = false
     if (value.error === 'session_required') location.replace('/login')
-    throw new Error(value.error)
+    throw new ApiError(value.error, value)
   }
   if (value.csrf && session.value) session.value.csrf = value.csrf
   return value
