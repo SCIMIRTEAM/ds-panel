@@ -17,6 +17,7 @@ import (
 
 type Order struct {
 	ID       string            `json:"id"`
+	Kind     string            `json:"kind"`
 	No       string            `json:"orderNo"`
 	User     string            `json:"userId,omitempty"`
 	Amount   int64             `json:"amountMinor,string"`
@@ -35,13 +36,13 @@ type Change struct {
 }
 
 const state = `CASE WHEN o.pay_state='unpaid' AND o.expires_at<=statement_timestamp() THEN 'expired' ELSE o.pay_state END`
-const readOrder = `SELECT o.id,o.order_no,o.user_id,o.amount_minor,o.currency,` + state + `,
+const readOrder = `SELECT o.id,o.kind,o.order_no,o.user_id,o.amount_minor,o.currency,` + state + `,
  o.delivery_state,o.version,o.created_at,o.expires_at,i.snapshot FROM orders o JOIN order_items i ON i.order_id=o.id`
 
 func scan(row interface{ Scan(...any) error }, summary bool) (Order, error) {
 	var o Order
 	var raw []byte
-	err := row.Scan(&o.ID, &o.No, &o.User, &o.Amount, &o.Currency, &o.State, &o.Delivery, &o.Version, &o.Created, &o.Expires, &raw)
+	err := row.Scan(&o.ID, &o.Kind, &o.No, &o.User, &o.Amount, &o.Currency, &o.State, &o.Delivery, &o.Version, &o.Created, &o.Expires, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return o, missing
 	}
@@ -53,6 +54,9 @@ func scan(row interface{ Scan(...any) error }, summary bool) (Order, error) {
 		return o, err
 	}
 	o.Name = o.Snapshot.Name
+	if o.Kind == "topup" {
+		o.Snapshot = nil
+	}
 	if summary {
 		o.User = ""
 		o.Snapshot = nil
@@ -79,7 +83,7 @@ func (s Store) List(ctx context.Context, q url.Values, admin, summary bool) ([]O
 	}
 	offset, err := strconv.Atoi("0" + q.Get("offset"))
 	id, user, status := q.Get("id"), q.Get("user"), q.Get("status")
-	if err != nil || offset > 1000000 || id != "" && !catalog.ValidID(id) || user != "" && !catalog.ValidID(user) || !slices.Contains([]string{"", "unpaid", "cancelled", "expired"}, status) {
+	if err != nil || offset > 1000000 || id != "" && !catalog.ValidID(id) || user != "" && !catalog.ValidID(user) || !slices.Contains([]string{"", "unpaid", "cancelled", "expired", "paid", "refunded"}, status) {
 		return nil, invalid
 	}
 	if !admin {
@@ -137,8 +141,7 @@ func (s Store) Cancel(ctx context.Context, in Change, admin bool) (string, error
 	return id, err
 }
 
-// CheckPayment deliberately has no success path until payment processing
-// exists. An enabled channel is necessary, never proof of settlement.
+// CheckPayment is the external-channel preflight. Balance payment has a separate endpoint.
 func (s Store) CheckPayment(ctx context.Context, in Change, production bool) (string, error) {
 	id, err := s.lock(ctx, in, false)
 	if err != nil {
