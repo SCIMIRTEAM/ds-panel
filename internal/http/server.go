@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"ds-panel/internal/identity"
 	"ds-panel/internal/install"
 	"ds-panel/web"
 )
@@ -16,6 +17,7 @@ import (
 func New(c Config) http.Handler {
 	mux := http.NewServeMux()
 	c.register(mux)
+	accounts := auth{key: []byte(identity.Token())}
 	deployment := &install.Deployment{Store: c.Gate.Store, Origin: c.Access.origin}
 	if _, err := deployment.Current(context.Background()); err != nil {
 		log.Print(install.ErrMaintenance)
@@ -75,15 +77,7 @@ func New(c Config) http.Handler {
 				reject(w, 503, "DS-I301")
 				return
 			}
-			if path == "/" && r.Method == "GET" {
-				http.Redirect(w, r, "/login", http.StatusSeeOther)
-				return
-			}
-			if path == "/login" && r.Method == "GET" {
-				serveIndex(w, r)
-				return
-			}
-			w.WriteHeader(404)
+			accounts.serve(w, r, runtime, serveIndex)
 			return
 		}
 		mux.ServeHTTP(w, r)
