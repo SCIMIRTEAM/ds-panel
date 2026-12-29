@@ -103,13 +103,13 @@ func (e *Engine) sealChannelSecret(ctx context.Context, tx *sql.Tx, channelID st
 		return "", err
 	}
 	if existingRef.Valid {
-		_, err = tx.ExecContext(ctx, `UPDATE secrets SET key_id='v1',nonce=$2,ciphertext=$3,rotated_at=clock_timestamp()
+		_, err = tx.ExecContext(ctx, `UPDATE secrets SET key_id=gen_random_uuid(),nonce=$2,ciphertext=$3,rotated_at=clock_timestamp()
  WHERE id=$1 AND scope=$4`, existingRef.String, nonce, cipher, scope)
 		return existingRef.String, err
 	}
 	var id string
 	err = tx.QueryRowContext(ctx, `INSERT INTO secrets(scope,key_id,nonce,ciphertext,rotated_at)
- VALUES($1,'v1',$2,$3,clock_timestamp()) RETURNING id`, scope, nonce, cipher).Scan(&id)
+ VALUES($1,gen_random_uuid(),$2,$3,clock_timestamp()) RETURNING id`, scope, nonce, cipher).Scan(&id)
 	return id, err
 }
 

@@ -1076,6 +1076,20 @@ func (e *Engine) InitiatePaymentRefund(ctx context.Context, actor, requestID str
 	if !pay.extChID.Valid || !pay.providerTxn.Valid {
 		return RefundView{}, ErrRefundNotAllowed
 	}
+	// Lock original payment & verify refundable amount (prevents over-refund / concurrent double refund!).
+	var committedOrPending int64
+	var pendingCount int
+	if err = tx.QueryRowContext(ctx, `SELECT coalesce(sum(amount_minor),0),count(*) FILTER (WHERE state IN ('pending','manual'))
+ FROM refunds WHERE payment_id=$1 AND state IN ('pending','succeeded','manual')`, in.PaymentID).Scan(&committedOrPending, &pendingCount); err != nil {
+		return RefundView{}, err
+	}
+	if pendingCount > 0 {
+		return RefundView{}, ErrRefundInProgress
+	}
+	if committedOrPending+pay.amountMinor > pay.amountMinor {
+		return RefundView{}, ErrRefundExceedsLimit
+	}
+
 	isSettledOrderPayment := ord.settledPaymentID.Valid && ord.settledPaymentID.String == in.PaymentID
 	if isSettledOrderPayment {
 		if expectedOrderVersion > 0 && ord.version != expectedOrderVersion {
@@ -1092,20 +1106,6 @@ func (e *Engine) InitiatePaymentRefund(ctx context.Context, actor, requestID str
 		if blockedOp {
 			return RefundView{}, conflict
 		}
-	}
-
-	// Lock original payment & verify refundable amount (prevents over-refund / concurrent double refund!).
-	var committedOrPending int64
-	var pendingCount int
-	if err = tx.QueryRowContext(ctx, `SELECT coalesce(sum(amount_minor),0),count(*) FILTER (WHERE state IN ('pending','manual'))
- FROM refunds WHERE payment_id=$1 AND state IN ('pending','succeeded','manual')`, in.PaymentID).Scan(&committedOrPending, &pendingCount); err != nil {
-		return RefundView{}, err
-	}
-	if pendingCount > 0 {
-		return RefundView{}, ErrRefundInProgress
-	}
-	if committedOrPending+pay.amountMinor > pay.amountMinor {
-		return RefundView{}, ErrRefundExceedsLimit
 	}
 
 	// For top-up settled order refunds: lock user's available balance first!
