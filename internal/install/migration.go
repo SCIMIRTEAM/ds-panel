@@ -23,6 +23,13 @@ type runtimeConfig struct {
 }
 
 func migrate(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requestID string) error {
+	if err := migrateInitial(ctx, tx, c, admin, requestID); err != nil {
+		return err
+	}
+	return applyIdentity(ctx, tx, c.Connection.User)
+}
+
+func migrateInitial(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requestID string) error {
 	schema := pq.QuoteIdentifier(c.Connection.Schema)
 	role := pq.QuoteIdentifier(c.Connection.User)
 	var exists bool

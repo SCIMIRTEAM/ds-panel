@@ -1,0 +1,124 @@
+package install
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strings"
+
+	"ds-panel/db/migrations"
+	"github.com/lib/pq"
+)
+
+var ErrUpgrade = errors.New("DS-I401: check migration credentials, installation markers and migration history")
+
+func applyIdentity(ctx context.Context, tx *sql.Tx, user string) error {
+	role := pq.QuoteIdentifier(user)
+	for _, stmt := range []string{
+		migrations.Identity,
+		"REVOKE ALL ON mfa_enrollments,mfa_recovery_codes,login_challenges,password_recoveries,registration_setting FROM PUBLIC, " + role,
+		"GRANT SELECT,INSERT,UPDATE,DELETE ON mfa_enrollments,password_recoveries TO " + role,
+		"GRANT SELECT,INSERT,DELETE ON login_challenges,mfa_recovery_codes,user_roles TO " + role,
+		"GRANT SELECT ON audit_logs TO " + role,
+		"GRANT SELECT,UPDATE ON registration_setting TO " + role,
+		"GRANT INSERT(email_norm,password_hash),UPDATE(password_hash,auth_version,display_name,mfa_secret,mfa_step,status) ON users TO " + role,
+		"GRANT UPDATE(reauthenticated_at) ON sessions TO " + role,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version,checksum) VALUES(2,$1)", digest([]byte(migrations.Identity)))
+	return err
+}
+
+func schemaVersion(ctx context.Context, q queryer) int {
+	var count int
+	var first, second string
+	err := q.QueryRowContext(ctx, `SELECT count(*),coalesce(max(checksum) FILTER(WHERE version=1),''),
+ coalesce(max(checksum) FILTER(WHERE version=2),'') FROM schema_migrations`).Scan(&count, &first, &second)
+	if err != nil || first != digest([]byte(migrations.Initial)) {
+		return 0
+	}
+	if count == 1 {
+		return 1
+	}
+	if count == 2 && second == digest([]byte(migrations.Identity)) {
+		return 2
+	}
+	return 0
+}
+
+// Upgrade only uses the sealed, verified runtime target. The operator supplies
+// the separate schema owner credentials locally for this invocation.
+func (s Store) Upgrade(ctx context.Context, user, file string) error {
+	return s.guarded(func() error {
+		if exists(s.state(pendingFile)) || exists(s.state("bootstrap.json")) || !identifier.MatchString(user) {
+			return ErrUpgrade
+		}
+		c, _, err := s.readConfig(configFile)
+		if err != nil || user == c.Connection.User {
+			return ErrUpgrade
+		}
+		expected, _ := json.Marshal(c.Marker)
+		actual, err := readPrivate(s.state(markerFile))
+		if err != nil || !bytes.Equal(expected, actual) {
+			return ErrUpgrade
+		}
+		secret, err := readPrivate(file)
+		if err != nil {
+			return ErrUpgrade
+		}
+		defer clear(secret)
+		owner := c.Connection
+		owner.User, owner.Password = user, strings.TrimRight(string(secret), "\r\n")
+		if owner.Password == "" {
+			return ErrUpgrade
+		}
+		m, err := owner.open()
+		if err != nil {
+			return ErrUpgrade
+		}
+		defer m.close()
+		run, err := c.Connection.open()
+		if err != nil {
+			return ErrUpgrade
+		}
+		defer run.close()
+		tx, err := m.BeginTx(ctx, nil)
+		if err != nil {
+			return ErrUpgrade
+		}
+		defer tx.Rollback()
+		if lockDatabase(ctx, tx, owner.Schema) != nil || !c.matches(ctx, run) {
+			return ErrUpgrade
+		}
+		if _, err = tx.ExecContext(ctx, "SET LOCAL search_path TO "+pq.QuoteIdentifier(owner.Schema)+",pg_catalog"); err != nil {
+			return ErrUpgrade
+		}
+		var ok bool
+		if tx.QueryRowContext(ctx, `SELECT site_id=$1 AND install_id=$2 AND db_identity=$3 AND installed_at=$4
+   FROM installation WHERE singleton FOR UPDATE`, c.Marker.SiteID, c.Marker.InstallID, c.Marker.DBIdentity, c.Marker.InstalledAt).Scan(&ok) != nil || !ok {
+			return ErrUpgrade
+		}
+		switch schemaVersion(ctx, tx) {
+		case 2:
+			return nil
+		case 1:
+			if applyIdentity(ctx, tx, c.Connection.User) != nil {
+				return ErrUpgrade
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','002','success',gen_random_uuid())`); err != nil {
+				return ErrUpgrade
+			}
+		default:
+			return ErrUpgrade
+		}
+		if tx.Commit() != nil {
+			return ErrUpgrade
+		}
+		return nil
+	})
+}

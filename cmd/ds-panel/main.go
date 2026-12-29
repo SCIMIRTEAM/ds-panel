@@ -62,6 +62,8 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		_, err = fmt.Fprintln(stdout, code)
 		return err
+	case "migrate":
+		return store.Upgrade(ctx, env("DB_USER", ""), env("DB_PASSWORD_FILE", ""))
 	case "recover":
 		if err := store.Recover(ctx); err != nil {
 			return err
@@ -110,7 +112,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		ext := install.ExternalTarget{Address: env("EXTERNAL_DB_ADDR", ""), Host: env("EXTERNAL_DB_HOST", ""), Name: env("EXTERNAL_DB_NAME", "")}
 		return serve(ctx, ln, httpapi.New(httpapi.Config{Gate: install.NewGate(store), Access: access, Database: db, External: ext}))
 	default:
-		return errors.New("usage: ds-panel init|reissue-code|recover|serve|health [--data dir] [--key-file path] [--listen host:port]")
+		return errors.New("usage: ds-panel init|reissue-code|recover|migrate|serve|health [--data dir] [--key-file path] [--listen host:port]")
 	}
 }
 

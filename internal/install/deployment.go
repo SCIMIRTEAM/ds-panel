@@ -190,7 +190,7 @@ func (d *Deployment) Current(ctx context.Context) (*Runtime, error) {
 		}
 		d.fingerprint = fingerprint
 	}
-	if fingerprint != d.fingerprint || !c.matches(ctx, d.run) {
+	if fingerprint != d.fingerprint || !c.matches(ctx, d.run) || schemaVersion(ctx, d.run) != 2 {
 		return nil, ErrMaintenance
 	}
 	return &Runtime{d.run.DB, c.Settings}, nil

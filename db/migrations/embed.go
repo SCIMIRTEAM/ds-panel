@@ -5,3 +5,6 @@ import _ "embed"
 
 //go:embed 001_install.sql
 var Initial string
+
+//go:embed 002_identity.sql
+var Identity string
