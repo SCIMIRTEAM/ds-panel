@@ -1,0 +1,75 @@
+package install
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+	_ "time/tzdata"
+	"unicode"
+	"unicode/utf8"
+
+	"ds-panel/internal/identity"
+)
+
+// Only these public settings are eligible for the confirmation response.
+type Settings struct {
+	Name     string `json:"name"`
+	Origin   string `json:"origin"`
+	Timezone string `json:"timezone"`
+	Currency string `json:"currency"`
+	Mode     string `json:"mode"`
+}
+type SiteInput struct {
+	Settings
+	Email    string `json:"email"`
+	Password string `json:"password"`
+	Confirm  string `json:"confirm"`
+}
+type owner struct {
+	email, hash string
+}
+
+// ErrInput values are fixed codes, never driver errors or submitted values.
+type ErrInput string
+
+func (e ErrInput) Error() string { return string(e) }
+
+func (s Settings) validate(origin string) error {
+	if s.Name == "" || utf8.RuneCountInString(s.Name) > 80 || strings.IndexFunc(s.Name, unicode.IsControl) != -1 {
+		return ErrInput("bad_name")
+	}
+	if s.Origin != origin || s.Origin == "" {
+		return ErrInput("bad_origin")
+	}
+	if _, err := time.LoadLocation(s.Timezone); err != nil || s.Timezone == "" || s.Timezone == "Local" {
+		return ErrInput("bad_timezone")
+	}
+	switch s.Currency {
+	case "CNY", "USD", "EUR", "HKD", "JPY", "KRW", "SGD", "GBP", "TWD":
+	default:
+		return ErrInput("bad_currency")
+	}
+	if s.Mode != "demo" && s.Mode != "production" {
+		return ErrInput("bad_mode")
+	}
+	return nil
+}
+func (s SiteInput) prepare(ctx context.Context, origin string) (Settings, owner, error) {
+	s.Name = strings.TrimSpace(s.Name)
+	if err := s.Settings.validate(origin); err != nil {
+		return Settings{}, owner{}, err
+	}
+	email, err := identity.Email(s.Email)
+	if err != nil {
+		return Settings{}, owner{}, ErrInput("bad_email")
+	}
+	if !identity.Strong(s.Password, s.Confirm, email) {
+		return Settings{}, owner{}, ErrInput("bad_password")
+	}
+	hash, err := identity.Hash(ctx, s.Password)
+	if err != nil {
+		return Settings{}, owner{}, errors.New("password processing unavailable")
+	}
+	return s.Settings, owner{email, hash}, nil
+}
