@@ -1,0 +1,18 @@
+# Overlay for the initial installation only. Recreate the services without it
+# after the site has been installed, leaving both credentials offline.
+services:
+  db:
+    volumes:
+      - db-auth:/run/db-auth:ro
+      - ./init-db.sql:/docker-entrypoint-initdb.d/10-accounts.sql:ro
+  app:
+    environment:
+      DS_DB_ADDR: 127.0.0.1:${DS_PG_PORT:-55432}
+      DS_DB_USER: ds_migration
+      DS_DB_NAME: ds_panel
+      DS_DB_SCHEMA: ds_panel
+      DS_DB_PASSWORD_FILE: /srv/db-auth/migration
+      DS_DB_RUNTIME_USER: ds_runtime
+      DS_DB_RUNTIME_PASSWORD_FILE: /srv/db-auth/runtime
+    volumes:
+      - db-auth:/srv/db-auth:ro

@@ -3,7 +3,6 @@ name: ds-panel
 x-files: &files
   DS_DATA_DIR: /srv/data
   DS_KEY_FILE: /srv/keys/root.key
-  DS_DB_PASSWORD_FILE: /srv/db-auth/password
 
 services:
   setup:
@@ -18,6 +17,7 @@ services:
       - data:/srv/data
       - keys:/srv/keys
       - db-auth:/srv/db-auth
+      - db-admin:/srv/db-admin
     logging:
       driver: none
 
@@ -26,10 +26,10 @@ services:
     environment:
       POSTGRES_DB: ds_panel
       POSTGRES_USER: ds_panel
-      POSTGRES_PASSWORD_FILE: /run/db-auth/password
+      POSTGRES_PASSWORD_FILE: /run/db-admin/password
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - db-auth:/run/db-auth:ro
+      - db-admin:/run/db-admin:ro
     ports:
       - "127.0.0.1:${DS_PG_PORT:-55432}:5432"
     healthcheck:
@@ -54,16 +54,12 @@ services:
       DS_LISTEN: ${DS_LISTEN:-127.0.0.1:8080}
       DS_ORIGIN: ${DS_ORIGIN:-}
       DS_TRUSTED_PROXY: ${DS_TRUSTED_PROXY:-}
-      DS_DB_ADDR: 127.0.0.1:${DS_PG_PORT:-55432}
-      DS_DB_USER: ds_panel
-      DS_DB_NAME: ds_panel
     depends_on:
       db:
         condition: service_started
     volumes:
       - data:/srv/data
       - keys:/srv/keys:ro
-      - db-auth:/srv/db-auth:ro
     healthcheck:
       test: ["CMD", "ds-panel", "health"]
       interval: 10s
@@ -75,4 +71,5 @@ volumes:
   data:
   keys:
   db-auth:
+  db-admin:
   pgdata:

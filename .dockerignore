@@ -4,6 +4,7 @@
 !go.sum
 !cmd/**
 !internal/**
+!db/migrations/**
 !web/embed.go
 !web/package*.json
 !web/index.html

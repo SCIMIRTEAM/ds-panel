@@ -1,6 +1,6 @@
-# 第 02 阶段 · 启动与环境检测
+# 第 03 阶段 · 安装闭环
 
-仅本机操作者可签发安装码。正常启动不会创建任何引导文件。向导验证成功后只做环境检测，不提交安装，不迁移数据，不创建管理员，也不写入安装完成标记。
+每个站点需要独立的空数据库、数据卷和根密钥。先确定规范访问地址，再进行安装。演示与正式环境相互独立，环境在安装后固定。正常启动不会重新初始化或自动运行迁移。
 
 ## Linux Compose
 
@@ -11,15 +11,21 @@
 ```sh
 docker compose build app
 docker compose run --rm --no-deps setup init
-docker compose up -d db app
+docker compose -f docker-compose.yml -f install.yml up -d db app
 docker compose ps
 ```
 
 第二条命令需要交互终端。一次性 setup 容器无网络且关闭日志驱动，生成数据库随机凭据并将安装码显示一次。请勿重定向或记录终端输出。访问 [本机向导](http://127.0.0.1:8080/install)，15 分钟内提交安装码。远程主机可使用本地端口转发并保持浏览器访问地址和端口一致。
 
-日常启动只需 `docker compose up -d db app`。数据库正在启动或不可用时，向导仍可给出阻断原因。修复后选择「重新检测」。如需新码，执行 `docker compose run --rm --no-deps setup reissue-code`。重签立即撤销旧码及旧安装会话。
+打开向导后，完成环境检查，选择随包数据库，设置站点、环境和首位管理员。确认页只列出公开配置。确认成功后会进入登录页。请随即执行以下命令移除首次安装挂载。
 
-卷 `data` 存储引导状态，`keys` 独立存储根密钥，`db-auth` 存储数据库凭据，`pgdata` 存储 PostgreSQL 17 数据。应用只读挂载两个凭据卷。保留四个卷，勿用删除卷来修复故障。随包数据库初始化账户只用于此阶段的连接核验，应用强制使用只读会话。
+```sh
+docker compose up -d --force-recreate db app
+```
+
+此后日常启动使用 `docker compose up -d db app`。应用只挂载数据卷 `data` 和只读根密钥卷 `keys`。数据库管理员凭据位于 `db-admin`，不会交给应用。安装覆盖文件 `install.yml` 仅在首次启动时挂载 `db-auth`，由 `init-db.sql` 在新建的 PostgreSQL 17 数据卷 `pgdata` 中创建两个独立账号。保留各卷并单独保护离线凭据，勿用删除卷修复故障。已有数据卷不会执行初始化脚本。使用第 02 阶段旧测试库时应先备份，按下方要求另备专用空库与两个受限账号。
+
+安装码过期可执行 `docker compose run --rm --no-deps setup reissue-code`。如安装中断，需要数据库连接，请在运行中的应用容器执行 `docker compose exec app ds-panel recover`。
 
 ## Linux 和 Windows 原生版
 
@@ -49,16 +55,49 @@ ds-panel serve --data data --key-file secrets/root.key
 
 ## 原生数据库与反代
 
-本机设置下列环境变量并重启服务。浏览器没有修改检测目标的接口。未配置数据库时显示阻断，仍可检查其余项目。
+在服务主机配置数据库目标，随包模式使用 `DS_DB_*`，外部模式使用 `DS_EXTERNAL_DB_*`。浏览器不能自行指定授权范围。未配置目标时会阻断安装。完成后可以卸载数据库凭据文件并移除这些变量，普通服务从加密文件读取运行连接。
+
+数据库须为 PostgreSQL 15 以上版本（含 15）、UTF-8 编码，并允许至少两个并发连接。使用两个独立登录角色，用户名与专用 schema 使用小写字母、数字及下划线，且不以数字开头。迁移角色需拥有空 schema 及其创建与使用权限，或拥有数据库的 CREATE 权限以新建 schema。运行角色不得拥有对象、管理权限、其他角色成员身份、数据库 CREATE 或 TEMP 权限，也不得在任何 schema 中创建对象。请检查 PUBLIC 的隐式授权。下面给出已创建专用库及两个独立角色后的授权示例，请由数据库管理员连接目标库执行。
+
+```sql
+REVOKE CREATE, TEMPORARY ON DATABASE ds_panel FROM PUBLIC;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA ds_panel AUTHORIZATION ds_migration;
+```
+
+运行账号的表级权限由安装事务授予。迁移凭据不写入站点配置。外部模式须在浏览器内输入两组凭据，非回环连接必须选择 verify-full，可上传 PEM 格式的 CA 证书（最大 64 KiB），不接受私钥或服务端文件路径。
 
 | 环境变量 | 用途 |
 | --- | --- |
 | `DS_DB_ADDR` | 唯一授权的 IP 和端口，例如 `127.0.0.1:5432`。不接受主机名、连接串或多目标 |
-| `DS_DB_NAME`、`DS_DB_USER` | 已存在的数据库和仅供只读连接检测的账户 |
+| `DS_DB_NAME`、`DS_DB_USER` | 已存在的数据库及安装时的迁移账号 |
 | `DS_DB_PASSWORD_FILE` | 独立私有文件的路径，内容为一行凭据。Linux 使用 0400 或 0600，Windows 使用仅服务账户可读的 ACL |
+| `DS_DB_SCHEMA` | 专用 schema，默认为 `ds_panel` |
+| `DS_DB_RUNTIME_USER`、`DS_DB_RUNTIME_PASSWORD_FILE` | 运行账号及独立私有凭据文件路径，权限同上 |
+| `DS_EXTERNAL_DB_ADDR`、`DS_EXTERNAL_DB_NAME` | 本机授权的外部库固定 IP 和端口、库名。必须同时配置 |
+| `DS_EXTERNAL_DB_HOST` | 外部库向导填写的主机及证书名称，省略时填写授权 IP。实际连接始终固定到授权 IP |
 | `DS_DB_TLS_NAME`、`DS_DB_CA_FILE` | 证书名称和可选的 PEM CA 文件。非回环目标始终使用 verify-full，默认校验固定 IP 并使用系统证书库。证书名称不参与选址 |
 | `DS_LISTEN`、`DS_ORIGIN`、`DS_TRUSTED_PROXY` | 等价于 `--listen`、`--origin`、`--trusted-proxy` |
 
 默认只允许从回环直连 `http://127.0.0.1:8080`。在同机反代上终止 TLS 时，设置 `DS_ORIGIN=https://panel.example.invalid` 和 `DS_TRUSTED_PROXY=127.0.0.1`，替换为实际站点及反代来源。来源也可为受控的窄 CIDR。代理须覆盖 Host 为规范外部主机名并覆盖 X-Forwarded-Proto 为 https，保留浏览器 Origin。限制后端端口仅反代可达，禁止记录请求体、Cookie 和令牌。只有来自可信地址且满足上述条件的请求可访问向导。
 
 安装 API 使用同源的 `/api/v1/install/` 前缀。`GET status` 查询阶段并在有效会话下恢复 CSRF 令牌，`POST claim` 只接收表单字段 `code`，`POST checks` 要求空请求体、会话 Cookie 和 `X-CSRF-Token`。写请求均核对 Origin。检测不回显凭据或原始数据库错误。
+
+## 安装、恢复和登录
+
+- 安装会话提交 `POST database` 校验配置并领取临时数据库引用。接着 `POST site` 提交站点和首管信息，返回非敏感摘要及确认标识。最后 `POST submit` 只携带 `requestId`。这三步使用 JSON、安装 Cookie 和 `X-CSRF-Token`。刷新页面需要从检测继续，进程重启需本机重新签发。并发确认或重复提交返回 409。
+- 站点根密钥单独保管。将 `state/runtime.enc`、`state/install.lock` 和数据库做一致性备份，另外离线备份根密钥。保留 `state/bootstrap.guard` 文件作为本机排他锁。请勿手工编辑或移除安装证据。
+- 出现 DS-I301 时核对密钥、文件权限、规范地址、数据库连通性和双标记。若有 `state/install.pending` 或提示 DS-I302，在本机以原服务身份和相同路径执行 `ds-panel recover`。程序会验证密钥与批次，并在数据库咨询锁内核实状态。DS-I303 表示事务未提交，旧会话已作废，可执行 `ds-panel reissue-code` 重试。DS-I304 表示已提交并完成文件发布。若无可靠待完成文件、标记不匹配或出现 DS-I305 来源不明的数据，停止安装，核对目标并从同批备份恢复。没有公开恢复接口。
+- 安装成功后 `/install` 和安装 API 关闭。访问 `/login` 后由 `GET /api/v1/auth/session` 获取会话信息和 CSRF 令牌。`POST /api/v1/auth/login` 接收 JSON，登录后更换会话标识。`POST /api/v1/auth/logout` 为空请求体，撤销服务端会话。两者都校验 Origin 与 CSRF。会话空闲 30 分钟或达到 12 小时即过期。首次登录显示 MFA 引导，实际绑定属于第 04 阶段。
+
+## 本地验证
+
+先构建前端。设置 `DS_TEST_PG_DSN` 指向仅用于测试的回环 PostgreSQL 集群，使用可创建数据库及角色的测试管理员。测试按随机名称创建和移除独立数据库及角色。请通过环境注入连接配置，勿将其写进仓库。未设置时跳过真实数据库用例。可同时提供 `DS_TEST_DB_ADDR`、`DS_TEST_DB_USER`、`DS_TEST_DB_PASSWORD_FILE` 运行第 02 阶段只读探针。
+
+```sh
+go vet ./...
+go test -race ./...
+GOOS=windows GOARCH=amd64 go build ./...
+cd web
+npm test
+```

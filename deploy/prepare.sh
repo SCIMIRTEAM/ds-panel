@@ -12,14 +12,18 @@ case "$1" in
       echo "Existing installation data. Initialization refused." >&2
       exit 1
     fi
-    if [ ! -e "$DS_DB_PASSWORD_FILE" ]; then
-      set -C
+    set -C
+    for path in /srv/db-admin/password /srv/db-auth/migration /srv/db-auth/runtime; do
+      if [ -e "$path" ]; then
+        echo "Database credentials already exist. Inspect the original volumes." >&2
+        exit 1
+      fi
       secret=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
       [ "${#secret}" -eq 64 ]
-      printf '%s\n' "$secret" > "$DS_DB_PASSWORD_FILE"
+      printf '%s\n' "$secret" > "$path"
       unset secret
-      chmod 0400 "$DS_DB_PASSWORD_FILE"
-    fi
+      chmod 0400 "$path"
+    done
     ;;
   reissue-code) ;;
   *) exit 1 ;;
