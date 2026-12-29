@@ -12,6 +12,7 @@ test('missing, zero and grouped amounts stay distinct', () => {
 test('color guard rejects equivalent paints, channels, aliases and SVG', async ({ page }) => {
   await page.goto('/')
   const examples = [
+    'url("data:image/svg+xml,%3Csvg%20fill%3D%22%23ff514b%22/%3E")',
     '#FF514B', '#ff514b00', 'rgb(255, 81, 75)', 'rgba(255,81,75,.1)',
     'rgb(100% 31.7647% 29.41176% / 0%)', 'hsl(2 100% 64.705882%)',
     'hsla(362deg, 100%, 64.706%, 0.2)', 'color(srgb 1 .317647 .294118)',
@@ -26,11 +27,11 @@ test('color guard rejects equivalent paints, channels, aliases and SVG', async (
   expect(misses).toEqual([])
   const result = await page.evaluate(async url => {
     const { forbiddenColors }: Validator = await import(url)
-    return forbiddenColors('stroke:var(--chart)', {
-      channels: '255,81,75', alias: 'var(--channels)', chart: 'rgba(var(--alias), 0)',
+    return forbiddenColors('stroke:var(--chart-bar)', {
+      channels: '255,81,75', alias: 'var(--channels)', chart: { bar: 'rgba(var(--alias), 0)' },
     })
   }, validator)
-  expect(result).toContain('var(--chart)')
+  expect(result).toContain('var(--chart-bar)')
 })
 
 for (const scheme of ['light', 'dark'] as const) {
@@ -134,4 +135,32 @@ test('type scales with the root, geometry and motion tokens stay stable', async 
     ]
   })
   expect(values).toEqual([[0, 2, 4, 8, 12, 16, 20, 24, 32, 40], [0, 4, 18, 26, 30, 999], [100, 180, 210, 240, 270, 340, 490, 160]])
+})
+
+test('rendered text, charts, pseudo-elements, SVG and button paints stay clean', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/')
+  for (const name of ['浅色', '深色']) {
+    await page.getByRole('radio', { name }).check()
+    for (const preview of ['页面状态', '主题令牌', '基础控件']) {
+      await page.getByRole('radio', { name: preview }).check()
+      if (preview === '基础控件') await page.getByRole('button', { name: '终止实例' }).click()
+      const hits = await page.evaluate(async url => {
+        const { forbiddenColors }: Validator = await import(url)
+        const values = new Set<string>()
+        const properties = ['color', 'backgroundColor', 'backgroundImage', 'borderColor',
+          'outlineColor', 'boxShadow', 'fill', 'stroke', 'stopColor'] as const
+        for (const element of document.querySelectorAll('body *')) {
+          for (const pseudo of [null, '::before', '::after']) {
+            const style = getComputedStyle(element, pseudo)
+            if (pseudo && style.content === 'none') continue
+            for (const key of properties) values.add(style[key])
+          }
+        }
+        return forbiddenColors([...values].join('\n'))
+      }, validator)
+      expect(hits).toEqual([])
+      await page.keyboard.press('Escape')
+    }
+  }
 })

@@ -30,7 +30,9 @@ export function colorReader(overrides: Record<string, string> = {}) {
 
 // Inspect nested arguments as well, e.g. a gradient stop or an unused var() fallback.
 function* expressions(source: string) {
-  const text = source.replace(/\/\*[\s\S]*?\*\//g, '')
+  const text = source
+    .replace(/%([a-f\d]{2})/gi, (_, pair: string) => String.fromCharCode(parseInt(pair, 16)))
+    .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/&#(x[\da-f]+|\d+);/gi, (_, code: string) =>
       String.fromCodePoint(/^x/i.test(code) ? parseInt(code.slice(1), 16) : Number(code)))
   const pattern = /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|(?:ok)?l(?:ab|ch)|color(?:-mix)?|light-dark|var)\(/gi
@@ -50,15 +52,25 @@ function* expressions(source: string) {
   }
 }
 
-export function forbiddenColors(source: string, overrides: Record<string, string> = {}) {
+type ColorMap = { [key: string]: string | ColorMap }
+
+function flatten(map: ColorMap, prefix = ''): Record<string, string> {
+  return Object.fromEntries(Object.entries(map).flatMap(([name, value]) => {
+    const key = prefix + name
+    return typeof value === 'string' ? [[key, value]] : Object.entries(flatten(value, key + '-'))
+  }))
+}
+
+export function forbiddenColors(source: string, overrides: ColorMap = {}) {
   const variables: Record<string, string> = {}
   for (const [, key, value] of source.matchAll(/(--[\w-]+)\s*:\s*([^;{}]+)/g)) {
     // Active theme aliases come from the document. Also resolve local channel lists.
     if (!getComputedStyle(document.documentElement).getPropertyValue(key)) variables[key] = value
   }
-  const reader = colorReader({ ...variables, ...overrides })
+  const colors = flatten(overrides)
+  const reader = colorReader({ ...variables, ...colors })
   try {
-    const values = [source, ...Object.values(overrides)].join('\n')
+    const values = [source, ...Object.values(colors)].join('\n')
     return [...new Set(expressions(values))].filter(paint => {
       if (!CSS.supports('color', paint)) return false
       const { red, green, blue } = reader.read(paint)
