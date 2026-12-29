@@ -131,6 +131,7 @@ func (s Store) Recover(ctx context.Context) error {
 }
 
 type Runtime struct {
+	Vault    Vault
 	DB       *sql.DB
 	Settings Settings
 }
@@ -193,5 +194,5 @@ func (d *Deployment) Current(ctx context.Context) (*Runtime, error) {
 	if fingerprint != d.fingerprint || !c.matches(ctx, d.run) || schemaVersion(ctx, d.run) != 2 {
 		return nil, ErrMaintenance
 	}
-	return &Runtime{d.run.DB, c.Settings}, nil
+	return &Runtime{DB: d.run.DB, Settings: c.Settings, Vault: Vault{s, c.Marker.SiteID}}, nil
 }

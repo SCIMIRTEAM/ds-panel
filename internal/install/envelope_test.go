@@ -38,3 +38,29 @@ func TestEnvelope(t *testing.T) {
 		t.Fatal("accepted different root")
 	}
 }
+
+func TestSeedEnvelope(t *testing.T) {
+	s := testStore(t)
+	key := make([]byte, 32)
+	rand.Read(key)
+	s.KeyFile = s.Data
+	if writeNew(s.KeyFile, key) != nil {
+		t.Fatal("private key creation")
+	}
+	v := Vault{s, newUUID()}
+	id, seed := newUUID(), []byte(rand.Text())
+	b, err := v.SealSeed(id, seed)
+	if err != nil || bytes.Contains(b, seed) {
+		t.Fatal("seed not protected")
+	}
+	if got, err := v.OpenSeed(id, b); err != nil || !bytes.Equal(seed, got) {
+		t.Fatal("cannot read record")
+	}
+	if _, err := v.OpenSeed(newUUID(), b); err == nil {
+		t.Fatal("record substitution")
+	}
+	v.site = newUUID()
+	if _, err := v.OpenSeed(id, b); err == nil {
+		t.Fatal("site substitution")
+	}
+}
