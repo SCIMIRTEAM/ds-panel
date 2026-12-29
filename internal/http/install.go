@@ -169,7 +169,7 @@ func installFailure(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, install.ErrRecovery):
 		reject(w, 503, "DS-I302")
-	case errors.Is(err, install.ErrInput("not_empty")):
+	case errors.Is(err, install.ErrOccupied):
 		reject(w, 503, "DS-I305")
 	case errors.Is(err, install.ErrInput("conflict")):
 		reject(w, 409, "conflict")

@@ -20,7 +20,7 @@ func New(c Config) http.Handler {
 	accounts := auth{key: []byte(identity.Token())}
 	deployment := &install.Deployment{Store: c.Gate.Store, Origin: c.Access.origin}
 	if _, err := deployment.Current(context.Background()); err != nil {
-		log.Print(install.ErrMaintenance)
+		log.Print(err)
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -74,7 +74,7 @@ func New(c Config) http.Handler {
 				return
 			}
 			if err != nil {
-				reject(w, 503, "DS-I301")
+				installFailure(w, err)
 				return
 			}
 			accounts.serve(w, r, runtime, serveIndex)

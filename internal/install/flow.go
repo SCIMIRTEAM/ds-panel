@@ -11,6 +11,23 @@ import (
 
 const conflict = ErrInput("conflict")
 
+var ErrOccupied = errors.New("DS-I305: unknown database contents")
+
+// An occupied database invalidates the entire claim, not just one form.
+// Only a local reissue after reviewing the target can enable a new attempt.
+func (s Store) blockOccupied(claim string) error {
+	return s.exclusive(func(r *record) error {
+		if r.ClaimID != claim {
+			return conflict
+		}
+		r.Blocked = true
+		if s.save(*r) != nil {
+			return ErrMaintenance
+		}
+		return ErrOccupied
+	})
+}
+
 // The browser receives opaque references, never the server-side draft.
 // Only the current claim can edit or submit it.
 type Flow struct {
@@ -63,6 +80,9 @@ func (f *Flow) CheckDatabase(ctx context.Context, session, csrf string, in Datab
 		return "", err
 	}
 	id, err := db.validated(ctx, nil)
+	if err == ErrInput("not_empty") {
+		return "", f.Gate.Store.blockOccupied(claim)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -138,7 +158,7 @@ func (f *Flow) Submit(ctx context.Context, session, csrf, requestID string) erro
 	s := g.Store
 	err = s.guarded(func() error {
 		r, err := s.load()
-		if err != nil || r.ClaimID != d.claim {
+		if err != nil || r.Blocked || r.ClaimID != d.claim {
 			return conflict
 		}
 		access, disk, atomic := dataChecks(s.Data)
@@ -185,6 +205,9 @@ func (f *Flow) Submit(ctx context.Context, session, csrf, requestID string) erro
 		}
 		return s.publish(cfg, sealed, f.stopAt)
 	})
+	if err == ErrInput("not_empty") {
+		err = s.blockOccupied(claim)
+	}
 	if err == nil || errors.Is(err, ErrRecovery) {
 		g.mu.Lock()
 		g.csrf, g.sessionHash, g.generation = "", "", ""

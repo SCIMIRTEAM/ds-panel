@@ -87,7 +87,7 @@ CREATE SCHEMA ds_panel AUTHORIZATION ds_migration;
 
 - 安装会话提交 `POST database` 校验配置并领取临时数据库引用。接着 `POST site` 提交站点和首管信息，返回非敏感摘要及确认标识。最后 `POST submit` 只携带 `requestId`。这三步使用 JSON、安装 Cookie 和 `X-CSRF-Token`。刷新页面需要从检测继续，进程重启需本机重新签发。并发确认或重复提交返回 409。
 - 站点根密钥单独保管。将 `state/runtime.enc`、`state/install.lock` 和数据库做一致性备份，另外离线备份根密钥。保留 `state/bootstrap.guard` 文件作为本机排他锁。请勿手工编辑或移除安装证据。
-- 出现 DS-I301 时核对密钥、文件权限、规范地址、数据库连通性和双标记。若有 `state/install.pending` 或提示 DS-I302，在本机以原服务身份和相同路径执行 `ds-panel recover`。程序会验证密钥与批次，并在数据库咨询锁内核实状态。DS-I303 表示事务未提交，旧会话已作废，可执行 `ds-panel reissue-code` 重试。DS-I304 表示已提交并完成文件发布。若无可靠待完成文件、标记不匹配或出现 DS-I305 来源不明的数据，停止安装，核对目标并从同批备份恢复。没有公开恢复接口。
+- 出现 DS-I301 时核对密钥、文件权限、规范地址、数据库连通性和双标记。若有 `state/install.pending` 或提示 DS-I302，在本机以原服务身份和相同路径执行 `ds-panel recover`。程序会验证密钥与批次，并在数据库咨询锁内核实状态。DS-I303 表示事务未提交，旧会话已作废，可执行 `ds-panel reissue-code` 重试。DS-I304 表示已提交并完成文件发布。若无可靠待完成文件或标记不匹配，停止安装并从同批备份恢复。DS-I305 表示安装目标含有来源不明的数据，将持续阻断当前引导。请在本机检查并换用已授权的独立空库，随后重新签发安装码。没有公开恢复接口。
 - 安装成功后 `/install` 和安装 API 关闭。访问 `/login` 后由 `GET /api/v1/auth/session` 获取会话信息和 CSRF 令牌。`POST /api/v1/auth/login` 接收 JSON，登录后更换会话标识。`POST /api/v1/auth/logout` 为空请求体，撤销服务端会话。两者都校验 Origin 与 CSRF。会话空闲 30 分钟或达到 12 小时即过期。首次登录显示 MFA 引导，实际绑定属于第 04 阶段。
 
 ## 本地验证

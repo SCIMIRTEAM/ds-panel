@@ -160,3 +160,52 @@ func TestRecover(t *testing.T) {
 		})
 	}
 }
+
+func TestRejectChangedDatabase(t *testing.T) {
+	pg, f, s, c, id := reviewed(t)
+	ctx := t.Context()
+	store := f.Gate.Store
+	dep := Deployment{Store: store, Origin: f.Origin}
+	defer dep.Close()
+	if _, err := pg.DB.Exec("CREATE TABLE public.unrelated(id integer)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Submit(ctx, s, c, id); err != ErrOccupied {
+		t.Fatal("unexpected submit", err)
+	}
+	if _, err := dep.Current(ctx); err != ErrOccupied || f.Gate.Authorized(s, c) {
+		t.Fatal("unsafe claim survived")
+	}
+	if _, err := pg.DB.Exec("SELECT * FROM public.unrelated"); err != nil || store.evidence() {
+		t.Fatal("changed foreign data")
+	}
+	if _, err := store.Reissue(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if f.Gate.Authorized(s, c) {
+		t.Fatal("old session survived reissue")
+	}
+}
+
+func TestDatabaseAndDirectoryContention(t *testing.T) {
+	pg, target := fixture(t)
+	ctx := t.Context()
+	store := testStore(t)
+	if _, err := store.Init(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.guarded(func() error { return store.guarded(func() error { return nil }) }); err != conflict {
+		t.Fatal("overlapping directory locks")
+	}
+	tx, err := pg.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if lockDatabase(ctx, tx, target.runtime.Schema) != nil {
+		t.Fatal("database lock")
+	}
+	if _, err := target.validated(ctx, nil); err != conflict {
+		t.Fatal("overlapping database locks")
+	}
+}

@@ -194,7 +194,8 @@ func runtimePermissions(ctx context.Context, q queryer) error {
 	var safe bool
 	err := q.QueryRowContext(ctx, `SELECT NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls
   OR has_database_privilege(current_database(),'CREATE,TEMP')
-  OR EXISTS(SELECT FROM pg_namespace WHERE has_schema_privilege(oid,'CREATE'))
+  OR EXISTS(SELECT FROM pg_database WHERE datdba=r.oid)
+  OR EXISTS(SELECT FROM pg_namespace WHERE nspowner=r.oid OR has_schema_privilege(oid,'CREATE'))
   OR EXISTS(SELECT FROM pg_auth_members WHERE member=r.oid)
   OR EXISTS(SELECT FROM pg_class WHERE relowner=r.oid)
   OR EXISTS(SELECT FROM pg_proc WHERE proowner=r.oid))
@@ -212,7 +213,8 @@ func empty(ctx context.Context, q queryer, schema string) error {
  SELECT FROM pg_namespace n JOIN pg_depend d ON d.refobjid=n.oid AND d.refclassid='pg_namespace'::regclass
  WHERE n.nspname=$1) OR EXISTS(
  SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
- WHERE n.nspname=$1 OR (c.relname='installation' AND n.nspname NOT LIKE 'pg_%'))`, schema).Scan(&occupied)
+ WHERE n.nspname=$1 OR (n.nspname !~ '^pg_' AND n.nspname<>'information_schema'
+   AND (c.relname='installation' OR c.relkind IN ('r','p','f','m'))))`, schema).Scan(&occupied)
 	if err != nil {
 		return ErrInput("db_unavailable")
 	}

@@ -38,6 +38,7 @@ type Store struct {
 }
 
 type record struct {
+	Blocked    bool      `json:"blocked,omitempty"`
 	SiteID     string    `json:"siteId"`
 	KeyDigest  string    `json:"keyDigest"`
 	CodeDigest string    `json:"codeDigest"`
@@ -134,6 +135,7 @@ func writeNew(path string, value []byte) error {
 
 func (s Store) issue(r record, now time.Time) (string, error) {
 	code := token()
+	r.Blocked = false
 	r.CodeDigest = digest([]byte(code))
 	r.Issued = now.UTC()
 	r.Expires = r.Issued.Add(Lifetime)
@@ -189,7 +191,7 @@ func (s Store) bootstrap() (record, error) {
 	// inconsistent record never grants access or permits a local reissue.
 	pending := validDigest(r.CodeDigest) && r.ClaimID == ""
 	consumed := uuidPattern.MatchString(r.ClaimID) && r.CodeDigest == ""
-	if !pending && !consumed {
+	if !consumed && (!pending || r.Blocked) {
 		return r, ErrClosed
 	}
 	return r, nil
@@ -214,6 +216,9 @@ func readLimited(path string, limit int64) ([]byte, error) {
 }
 
 func (r record) phase(now time.Time) string {
+	if r.Blocked {
+		return Closed
+	}
 	if r.ClaimID != "" {
 		return Consumed
 	}
@@ -255,7 +260,10 @@ func (s Store) exclusive(fn func(*record) error) error {
 func (s Store) Reissue(now time.Time) (string, error) {
 	var code string
 	err := s.exclusive(func(r *record) error {
-		var err error
+		key, err := readPrivate(s.KeyFile)
+		if err != nil || digest(key) != r.KeyDigest {
+			return ErrMaintenance
+		}
 		code, err = s.issue(*r, now)
 		return err
 	})

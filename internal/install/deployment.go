@@ -158,8 +158,10 @@ func (d *Deployment) Current(ctx context.Context) (*Runtime, error) {
 	s := d.Store
 	if !s.evidence() {
 		if exists(s.state("bootstrap.json")) {
-			if _, err := s.load(); err != nil {
+			if r, err := s.load(); err != nil {
 				return nil, ErrMaintenance
+			} else if r.Blocked {
+				return nil, ErrOccupied
 			}
 		} else if s.validGuard() || exists(s.KeyFile) {
 			return nil, ErrMaintenance

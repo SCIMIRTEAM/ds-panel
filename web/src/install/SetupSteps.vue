@@ -56,7 +56,7 @@ const errors: Record<string, string> = {
   conflict: '安装正在进行或确认信息已失效。请访问站点首页确认进度。',
   'DS-I301': '维护模式 DS-I301。请核对根密钥、数据库与安装标记。',
   'DS-I302': '安装中断 DS-I302。请由本机操作者运行 ds-panel recover 核对安装批次。',
-  'DS-I305': '维护模式 DS-I305。目标已有数据，请核对备份及专用空库，系统不会覆盖已有数据。',
+  'DS-I305': '维护模式 DS-I305。目标已有数据。请在本机核对备份，换用专用空库并重新签发安装码。',
 }
 async function focusStep() {
   await nextTick()
