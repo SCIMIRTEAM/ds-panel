@@ -78,8 +78,15 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		return nil
 	case "serve":
+		ln, err := net.Listen("tcp", *listen)
+		if err != nil {
+			return errors.New("cannot bind HTTP listener")
+		}
+		defer ln.Close()
 		if *origin == "" {
-			*origin = "http://" + *listen
+			host, _, _ := net.SplitHostPort(*listen)
+			_, port, _ := net.SplitHostPort(ln.Addr().String())
+			*origin = "http://" + net.JoinHostPort(host, port)
 		}
 		access, err := httpapi.ParseAccess(*origin, *proxy)
 		if err != nil {
@@ -89,17 +96,13 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 			Address: env("DB_ADDR", ""), Name: env("DB_NAME", ""), User: env("DB_USER", ""),
 			PasswordFile: env("DB_PASSWORD_FILE", ""), TLSName: env("DB_TLS_NAME", ""), CAFile: env("DB_CA_FILE", ""),
 		}
-		return serve(ctx, *listen, httpapi.New(httpapi.Config{Gate: install.NewGate(store), Access: access, Database: db}))
+		return serve(ctx, ln, httpapi.New(httpapi.Config{Gate: install.NewGate(store), Access: access, Database: db}))
 	default:
 		return errors.New("usage: ds-panel init|reissue-code|serve|health [--data dir] [--key-file path] [--listen host:port]")
 	}
 }
 
-func serve(ctx context.Context, addr string, handler http.Handler) error {
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		return errors.New("cannot bind HTTP listener")
-	}
+func serve(ctx context.Context, ln net.Listener, handler http.Handler) error {
 	srv := &http.Server{
 		Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 15 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16 << 10,
