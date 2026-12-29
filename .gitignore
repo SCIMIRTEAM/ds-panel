@@ -12,6 +12,7 @@
 # Frontend and browser tests
 node_modules/
 dist/
+!web/dist/
 *.tsbuildinfo
 coverage/
 test-results/
