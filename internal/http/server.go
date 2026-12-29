@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"ds-panel/internal/content"
 	"ds-panel/internal/extensions"
 	"ds-panel/internal/identity"
 	"ds-panel/internal/install"
@@ -62,7 +63,7 @@ func New(c Config) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		// Reject unexpected parameters before ServeMux could canonicalize and redirect them.
-		filterable := r.Method == "GET" && (r.URL.Path == "/api/v1/orders" || r.URL.Path == "/api/v1/orders/payments" || r.URL.Path == "/api/v1/payments/checkout" || r.URL.Path == "/api/v1/services" || strings.HasPrefix(r.URL.Path, "/api/v1/admin/") || strings.HasPrefix(r.URL.Path, "/api/v1/me"))
+		filterable := r.Method == "GET" && (r.URL.Path == "/api/v1/orders" || r.URL.Path == "/api/v1/orders/payments" || r.URL.Path == "/api/v1/payments/checkout" || r.URL.Path == "/api/v1/services" || r.URL.Path == "/api/v1/tickets" || r.URL.Path == "/api/v1/announcements" || strings.HasPrefix(r.URL.Path, "/api/v1/admin/") || strings.HasPrefix(r.URL.Path, "/api/v1/me"))
 		if r.URL.RawPath != "" || (r.URL.RawQuery != "" && !filterable) || strings.Contains(r.URL.Path, "//") || strings.Contains(r.URL.Path, "/.") {
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -147,6 +148,9 @@ func consume(ctx context.Context, d *install.Deployment, sandbox *extensions.San
 				}
 				if err = pluginHost.DrainEvents(batch); err != nil && ctx.Err() == nil {
 					log.Print("DS-J103: plugin event delivery interrupted")
+				}
+				if _, _, err = (content.Store{DB: run.DB}).SyncSchedule(batch, time.Now().UTC()); err != nil && ctx.Err() == nil {
+					log.Print("DS-J104: announcement schedule sync interrupted")
 				}
 			}
 			cancel()

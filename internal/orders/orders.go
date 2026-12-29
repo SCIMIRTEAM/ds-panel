@@ -72,9 +72,9 @@ func (s Store) List(ctx context.Context, q url.Values, admin, summary bool) ([]O
 			return nil, invalid
 		}
 		switch k {
-		case "id", "offset", "status":
-		case "orderNo", "user":
-			if !admin || (summary && k == "user") {
+		case "id", "offset", "status", "delivery", "sort", "direction":
+		case "orderNo", "user", "providerTxn", "service":
+			if !admin || (summary && (k == "user" || k == "providerTxn" || k == "service")) {
 				return nil, invalid
 			}
 		default:
@@ -82,15 +82,35 @@ func (s Store) List(ctx context.Context, q url.Values, admin, summary bool) ([]O
 		}
 	}
 	offset, err := strconv.Atoi("0" + q.Get("offset"))
-	id, user, status := q.Get("id"), q.Get("user"), q.Get("status")
-	if err != nil || offset > 1000000 || id != "" && !catalog.ValidID(id) || user != "" && !catalog.ValidID(user) || !slices.Contains([]string{"", "unpaid", "cancelled", "expired", "paid", "refund_pending", "refunded"}, status) {
+	id, user, status, delivery := q.Get("id"), q.Get("user"), q.Get("status"), q.Get("delivery")
+	serviceID, providerTxn := q.Get("service"), strings.TrimSpace(q.Get("providerTxn"))
+	sortKey, dirKey := q.Get("sort"), q.Get("direction")
+	if err != nil || offset < 0 || offset > 1000000 ||
+		id != "" && !catalog.ValidID(id) ||
+		user != "" && !catalog.ValidID(user) ||
+		serviceID != "" && !catalog.ValidID(serviceID) ||
+		!slices.Contains([]string{"", "unpaid", "cancelled", "expired", "paid", "refund_pending", "refunded"}, status) ||
+		!slices.Contains([]string{"", "not_required", "waiting", "processing", "succeeded", "failed", "uncertain"}, delivery) ||
+		!slices.Contains([]string{"", "created_at", "amount_minor"}, sortKey) ||
+		!slices.Contains([]string{"", "asc", "desc"}, dirKey) {
 		return nil, invalid
 	}
 	if !admin {
 		user = s.User
 	}
+	dir := "DESC"
+	if dirKey == "asc" {
+		dir = "ASC"
+	}
+	orderBy := "o.created_at " + dir + ", o.id " + dir
+	if sortKey == "amount_minor" {
+		orderBy = "o.amount_minor " + dir + ", o.created_at DESC, o.id DESC"
+	}
 	rows, err := s.Tx.QueryContext(ctx, readOrder+` WHERE ($1='' OR o.id=nullif($1,'')::uuid) AND ($2='' OR o.user_id=nullif($2,'')::uuid)
- AND ($3='' OR o.order_no=$3) AND ($4='' OR `+state+`=$4) ORDER BY o.created_at DESC,o.id LIMIT 30 OFFSET $5`, id, user, q.Get("orderNo"), status, offset)
+ AND ($3='' OR o.order_no=$3) AND ($4='' OR `+state+`=$4) AND ($5='' OR o.delivery_state=$5)
+ AND ($6='' OR EXISTS(SELECT 1 FROM payments p WHERE p.order_id=o.id AND p.provider_txn=$6))
+ AND ($7='' OR i.target_service_id=nullif($7,'')::uuid OR EXISTS(SELECT 1 FROM services sv WHERE sv.origin_item_id=i.id AND sv.id=nullif($7,'')::uuid))
+ ORDER BY `+orderBy+` LIMIT 30 OFFSET $8`, id, user, q.Get("orderNo"), status, delivery, providerTxn, serviceID, offset)
 	if err != nil {
 		return nil, err
 	}

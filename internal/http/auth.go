@@ -143,7 +143,7 @@ func (a *auth) serve(w http.ResponseWriter, r *http.Request, run *install.Runtim
 			return
 		}
 		switch path {
-		case "/", "/login", "/register", "/recover", "/home", "/account", "/admin", "/shop", "/orders", "/services", "/admin/products", "/admin/orders", "/admin/services", "/admin/upstreams", "/admin/plugins", "/admin/payments", "/wallet", "/admin/ledger", authPrefix + "session":
+		case "/", "/login", "/register", "/recover", "/home", "/account", "/admin", "/admin/overview", "/shop", "/orders", "/services", "/tickets", "/admin/products", "/admin/orders", "/admin/services", "/admin/upstreams", "/admin/plugins", "/admin/payments", "/admin/tickets", "/admin/announcements", "/wallet", "/admin/ledger", authPrefix + "session":
 			a.page(w, r, run, index, token)
 			return
 		}
@@ -151,7 +151,7 @@ func (a *auth) serve(w http.ResponseWriter, r *http.Request, run *install.Runtim
 		reject(w, 403, "session_required")
 		return
 	}
-	if strings.HasPrefix(path, "/api/v1/") && (a.payments(w, r, run, token) || a.plugins(w, r, run, token) || a.services(w, r, run, token) || a.money(w, r, run, token) || a.commerce(w, r, run, token)) {
+	if strings.HasPrefix(path, "/api/v1/") && (a.supportContent(w, r, run, token) || a.payments(w, r, run, token) || a.plugins(w, r, run, token) || a.services(w, r, run, token) || a.money(w, r, run, token) || a.commerce(w, r, run, token)) {
 		return
 	}
 	event, ok := routes[r.Method+" "+strings.TrimPrefix(path, "/api/v1/")]
@@ -245,15 +245,22 @@ func (a *auth) page(w http.ResponseWriter, r *http.Request, run *install.Runtime
 	}
 	permissions := map[string]string{
 		"/wallet": "shop.use", "/services": "service.use", "/shop": "shop.use", "/orders": "shop.use",
+		"/tickets": "ticket.use",
+		"/admin/overview": "overview.read",
 		"/admin/ledger": "ledger.reconcile", "/admin/products": "catalog.manage",
 		"/admin/upstreams": "catalog.manage", "/admin/orders": "order.summary",
 		"/admin/plugins": "extensions.manage", "/admin/payments": "refund.review",
+		"/admin/announcements": "content.manage",
 	}
 	if strings.HasPrefix(path, "/checkout/demo/") && !account.Has("shop.use") {
 		reject(w, 403, "forbidden")
 		return
 	}
 	if path == "/admin/services" && !account.Has("delivery.read") && !account.Has("refund.review") {
+		reject(w, 403, "forbidden")
+		return
+	}
+	if path == "/admin/tickets" && !account.Has("ticket.reply") && !account.Has("ticket.manage") {
 		reject(w, 403, "forbidden")
 		return
 	}
