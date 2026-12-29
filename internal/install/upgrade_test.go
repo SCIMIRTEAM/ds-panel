@@ -10,6 +10,7 @@ import (
 func TestUpgradeFrom001(t *testing.T) { testUpgrade(t, 1) }
 func TestUpgradeFrom002(t *testing.T) { testUpgrade(t, 2) }
 func TestUpgradeFrom003(t *testing.T) { testUpgrade(t, 3) }
+func TestUpgradeFrom004(t *testing.T) { testUpgrade(t, 4) }
 func testUpgrade(t *testing.T, version int) {
 	pg, f, _, _, _ := reviewed(t)
 	s := f.Gate.Store
@@ -33,12 +34,18 @@ func testUpgrade(t *testing.T, version int) {
 				return err
 			}
 		}
-		if version == 3 {
+		if version >= 3 {
 			if err := applyCatalog(ctx, tx, c.Connection.User); err != nil {
 				return err
 			}
-			_, err := tx.ExecContext(ctx, "INSERT INTO products(sku,name,options_schema,purchase_limit) VALUES('LEGACY','通用计算','{}',0)")
-			return err
+			if _, err := tx.ExecContext(ctx, "INSERT INTO products(sku,name,options_schema,purchase_limit) VALUES('LEGACY','通用计算','{}',0)"); err != nil {
+				return err
+			}
+		}
+		if version == 4 {
+			if err := applyLedger(ctx, tx, c.Connection.User); err != nil {
+				return err
+			}
 		}
 		return nil
 	}); err != nil {
@@ -63,14 +70,14 @@ func testUpgrade(t *testing.T, version int) {
 		}
 	}
 	run, err := dep.Current(ctx)
-	if err != nil || run == nil || schemaVersion(ctx, run.DB) != 4 {
+	if err != nil || run == nil || schemaVersion(ctx, run.DB) != 5 {
 		t.Fatal("upgrade unavailable")
 	}
 	var count int
 	if pg.DB.QueryRow("SELECT count(*) FROM panel.users").Scan(&count) != nil || count != 1 {
 		t.Fatal("existing account changed")
 	}
-	if version == 3 {
+	if version >= 3 {
 		var ok bool
 		if run.DB.QueryRow("SELECT (SELECT count(*) FROM accounts)=3 AND EXISTS(SELECT FROM products WHERE sku='LEGACY')").Scan(&ok) != nil || !ok {
 			t.Fatal("legacy catalog or wallets lost")

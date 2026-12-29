@@ -75,7 +75,27 @@ func applyLedger(ctx context.Context, tx *sql.Tx, user string) error {
 	return err
 }
 
-const latestSchema = 4
+func applyUpstream(ctx context.Context, tx *sql.Tx, user string) error {
+	role := pq.QuoteIdentifier(user)
+	for _, stmt := range []string{
+		migrations.Upstream,
+		"REVOKE ALL ON services,service_operations,service_operation_events,manual_interventions,service_sync_queue,mock_accounts,mock_instances,mock_operations FROM PUBLIC, " + role,
+		"GRANT UPDATE(plugin_id,config,sync_minutes,updated_at) ON upstream_accounts TO " + role,
+		"GRANT SELECT,INSERT ON services,service_operations,service_operation_events,manual_interventions TO " + role,
+		"GRANT UPDATE(remote_id,status,last_trusted_status,raw_remote_status,suspend_reason,expires_at,remote_revision,observed_at,last_change_at,last_sync_at,next_sync_at,termination_intent_id,termination_reason,termination_requested_at,termination_requested_by,version,updated_at) ON services TO " + role,
+		"GRANT UPDATE(remote_task_id,state,result_outcome,error_code,safe_message,result_digest,attempts,lookup_attempts,first_sent_at,next_check_at,lease_until,lease_token,completed_at,updated_at) ON service_operations TO " + role,
+		"GRANT SELECT,INSERT,UPDATE,DELETE ON service_sync_queue TO " + role,
+		"GRANT SELECT,INSERT,UPDATE ON mock_accounts,mock_instances,mock_operations TO " + role,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version,checksum) VALUES(5,$1)", digest([]byte(migrations.Upstream)))
+	return err
+}
+
+const latestSchema = 5
 
 func schemaVersion(ctx context.Context, q queryer) int {
 	var count int
@@ -84,7 +104,7 @@ func schemaVersion(ctx context.Context, q queryer) int {
 	if err != nil || count > latestSchema || len(checksums) != count {
 		return 0
 	}
-	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger}
+	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream}
 	for i, sum := range checksums {
 		if sum != digest([]byte(sources[i])) {
 			return 0
@@ -162,7 +182,12 @@ func (s Store) Upgrade(ctx context.Context, user, file string) error {
 			if applyLedger(ctx, tx, c.Connection.User) != nil {
 				return ErrUpgrade
 			}
-			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','004','success',gen_random_uuid())`); err != nil {
+			fallthrough
+		case 4:
+			if applyUpstream(ctx, tx, c.Connection.User) != nil {
+				return ErrUpgrade
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','005','success',gen_random_uuid())`); err != nil {
 				return ErrUpgrade
 			}
 		default:

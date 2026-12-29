@@ -14,3 +14,6 @@ var Catalog string
 
 //go:embed 004_ledger.sql
 var Ledger string
+
+//go:embed 005_upstream.sql
+var Upstream string
