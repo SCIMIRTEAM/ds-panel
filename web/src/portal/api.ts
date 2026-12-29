@@ -5,7 +5,8 @@ export type User = {
 }
 export type Account = User & { permissions: string[]; recent: boolean }
 export type State = {
-  account: Account; site: string; mode: string; demoTopUp: boolean; currency: string; timezone: string; registration: boolean; challenge: boolean; csrf: string
+  account: Account; site: string; mode: string; demoTopUp: boolean; mockAllowed: boolean; upstreamConfigured: boolean
+  currency: string; timezone: string; registration: boolean; challenge: boolean; csrf: string
 }
 export const session = ref<State>()
 export const roles: Record<string, string> = {
@@ -43,6 +44,21 @@ const messages: Record<string, string> = {
   forbidden: '当前账号无权执行此操作。',
   last_owner: '站点必须保留至少一位有效的所有者。',
   backoff: '尝试次数过多，请稍后再试。',
+  mock_forbidden: '正式站严禁启用 Mock / 演示适配器。',
+  invalid_service: '请核对实例参数、原因或证据填写。',
+  service_conflict: '实例状态或版本已变更，请刷新后核对。',
+  service_terminating: '实例处于终止中或已终止，已阻止新的续费操作。',
+  operation_busy: '该实例存在未完成的上游变更，请等待当前操作结束。',
+  risk_suspend_locked: '该实例因风控或管理策略暂停，续费不会自动解封，须核验风控解除。',
+  reason_mismatch: '恢复原因与暂停原因不匹配，请核对业务原因后重试。',
+  overdue_unpaid: '欠费暂停实例需先完成有效续费，方可申请恢复。',
+  resume_not_supported: '当前上游适配器不支持恢复操作，不会自动新开实例。',
+  confirm_mismatch: '输入的实例编号不匹配，请核对后重新确认。',
+  remote_not_found: '远端上游未找到该资源编号，无法直接关联。',
+  remote_already_linked: '该上游账号下的远端资源编号已关联至其他实例。',
+  retry_not_allowed: '仅在确认上游未执行且订单未退款时，才允许按原操作键重试。',
+  refund_not_allowed: '仅在确认未执行且未关联远端资源时，才允许触发整单退款。',
+  upstream_disabled: '关联的上游账号未启用或未配置有效适配器。',
 }
 export const passwordHint = '至少 12 位，含大写、小写、数字、符号中的三类，至少 6 个不同字符。'
 export function message(err: unknown) {

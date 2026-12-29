@@ -9,7 +9,7 @@ import Sheet from '../ui/Sheet.vue'
 import { api, message, session } from './api'
 import { localDate, money, parseAmount, zeroDecimals, type Wallet } from './commerce'
 
-const types = { topup: '演示充值', purchase: '余额支付', reversal: '整单冲正' }
+const types = { topup: '演示充值', purchase: '余额支付', renew: '余额续费', reversal: '整单冲正' }
 const currency = session.value!.currency
 const wallet = ref<Wallet>()
 const error = ref('')

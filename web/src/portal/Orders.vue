@@ -10,7 +10,7 @@ import StatusBadge from '../ui/StatusBadge.vue'
 import Reauth from './Reauth.vue'
 import SnapshotInfo from './SnapshotInfo.vue'
 import { api, message, session } from './api'
-import { localDate, money, states, type Order, type Wallet } from './commerce'
+import { deliveryStates, localDate, money, states, type Order, type Wallet } from './commerce'
 
 const props = defineProps<{ admin: boolean }>()
 const path = props.admin ? 'admin/orders' : 'orders'
@@ -142,7 +142,9 @@ onMounted(async () => {
       <p v-else>{{ current.name }} · {{ money(current.amountMinor, current.currency) }}</p>
       <p v-if="current.payState === 'unpaid'" class="secondary">支付截止 {{ localDate(current.expiresAt) }} · {{ session?.timezone }}</p>
       <p v-if="error" role="alert">{{ error }}</p>
-      <p v-if="current.payState === 'paid' && current.kind === 'purchase'" class="secondary">已付款，等待交付。</p>
+      <p v-if="current.payState === 'paid' && current.kind !== 'topup'" class="secondary">
+        已付款 · {{ deliveryStates[current.deliveryState] ?? current.deliveryState }}
+      </p>
       <template v-if="confirm === 'balance' && wallet">
         <div class="row spread"><span>可用余额</span><span class="amount">{{ money(wallet.availableMinor, wallet.currency) }}</span></div>
         <p v-if="wallet.frozen" role="alert">对账发现差异，资金操作已暂停。</p>
@@ -170,7 +172,7 @@ onMounted(async () => {
         <PillButton variant="secondary" :disabled="busy" @click="confirm = ''">保留订单</PillButton>
       </template>
       <template v-else-if="current.payState === 'unpaid'">
-        <PillButton v-if="!admin && current.kind === 'purchase'" :loading="busy" @click="checkBalance">余额支付</PillButton>
+        <PillButton v-if="!admin && current.kind !== 'topup'" :loading="busy" @click="checkBalance">余额支付</PillButton>
         <PillButton v-if="!admin" variant="secondary" :loading="busy" @click="change('pay')">发起付款</PillButton>
         <PillButton v-if="canCancel" variant="outline" :disabled="busy" @click="confirm = 'cancel'; error = ''">取消未付订单</PillButton>
       </template>

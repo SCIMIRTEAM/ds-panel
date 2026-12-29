@@ -11,10 +11,13 @@ import SecurityCenter from './SecurityCenter.vue'
 import Shop from './Shop.vue'
 import Wallet from './Wallet.vue'
 import Orders from './Orders.vue'
+import PortalServices from './Services.vue'
 import SpotlightNav, { type Tab } from '../ui/SpotlightNav.vue'
 import Sheet from '../ui/Sheet.vue'
 import Ledger from '../admin/Ledger.vue'
 import Products from '../admin/Products.vue'
+import AdminServices from '../admin/Services.vue'
+import Upstreams from '../admin/Upstreams.vue'
 import Users from '../admin/Users.vue'
 import { api, message, refresh, roles, session } from './api'
 
@@ -24,7 +27,7 @@ const placeholder = ref(false)
 const moduleName = ref('')
 const active = computed<Tab>(() => {
   switch (path.value) {
-    case '/admin/products': return 'server'
+    case '/services': case '/admin/products': case '/admin/services': case '/admin/upstreams': return 'server'
     case '/orders': case '/shop': case '/admin/orders': return 'shop'
     case '/wallet': case '/account': case '/admin': return 'user'
     default: return 'overview'
@@ -41,7 +44,7 @@ function navigate(tab: Tab) {
   if (admin) {
     const can = (p: string) => session.value?.account.permissions.includes(p)
     const dest = {
-      overview: '/home', shop: '/admin/orders', server: can('catalog.manage') ? '/admin/products' : '',
+      overview: '/home', shop: '/admin/orders', server: can('delivery.read') ? '/admin/services' : can('catalog.manage') ? '/admin/products' : '',
       ticket: '', user: can('users.read') ? '/admin' : '/account',
     }[tab]
     if (dest) {
@@ -49,12 +52,12 @@ function navigate(tab: Tab) {
       return
     }
   }
-  if (tab === 'server' || tab === 'ticket') {
-    moduleName.value = tab === 'server' ? '服务器' : '工单'
+  if (tab === 'ticket') {
+    moduleName.value = '工单'
     placeholder.value = true
     return
   }
-  const url = { overview: '/home', user: '/account', shop: '/shop' }[tab]
+  const url = { overview: '/home', server: '/services', user: '/account', shop: '/shop' }[tab]
   if (path.value !== url) {
     history.pushState(null, '', url)
     show(url)
@@ -73,7 +76,8 @@ watchEffect(() => {
   if (!session.value) return
   const title: Record<string, string> = {
     '/login': '登录', '/register': '注册', '/recover': '找回密码',
-    '/admin/ledger': '账本与对账', '/admin/products': '商品管理', '/shop': '商城', '/wallet': '我的钱包', '/orders': '我的订单', '/admin/orders': '订单管理',
+    '/admin/ledger': '账本与对账', '/admin/products': '商品管理', '/admin/upstreams': '上游账号管理', '/admin/services': '实例与上游处置',
+    '/shop': '商城', '/wallet': '我的钱包', '/orders': '我的订单', '/services': '我的服务器', '/admin/orders': '订单管理',
     '/home': '站点概览', '/account': '个人中心', '/admin': '管理后台',
   }
   document.title = title[path.value] + ' · ' + session.value.site
@@ -105,7 +109,7 @@ onMounted(load)
 </script>
 
 <template>
-  <main class="account stack" :class="{ narrow: !session?.account.id, backoffice: admin && !!session?.account.id, wide: admin || active === 'shop' }">
+  <main class="account stack" :class="{ narrow: !session?.account.id, backoffice: admin && !!session?.account.id, wide: admin || active === 'shop' || active === 'server' }">
     <Card v-if="!session">
       <LoadState v-if="!error" state="loading" />
       <PillButton v-else icon="refresh" @click="load">重新加载</PillButton>
@@ -115,12 +119,17 @@ onMounted(load)
       <nav class="row spread" aria-label="账号导航">
         <div class="row">
           <a href="/home" :aria-current="path === '/home' ? 'page' : undefined">概览</a>
-          <a href="/account" :aria-current="path === '/account' ? 'page' : undefined">个人中心</a>
+          <a href="/services" :aria-current="path === '/services' ? 'page' : undefined">我的服务器</a>
           <a href="/shop" :aria-current="path === '/shop' ? 'page' : undefined">商城</a>
           <a href="/wallet" :aria-current="path === '/wallet' ? 'page' : undefined">我的钱包</a>
           <a href="/orders" :aria-current="path === '/orders' ? 'page' : undefined">我的订单</a>
+          <a href="/account" :aria-current="path === '/account' ? 'page' : undefined">个人中心</a>
           <a v-if="session.account.permissions.includes('catalog.manage')" href="/admin/products"
             :aria-current="path === '/admin/products' ? 'page' : undefined">商品管理</a>
+          <a v-if="session.account.permissions.includes('catalog.manage')" href="/admin/upstreams"
+            :aria-current="path === '/admin/upstreams' ? 'page' : undefined">上游账号</a>
+          <a v-if="session.account.permissions.includes('delivery.read') || session.account.permissions.includes('refund.review')" href="/admin/services"
+            :aria-current="path === '/admin/services' ? 'page' : undefined">实例与处置</a>
           <a v-if="session.account.permissions.includes('order.summary')" href="/admin/orders"
             :aria-current="path === '/admin/orders' ? 'page' : undefined">订单管理</a>
           <a v-if="session.account.permissions.includes('ledger.reconcile')" href="/admin/ledger"
@@ -133,6 +142,9 @@ onMounted(load)
       <div class="workspace stack">
         <Ledger v-if="path === '/admin/ledger'" />
         <Products v-if="path === '/admin/products'" />
+        <Upstreams v-if="path === '/admin/upstreams'" />
+        <AdminServices v-if="path === '/admin/services'" />
+        <PortalServices v-if="path === '/services'" />
         <Wallet v-if="path === '/wallet'" />
         <Shop v-if="path === '/shop'" />
         <Orders v-if="path === '/orders' || path === '/admin/orders'" :admin="admin" />
@@ -157,9 +169,10 @@ onMounted(load)
             <div class="row">
               <StatusBadge status="normal" label="已安装" />
               <StatusBadge status="unpaid" label="支付未配置" />
-              <StatusBadge status="unpaid" label="上游未配置" />
+              <StatusBadge :status="session.upstreamConfigured ? 'normal' : 'unpaid'"
+                :label="session.upstreamConfigured ? '上游已配置' : '上游未配置'" />
             </div>
-            <p class="secondary">尚未接入外部收款或交付服务。</p>
+            <p class="secondary">{{ session.upstreamConfigured ? '已启用上游适配器，可在实例管理中查看交付与同步状态。' : '尚未接入外部收款或交付服务。' }}</p>
           </Card>
           <Card :entrance="2">
             <template #title><Icon name="user" module />账号安全</template>
