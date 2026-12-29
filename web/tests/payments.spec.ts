@@ -180,7 +180,8 @@ test('demo · channel setup, external top-up, checkout callbacks, duplicate susp
     await dlg.getByLabel('充值金额（CNY）', { exact: true }).fill('120')
     await btn('前往收银台充值').click()
     await expect(page).toHaveURL(/\/checkout\/demo\/PA/)
-    await expect(page.getByRole('heading', { name: '演示收银台' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '演示收银台', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '收银渠道 · 演示收银台', level: 2 })).toBeVisible()
     await checkLayout(page)
 
     await btn('模拟支付成功（发送验签回调）').click()
