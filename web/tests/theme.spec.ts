@@ -1,0 +1,137 @@
+import { test, expect } from '@playwright/test'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { formatAmount } from '../src/ui/format'
+
+const validator = '/src/themes/validate.ts'
+type Validator = typeof import('../src/themes/validate')
+
+test('missing, zero and grouped amounts stay distinct', () => {
+  expect([null, undefined, NaN, 0, 12345.6].map(formatAmount)).toEqual(['—', '—', '—', '0.00', '12,345.60'])
+})
+
+test('color guard rejects equivalent paints, channels, aliases and SVG', async ({ page }) => {
+  await page.goto('/')
+  const examples = [
+    '#FF514B', '#ff514b00', 'rgb(255, 81, 75)', 'rgba(255,81,75,.1)',
+    'rgb(100% 31.7647% 29.41176% / 0%)', 'hsl(2 100% 64.705882%)',
+    'hsla(362deg, 100%, 64.706%, 0.2)', 'color(srgb 1 .317647 .294118)',
+    'rgb(calc(200 + 55) 81 75)', 'linear-gradient(black, var(--missing, #ff514b))',
+    '<path stroke="&#35;fF514B"/>', '<svg fill="rgba(255 81 75 / 0)"/>',
+    '--a: 255 81 75; --b: var(--a); fill: rgb(var(--b) / 25%)',
+  ]
+  const misses = await page.evaluate(async ({ validator, examples }) => {
+    const { forbiddenColors }: Validator = await import(validator)
+    return examples.filter(value => !forbiddenColors(value).length)
+  }, { validator, examples })
+  expect(misses).toEqual([])
+  const result = await page.evaluate(async url => {
+    const { forbiddenColors }: Validator = await import(url)
+    return forbiddenColors('stroke:var(--chart)', {
+      channels: '255,81,75', alias: 'var(--channels)', chart: 'rgba(var(--alias), 0)',
+    })
+  }, validator)
+  expect(result).toContain('var(--chart)')
+})
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(scheme + ' has zero forbidden paints across all sources', async ({ page }) => {
+    const paths = ['index.html', ...['src', 'public'].filter(dir => existsSync(dir)).flatMap(dir =>
+      readdirSync(dir, { recursive: true, encoding: 'utf8' })
+        .filter(file => /\.(css|svg|vue|[jt]sx?|json|html)$/i.test(file)).map(file => dir + '/' + file))]
+    const sources = paths.map(path => ({ path, source: readFileSync(path, 'utf8') }))
+    await page.emulateMedia({ colorScheme: scheme })
+    await page.goto('/')
+    const hits = await page.evaluate(async ({ sources, validator }) => {
+      const { forbiddenColors }: Validator = await import(validator)
+      return sources.flatMap(({ path, source }) => forbiddenColors(source).map(paint => ({ path, paint })))
+    }, { sources, validator })
+    expect(hits).toEqual([])
+  })
+
+  test(scheme + ' palette and composited text, graphics and focus contrast', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme })
+    await page.goto('/')
+    const tokens = `background surface surface-subtle well border divider brand-primary brand-secondary
+      brand-hover brand-soft brand-navy paper brand-navy-border text-primary text-secondary text-muted
+      text-placeholder text-inverse text-disabled success success-soft warning warning-soft danger
+      danger-soft info info-soft neutral neutral-soft disabled disabled-soft scrim ripple chart-bar
+      chart-paper chart-selected chart-grid chart-label heading primary on-primary on-danger on-paper
+      paper-secondary focus link segment field-edge nav-idle nav-label nav-active beam-start beam-mid
+      beam-end shimmer shadow`.split(/\s+/)
+    const colors = await page.evaluate(async ({ validator, tokens }) => {
+      const { colorReader }: Validator = await import(validator)
+      const reader = colorReader()
+      const styles = getComputedStyle(document.documentElement)
+      const palette = Object.fromEntries(tokens.map(key => [key, reader.read(styles.getPropertyValue('--' + key))]))
+      reader.dispose()
+      return palette
+    }, { validator, tokens })
+    expect(colors).toHaveProperty('on-primary', colors[scheme === 'dark' ? 'background' : 'text-inverse'])
+    expect(colors['on-danger']).toEqual(colors['on-primary'])
+
+    function luminance(layers: string[]) {
+      const rgb = layers.reduce((under, key) => {
+        const { red, green, blue, alpha } = colors[key]
+        return [red, green, blue].map((v, i) => (v / 255) * alpha + under[i] * (1 - alpha))
+      }, [0, 0, 0])
+      const [r, g, b] = rgb.map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4)
+      return .2126 * r + .7152 * g + .0722 * b
+    }
+    function contrast(ink: string, layers: string[], min = 4.5) {
+      const a = luminance([...layers, ink])
+      const b = luminance(layers)
+      expect.soft((Math.max(a, b) + .05) / (Math.min(a, b) + .05),
+        ink + ' on ' + layers.join(' + ')).toBeGreaterThanOrEqual(min)
+    }
+
+    for (const background of ['background', 'surface', 'well']) {
+      for (const ink of ['text-primary', 'text-secondary', 'heading', 'link', 'danger']) contrast(ink, [background])
+      for (const ink of ['focus', 'brand-primary', 'field-edge']) contrast(ink, [background], 3)
+    }
+    for (const status of ['success', 'warning', 'danger', 'info', 'neutral']) {
+      contrast(status, ['surface', status + '-soft'])
+    }
+    contrast('on-primary', ['primary'])
+    contrast('on-primary', ['segment'])
+    contrast('on-danger', ['danger'])
+    contrast('on-paper', ['paper'])
+    contrast('paper-secondary', ['paper'])
+    contrast('nav-label', ['surface'])
+    contrast('nav-idle', ['surface'], 3)
+    contrast('nav-active', ['surface', 'beam-mid'])
+    contrast('brand-primary', ['surface', 'beam-mid'], 3)
+  })
+}
+
+test('type scales with the root, geometry and motion tokens stay stable', async ({ page }) => {
+  await page.goto('/')
+  const roles = {
+    display: [32, 36, 500], 'page-title': [25, 28, 500], 'app-bar-title': [22, 29, 600],
+    'section-title': [16, 22, 600], body: [14, 20, 400], 'body-strong': [14, 20, 600],
+    'body-small': [13, 18, 400], label: [13, 18, 500], caption: [12, 16, 400],
+    'tab-label': [12, 14, 500], button: [14, 20, 600], code: [12, 17, 400],
+    kpi: [24, 30, 500], value: [18, 24, 600],
+  }
+  for (const factor of [1, 2]) {
+    const actual = await page.evaluate(({ factor, keys }) => {
+      document.documentElement.style.fontSize = 100 * factor + '%'
+      const el = document.body.appendChild(document.createElement('span'))
+      return keys.map(key => {
+        el.style.font = 'var(--' + key + ')'
+        const style = getComputedStyle(el)
+        return [parseFloat(style.fontSize) / factor, parseFloat(style.lineHeight) / factor, +style.fontWeight]
+      })
+    }, { factor, keys: Object.keys(roles) })
+    expect(actual).toEqual(Object.values(roles))
+  }
+  const values = await page.evaluate(() => {
+    const css = getComputedStyle(document.documentElement)
+    const read = (keys: string, prefix = '') => keys.split(' ').map(key => parseFloat(css.getPropertyValue('--' + prefix + key)))
+    return [
+      read('none xxs xs sm md lg xl xxl xxxl huge', 'space-'),
+      read('none small control card sheet pill', 'radius-'),
+      read('fast normal toggle slow page expand chart-duration selection'),
+    ]
+  })
+  expect(values).toEqual([[0, 2, 4, 8, 12, 16, 20, 24, 32, 40], [0, 4, 18, 26, 30, 999], [100, 180, 210, 240, 270, 340, 490, 160]])
+})
