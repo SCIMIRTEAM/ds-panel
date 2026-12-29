@@ -7,7 +7,9 @@ import (
 	"time"
 )
 
-func TestUpgradeFrom001(t *testing.T) {
+func TestUpgradeFrom001(t *testing.T) { testUpgrade(t, 1) }
+func TestUpgradeFrom002(t *testing.T) { testUpgrade(t, 2) }
+func testUpgrade(t *testing.T, version int) {
 	pg, f, _, _, _ := reviewed(t)
 	s := f.Gate.Store
 	r, err := s.load()
@@ -21,7 +23,15 @@ func TestUpgradeFrom001(t *testing.T) {
 	d := f.draft
 	c := runtimeConfig{Marker{r.SiteID, newUUID(), d.identity, time.Now().UTC().Truncate(time.Microsecond)}, d.db.runtime, d.review.Settings, r.ClaimID}
 	ctx := t.Context()
-	if _, err := d.db.validated(ctx, func(tx *sql.Tx, _ string) error { return migrateInitial(ctx, tx, c, d.admin, d.review.RequestID) }); err != nil {
+	if _, err := d.db.validated(ctx, func(tx *sql.Tx, _ string) error {
+		if err := migrateInitial(ctx, tx, c, d.admin, d.review.RequestID); err != nil {
+			return err
+		}
+		if version == 2 {
+			return applyIdentity(ctx, tx, c.Connection.User)
+		}
+		return nil
+	}); err != nil {
 		t.Fatal("initial schema failed")
 	}
 	b, err := seal(key, c)
@@ -43,14 +53,14 @@ func TestUpgradeFrom001(t *testing.T) {
 		}
 	}
 	run, err := dep.Current(ctx)
-	if err != nil || run == nil {
+	if err != nil || run == nil || schemaVersion(ctx, run.DB) != 3 {
 		t.Fatal("upgrade unavailable")
 	}
 	var count int
 	if pg.DB.QueryRow("SELECT count(*) FROM panel.users").Scan(&count) != nil || count != 1 {
 		t.Fatal("existing account changed")
 	}
-	if _, err := pg.DB.Exec("UPDATE panel.schema_migrations SET checksum='' WHERE version=2"); err != nil {
+	if _, err := pg.DB.Exec("UPDATE panel.schema_migrations SET checksum='' WHERE version=$1", version+1); err != nil {
 		t.Fatal(err)
 	}
 	if s.Upgrade(ctx, pg.Migration, file) == nil {

@@ -34,21 +34,41 @@ func applyIdentity(ctx context.Context, tx *sql.Tx, user string) error {
 	return err
 }
 
+func applyCatalog(ctx context.Context, tx *sql.Tx, user string) error {
+	role := pq.QuoteIdentifier(user)
+	for _, stmt := range []string{
+		migrations.Catalog,
+		"REVOKE ALL ON products,product_prices,upstream_accounts,product_mappings,quotes,orders,order_items,idempotency_keys,payment_channels FROM PUBLIC, " + role,
+		"GRANT SELECT,INSERT ON products,product_prices,upstream_accounts,product_mappings,quotes,orders,order_items,idempotency_keys TO " + role,
+		"GRANT UPDATE(sku,name,status,options_schema,purchase_limit,version) ON products TO " + role,
+		"GRANT UPDATE(name,status,version) ON upstream_accounts TO " + role,
+		"GRANT UPDATE(pay_state,delivery_state,version) ON orders TO " + role,
+		"GRANT SELECT(status) ON payment_channels TO " + role,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version,checksum) VALUES(3,$1)", digest([]byte(migrations.Catalog)))
+	return err
+}
+
+const latestSchema = 3
+
 func schemaVersion(ctx context.Context, q queryer) int {
 	var count int
-	var first, second string
-	err := q.QueryRowContext(ctx, `SELECT count(*),coalesce(max(checksum) FILTER(WHERE version=1),''),
- coalesce(max(checksum) FILTER(WHERE version=2),'') FROM schema_migrations`).Scan(&count, &first, &second)
-	if err != nil || first != digest([]byte(migrations.Initial)) {
+	var checksums pq.StringArray
+	err := q.QueryRowContext(ctx, "SELECT count(*),array_agg(checksum ORDER BY version) FROM schema_migrations HAVING min(version)=1 AND max(version)=count(*)").Scan(&count, &checksums)
+	if err != nil || count > latestSchema || len(checksums) != count {
 		return 0
 	}
-	if count == 1 {
-		return 1
+	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog}
+	for i, sum := range checksums {
+		if sum != digest([]byte(sources[i])) {
+			return 0
+		}
 	}
-	if count == 2 && second == digest([]byte(migrations.Identity)) {
-		return 2
-	}
-	return 0
+	return count
 }
 
 // Upgrade only uses the sealed, verified runtime target. The operator supplies
@@ -104,13 +124,18 @@ func (s Store) Upgrade(ctx context.Context, user, file string) error {
 			return ErrUpgrade
 		}
 		switch schemaVersion(ctx, tx) {
-		case 2:
+		case latestSchema:
 			return nil
 		case 1:
 			if applyIdentity(ctx, tx, c.Connection.User) != nil {
 				return ErrUpgrade
 			}
-			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','002','success',gen_random_uuid())`); err != nil {
+			fallthrough
+		case 2:
+			if applyCatalog(ctx, tx, c.Connection.User) != nil {
+				return ErrUpgrade
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','003','success',gen_random_uuid())`); err != nil {
 				return ErrUpgrade
 			}
 		default:

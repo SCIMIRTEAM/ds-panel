@@ -191,7 +191,7 @@ func (d *Deployment) Current(ctx context.Context) (*Runtime, error) {
 		}
 		d.fingerprint = fingerprint
 	}
-	if fingerprint != d.fingerprint || !c.matches(ctx, d.run) || schemaVersion(ctx, d.run) != 2 {
+	if fingerprint != d.fingerprint || !c.matches(ctx, d.run) || schemaVersion(ctx, d.run) != latestSchema {
 		return nil, ErrMaintenance
 	}
 	return &Runtime{DB: d.run.DB, Settings: c.Settings, Vault: Vault{s, c.Marker.SiteID}}, nil

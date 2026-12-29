@@ -26,7 +26,10 @@ func migrate(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requ
 	if err := migrateInitial(ctx, tx, c, admin, requestID); err != nil {
 		return err
 	}
-	return applyIdentity(ctx, tx, c.Connection.User)
+	if err := applyIdentity(ctx, tx, c.Connection.User); err != nil {
+		return err
+	}
+	return applyCatalog(ctx, tx, c.Connection.User)
 }
 
 func migrateInitial(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requestID string) error {

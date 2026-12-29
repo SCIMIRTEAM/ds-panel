@@ -8,3 +8,6 @@ var Initial string
 
 //go:embed 002_identity.sql
 var Identity string
+
+//go:embed 003_catalog.sql
+var Catalog string
