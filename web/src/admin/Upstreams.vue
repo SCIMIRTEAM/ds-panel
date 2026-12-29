@@ -258,7 +258,7 @@ onMounted(load)
   <Card :entrance="0">
     <template #title><Icon name="monitor" module />环境与受限出站边界</template>
     <template #action>
-      <StatusBadge :status="mockAllowed ? 'checking' : 'terminated'" :label="mockAllowed ? '演示环境 · 允许 Mock/本地端点' : '正式环境 · 仅授权 HTTPS'" />
+      <StatusBadge :status="mockAllowed ? 'checking' : 'terminated'" :label="mockAllowed ? '演示环境 · 允许 Mock' : '正式环境 · 禁止 Mock'" />
     </template>
     <p v-if="mockAllowed" class="secondary">
       当前站点为隔离演示环境，支持无网络 Mock 适配器与通用 REST 适配器（可登记受控本地回环测试端点），禁止访问内网或云元数据地址并禁用重定向。

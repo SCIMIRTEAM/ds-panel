@@ -141,7 +141,8 @@ test('production · blocks local endpoints and SSRF targets across light and dar
     await page.emulateMedia({ colorScheme: 'light' })
     const { password } = await app.install(page)
     await page.getByRole('link', { name: '上游账号' }).click()
-    await expect(page.getByText('正式环境 · 仅授权 HTTPS')).toBeVisible()
+    await expect(page.getByText('正式环境 · 禁止 Mock')).toBeVisible()
+    await expect(page.getByRole('alert')).toContainText('公网 HTTPS 端点')
     await checkLayout(page)
 
     await page.getByRole('button', { name: '新增出站端点' }).click()
