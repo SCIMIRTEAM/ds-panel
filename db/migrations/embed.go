@@ -23,3 +23,6 @@ var Plugins string
 
 //go:embed 007_payments.sql
 var Payments string
+
+//go:embed 008_generic_rest.sql
+var GenericRest string

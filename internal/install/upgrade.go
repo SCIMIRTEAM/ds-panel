@@ -134,7 +134,22 @@ func applyPayments(ctx context.Context, tx *sql.Tx, user string) error {
 	return err
 }
 
-const latestSchema = 7
+func applyGenericRest(ctx context.Context, tx *sql.Tx, user string) error {
+	role := pq.QuoteIdentifier(user)
+	for _, stmt := range []string{
+		migrations.GenericRest,
+		"GRANT UPDATE(endpoint_id,secret_ref,secret_rotated_at) ON upstream_accounts TO " + role,
+		"GRANT UPDATE(allow_local,updated_at) ON authorized_endpoints TO " + role,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version,checksum) VALUES(8,$1)", digest([]byte(migrations.GenericRest)))
+	return err
+}
+
+const latestSchema = 8
 
 func schemaVersion(ctx context.Context, q queryer) int {
 	var count int
@@ -143,7 +158,7 @@ func schemaVersion(ctx context.Context, q queryer) int {
 	if err != nil || count > latestSchema || len(checksums) != count {
 		return 0
 	}
-	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream, migrations.Plugins, migrations.Payments}
+	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream, migrations.Plugins, migrations.Payments, migrations.GenericRest}
 	for i, sum := range checksums {
 		if sum != digest([]byte(sources[i])) {
 			return 0
@@ -236,7 +251,12 @@ func (s Store) Upgrade(ctx context.Context, user, file string) error {
 			if applyPayments(ctx, tx, c.Connection.User) != nil {
 				return ErrUpgrade
 			}
-			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','007','success',gen_random_uuid())`); err != nil {
+			fallthrough
+		case 7:
+			if applyGenericRest(ctx, tx, c.Connection.User) != nil {
+				return ErrUpgrade
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','008','success',gen_random_uuid())`); err != nil {
 				return ErrUpgrade
 			}
 		default:

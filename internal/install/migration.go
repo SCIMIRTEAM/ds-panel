@@ -41,7 +41,10 @@ func migrate(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requ
 	if err := applyPlugins(ctx, tx, c.Connection.User); err != nil {
 		return err
 	}
-	return applyPayments(ctx, tx, c.Connection.User)
+	if err := applyPayments(ctx, tx, c.Connection.User); err != nil {
+		return err
+	}
+	return applyGenericRest(ctx, tx, c.Connection.User)
 }
 
 func migrateInitial(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requestID string) error {

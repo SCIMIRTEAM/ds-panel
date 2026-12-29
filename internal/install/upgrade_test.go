@@ -13,6 +13,7 @@ func TestUpgradeFrom003(t *testing.T) { testUpgrade(t, 3) }
 func TestUpgradeFrom004(t *testing.T) { testUpgrade(t, 4) }
 func TestUpgradeFrom005(t *testing.T) { testUpgrade(t, 5) }
 func TestUpgradeFrom006(t *testing.T) { testUpgrade(t, 6) }
+func TestUpgradeFrom007(t *testing.T) { testUpgrade(t, 7) }
 func testUpgrade(t *testing.T, version int) {
 	pg, f, _, _, _ := reviewed(t)
 	s := f.Gate.Store
@@ -54,8 +55,13 @@ func testUpgrade(t *testing.T, version int) {
 				return err
 			}
 		}
-		if version == 6 {
+		if version >= 6 {
 			if err := applyPlugins(ctx, tx, c.Connection.User); err != nil {
+				return err
+			}
+		}
+		if version == 7 {
+			if err := applyPayments(ctx, tx, c.Connection.User); err != nil {
 				return err
 			}
 		}
@@ -82,7 +88,7 @@ func testUpgrade(t *testing.T, version int) {
 		}
 	}
 	run, err := dep.Current(ctx)
-	if err != nil || run == nil || schemaVersion(ctx, run.DB) != 7 {
+	if err != nil || run == nil || schemaVersion(ctx, run.DB) != 8 {
 		t.Fatal("upgrade unavailable")
 	}
 	var count int
