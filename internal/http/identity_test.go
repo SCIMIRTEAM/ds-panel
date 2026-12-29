@@ -97,6 +97,11 @@ func installedMode(t *testing.T, mode string) (*browser, *sql.DB) {
 	return configuredSite(t, mode, false)
 }
 func configuredSite(t *testing.T, mode string, demoTopUp bool) (*browser, *sql.DB) {
+	b, db, _ := configuredSiteWithVault(t, mode, demoTopUp)
+	return b, db
+}
+
+func configuredSiteWithVault(t *testing.T, mode string, demoTopUp bool) (*browser, *sql.DB, install.Vault) {
 	t.Helper()
 	dsn := os.Getenv("DS_TEST_PG_DSN")
 	if dsn == "" {
@@ -141,7 +146,13 @@ func configuredSite(t *testing.T, mode string, demoTopUp bool) (*browser, *sql.D
 	b.do("admin/registration", data{"enabled": true}, 403)
 	b.fresh()
 	b.do("admin/registration", data{"enabled": true}, 200)
-	return b, pg.DB
+	dep := &install.Deployment{Store: c.Gate.Store, Origin: origin}
+	t.Cleanup(dep.Close)
+	run, err := dep.Current(t.Context())
+	if err != nil || run == nil {
+		t.Fatalf("fixture runtime vault: %v", err)
+	}
+	return b, pg.DB, run.Vault
 }
 
 func TestIdentityBoundaries(t *testing.T) {
