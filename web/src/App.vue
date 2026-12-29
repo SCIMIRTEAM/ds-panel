@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref } from 'vue'
+import InstallWizard from './install/InstallWizard.vue'
 import Overview from './demo/Overview.vue'
 import FormDemo from './demo/FormDemo.vue'
 import ControlDemo from './demo/ControlDemo.vue'
@@ -16,6 +17,7 @@ import StatusBadge from './ui/StatusBadge.vue'
 import SpotlightNav, { tabs, type Tab } from './ui/SpotlightNav.vue'
 import Wordmark from './ui/Wordmark.vue'
 
+const installing = ['/install', '/install/'].includes(location.pathname)
 const tab = ref<Tab>('overview')
 const title = computed(() => tabs.find(item => item.key === tab.value)!.label)
 const scroll = new Map<Tab, number>()
@@ -54,11 +56,12 @@ function showTickets() {
     <header class="app-bar">
       <div class="identity row">
         <Wordmark />
-        <span>视觉基线</span>
+        <span>{{ installing ? '站点安装' : '视觉基线' }}</span>
       </div>
       <Segments v-model="mode" class="themes" label="外观模式" :options="modes" />
     </header>
-    <main class="stack">
+    <InstallWizard v-if="installing" />
+    <main v-else class="stack">
       <div class="page-heading row">
         <h1 aria-live="polite">{{ title }}</h1>
         <button class="settings row" type="button" aria-haspopup="dialog" @click="settings = true">
@@ -114,9 +117,9 @@ function showTickets() {
       </Card>
     </main>
   </div>
-  <SpotlightNav :model-value="tab" :unread="counts[count]" @update:model-value="navigate" />
+  <SpotlightNav v-if="!installing" :model-value="tab" :unread="counts[count]" @update:model-value="navigate" />
 
-  <Sheet v-model="settings" title="演示设置">
+  <Sheet v-if="!installing" v-model="settings" title="演示设置">
     <p class="secondary">概览使用本地示例数据。切换显示状态不会发起请求。</p>
     <h3>概览数据</h3>
     <Segments v-model="data" label="概览数据" :options="[

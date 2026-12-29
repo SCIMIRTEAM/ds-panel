@@ -1,0 +1,172 @@
+<script setup lang="ts">
+import { nextTick, onMounted, ref } from 'vue'
+import Card from '../ui/Card.vue'
+import Field from '../ui/Field.vue'
+import Icon from '../ui/Icon.vue'
+import LoadState from '../ui/LoadState.vue'
+import PillButton from '../ui/PillButton.vue'
+import CheckList from './CheckList.vue'
+import * as api from './api'
+
+const phase = ref<api.Status['phase'] | 'waiting' | 'error'>('waiting')
+const code = ref('')
+const message = ref('')
+const busy = ref(false)
+const checks = ref<api.Check[]>([])
+const field = ref<InstanceType<typeof Field>>()
+const title = ref<HTMLElement>()
+let csrf = ''
+
+const unavailable = {
+  closed: ['安装入口未开启', '首次安装需由本机操作者确认数据目录为空，再执行 ds-panel init。'],
+  consumed: ['安装码已使用', '当前浏览器没有有效安装会话。请由本机操作者执行 ds-panel reissue-code，然后刷新状态。'],
+  expired: ['安装码已过期', '请由本机操作者检查系统时间并执行 ds-panel reissue-code，然后刷新状态。'],
+  error: ['无法读取引导状态', '请检查服务是否已启动，并通过本机回环地址或可信 HTTPS 入口访问。'],
+}
+
+async function runChecks() {
+  if (!csrf || busy.value) return
+  busy.value = true
+  message.value = ''
+  try {
+    checks.value = (await api.inspect(csrf)).checks
+  } catch (err) {
+    if (err instanceof api.InstallError && err.message === 'session_required') {
+      csrf = ''
+      checks.value = []
+      phase.value = 'consumed'
+    } else {
+      message.value = '环境检测未完成，请检查服务连接后重试。'
+    }
+  } finally {
+    busy.value = false
+  }
+}
+
+async function update(submit = false) {
+  const value = code.value.trim()
+  if (busy.value || (submit && (!value || phase.value !== 'ready'))) return
+  code.value = message.value = ''
+  busy.value = true
+  try {
+    const state = await (submit ? api.claim(value) : api.status())
+    phase.value = state.phase
+    if (state.phase === 'checking') csrf = state.csrf
+  } catch (err) {
+    if (!submit) {
+      phase.value = 'error'
+    } else if (err instanceof api.InstallError) {
+      switch (err.message) {
+        case 'backoff': message.value = '尝试过于频繁，请稍后再试。'; break
+        case 'state_read_only': message.value = '无法写入引导状态。请恢复数据卷和 state 目录的写权限后刷新状态。'; break
+        case 'invalid_code': message.value = '安装码无效、已使用或已过期。请核对安装码，必要时在本机重新签发。'; break
+        default: message.value = '验证失败，请检查访问地址并重试。'
+      }
+    } else {
+      message.value = '未收到验证结果，请刷新状态确认是否已领取。'
+    }
+  } finally {
+    busy.value = false
+  }
+  await nextTick()
+  if (message.value) field.value?.focus()
+  else if (submit) title.value?.focus()
+  if (phase.value === 'checking') await runChecks()
+}
+
+onMounted(() => {
+  document.title = '安装向导 · DS-Panel'
+  update()
+})
+</script>
+
+<template>
+  <main class="wizard stack">
+    <div class="heading row">
+      <h1 ref="title" tabindex="-1">安装向导</h1>
+      <span class="step secondary">{{ phase === 'checking' ? '02' : '01' }} / 02</span>
+    </div>
+    <ol aria-label="安装进度">
+      <li :aria-current="phase === 'checking' ? undefined : 'step'">验证安装码</li>
+      <li :aria-current="phase === 'checking' ? 'step' : undefined">环境检测</li>
+    </ol>
+
+    <Card v-if="phase === 'waiting'"><LoadState state="loading" /></Card>
+    <template v-else-if="phase === 'ready'">
+      <Card paper class="intro">
+        <div class="stack">
+          <h2>领取安装权</h2>
+          <p>在服务主机的终端获取一次性安装码。安装码自签发起 15 分钟内有效。</p>
+        </div>
+        <svg aria-hidden="true" viewBox="0 0 120 88" width="120" fill="none" stroke="var(--chart-selected)"
+          stroke-width="3.2" stroke-dasharray="0.01 6" stroke-linecap="round">
+          <circle cx="38" cy="44" r="30" />
+          <circle cx="38" cy="44" r="24" />
+          <circle cx="32" cy="44" r="9.5" />
+          <path d="M68 38h42v12H98v12H86V50H68M68 44h42" />
+        </svg>
+      </Card>
+      <Card>
+        <form method="post" class="stack" @submit.prevent="update(true)">
+          <Field ref="field" v-model="code" type="password" label="一次性安装码" autocomplete="off"
+            :readonly="busy" :error="message" placeholder="粘贴终端显示的安装码" required
+            spellcheck="false" autocapitalize="off" @input="message = ''" />
+          <PillButton type="submit" size="large" icon="arrow" :loading="busy" :disabled="!code.trim()">
+            验证并检测环境
+          </PillButton>
+        </form>
+      </Card>
+      <div class="help row secondary">
+        <span>安装码过期时，在本机执行 <code>ds-panel reissue-code</code>。</span>
+        <PillButton variant="ghost" size="small" :disabled="busy" @click="update()">刷新状态</PillButton>
+      </div>
+    </template>
+    <template v-else-if="phase === 'checking'">
+      <div class="heading row">
+        <p class="secondary">仅检测当前环境，不写入业务数据。</p>
+        <PillButton icon="refresh" :loading="busy" @click="runChecks">重新检测</PillButton>
+      </div>
+      <p v-if="message" class="error" role="alert">{{ message }}</p>
+      <Card v-if="busy && !checks.length"><LoadState state="loading" /></Card>
+      <CheckList v-if="checks.length" :checks="checks" :aria-busy="busy" />
+    </template>
+    <Card v-else>
+      <template #title><Icon name="alert" module />{{ unavailable[phase][0] }}</template>
+      <p class="secondary">{{ unavailable[phase][1] }}</p>
+      <PillButton icon="refresh" :loading="busy" @click="update()">刷新状态</PillButton>
+    </Card>
+  </main>
+</template>
+
+<style scoped>
+.wizard { width: min(100%, 640px); margin: clamp(16px, 5vh, 64px) auto 0 }
+.heading, .help { justify-content: space-between }
+.step { font: var(--code) }
+ol {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-sm);
+  padding: 0;
+  list-style: none;
+  margin: var(--space-sm) 0 var(--space-md);
+}
+li {
+  font: var(--label);
+  color: var(--text-secondary);
+  display: grid;
+  gap: var(--space-sm);
+}
+li::before { content: ""; height: 4px; background: var(--border); border-radius: var(--radius-pill) }
+li[aria-current] { color: var(--link); font-weight: 600 }
+li[aria-current]::before { background: var(--brand-primary) }
+.intro { grid-template-columns: minmax(0, 1fr) auto; align-items: center }
+.intro h2 { font: var(--app-bar-title) }
+.intro p { color: var(--paper-secondary); max-width: 26em }
+.help { font: var(--body-small) }
+code { font: var(--code) }
+.error { color: var(--danger) }
+@media (max-width: 520px) {
+  .intro { grid-template-columns: minmax(0, 1fr) }
+  .intro svg { display: none }
+}
+</style>

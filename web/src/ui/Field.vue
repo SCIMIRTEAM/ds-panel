@@ -25,7 +25,7 @@ defineExpose({ focus: () => control.value?.focus() })
         :type="type === 'password' && !revealed ? 'password' : 'text'"
         :aria-invalid="!!error" :aria-describedby="error ? id + '-error' : undefined" />
       <button v-if="type === 'password'" type="button" class="icon-action"
-        :aria-label="revealed ? '隐藏密码' : '显示密码'" :aria-controls="id"
+        :aria-label="(revealed ? '隐藏' : '显示') + label" :aria-controls="id"
         @click="revealed = !revealed">
         <Icon :name="revealed ? 'eyeOff' : 'eye'" />
       </button>
