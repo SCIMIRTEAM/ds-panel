@@ -277,6 +277,14 @@ for (const source of ['bundled', 'external']) {
         for (const text of ['已安装', '支付未配置', '上游未配置', '绑定多因素认证', external ? '正式环境' : '演示环境']) {
           await expect(page.getByText(text).first()).toBeVisible()
         }
+        const preference = external ? 'dark' : 'light'
+        const saved = page.waitForResponse('**/api/v1/auth/theme')
+        await field(external ? '深色' : '浅色').check()
+        expect((await saved).status()).toBe(204)
+        await page.reload()
+        await expect(page.locator('html')).toHaveAttribute('data-account-mode', preference)
+        await expect(page.locator('html')).toHaveAttribute('data-theme', preference)
+        await expect(button('退出登录')).toBeVisible()
         await checkView()
         for (const value of [password, code, readFileSync(db.DS_DB_RUNTIME_PASSWORD_FILE, 'utf8')]) {
           expect(await app.leaked(value)).toBe(false)
@@ -284,6 +292,7 @@ for (const source of ['bundled', 'external']) {
         expect(await page.evaluate(async () => (await fetch('/api/v1/auth/logout', { method: 'POST' })).status)).toBe(403)
         await button('退出登录').click()
         await expect(page).toHaveURL(app.origin + '/login')
+        await expect(page.locator('html')).toHaveAttribute('data-mode', 'system')
         await page.goto(app.origin + '/home')
         await expect(page).toHaveURL(app.origin + '/login')
         rmSync(join(app.cwd, 'data', 'state', 'install.lock'))

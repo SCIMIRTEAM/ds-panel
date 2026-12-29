@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -50,7 +51,7 @@ func (a *auth) csrf(token string) string {
 func setAuth(w http.ResponseWriter, token string, age int) {
 	http.SetCookie(w, &http.Cookie{Name: authCookie, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: age, Value: token})
 }
-func (a *auth) serve(w http.ResponseWriter, r *http.Request, run *install.Runtime, index http.HandlerFunc) {
+func (a *auth) serve(w http.ResponseWriter, r *http.Request, run *install.Runtime, index []byte) {
 	ctx := r.Context()
 	token := ""
 	if cookies := r.CookiesNamed(authCookie); len(cookies) == 1 && len(cookies[0].Value) == 43 {
@@ -59,31 +60,49 @@ func (a *auth) serve(w http.ResponseWriter, r *http.Request, run *install.Runtim
 	path := r.URL.Path
 	switch {
 	case r.Method == "GET" && (path == "/" || path == "/login" || path == "/home" || path == authPrefix+"session"):
-		email, err := identity.Session(ctx, run.DB, token)
+		account, err := identity.Session(ctx, run.DB, token)
 		if err != nil {
 			reject(w, 503, "DS-I301")
 			return
 		}
 		if path == authPrefix+"session" {
-			if email == "" {
+			if account.Email == "" {
 				token = identity.Token()
 				setAuth(w, token, 900)
 			}
-			respond(w, 200, map[string]string{"email": email, "site": run.Settings.Name, "mode": run.Settings.Mode, "csrf": a.csrf(token)})
+			respond(w, 200, map[string]string{"email": account.Email, "site": run.Settings.Name, "mode": run.Settings.Mode, "csrf": a.csrf(token)})
 			return
 		}
 		target := "/login"
-		if email != "" {
+		if account.Email != "" {
 			target = "/home"
 		}
 		if path != target {
 			http.Redirect(w, r, target, http.StatusSeeOther)
 			return
 		}
-		index(w, r)
-	case r.Method == "POST" && (path == authPrefix+"login" || path == authPrefix+"logout"):
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if account.Theme == "light" || account.Theme == "dark" || account.Theme == "system" {
+			index = bytes.Replace(index, []byte("<html "), []byte(`<html data-account-mode="`+account.Theme+`" `), 1)
+		}
+		w.Write(index)
+	case r.Method == "POST" && (path == authPrefix+"login" || path == authPrefix+"logout" || path == authPrefix+"theme"):
 		if token == "" || len(r.Header.Values("X-CSRF-Token")) != 1 || !hmac.Equal([]byte(a.csrf(token)), []byte(r.Header.Get("X-CSRF-Token"))) {
 			reject(w, 403, "session_required")
+			return
+		}
+		if path == authPrefix+"theme" {
+			var in struct {
+				Theme string `json:"theme"`
+			}
+			if !decode(w, r, &in, 100) {
+				return
+			}
+			if identity.SetTheme(ctx, run.DB, token, in.Theme) != nil {
+				reject(w, 403, "session_required")
+				return
+			}
+			w.WriteHeader(204)
 			return
 		}
 		if path == authPrefix+"logout" {

@@ -51,20 +51,37 @@ func Login(ctx context.Context, db *sql.DB, email, password, old string) (string
 	return token, tx.Commit()
 }
 
-func Session(ctx context.Context, db *sql.DB, token string) (string, error) {
-	if len(token) != 43 {
-		return "", nil
-	}
-	var email string
-	err := db.QueryRowContext(ctx, `UPDATE sessions s SET last_seen_at=now()
- FROM users u WHERE s.user_id=u.id AND s.auth_version=u.auth_version AND u.status='active'
- AND s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now()
- AND s.last_seen_at>now()-interval '30 minutes' RETURNING u.email_norm`, hashToken(token)).Scan(&email)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return email, err
+type Account struct {
+	Email string
+	Theme string
 }
+
+const activeSession = `s.user_id=u.id AND s.auth_version=u.auth_version AND u.status='active'
+ AND s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now()
+ AND s.last_seen_at>now()-interval '30 minutes'`
+
+func Session(ctx context.Context, db *sql.DB, token string) (Account, error) {
+	var user Account
+	if len(token) != 43 {
+		return user, nil
+	}
+	err := db.QueryRowContext(ctx, `UPDATE sessions s SET last_seen_at=now() FROM users u WHERE `+
+		activeSession+` RETURNING u.email_norm,u.theme_mode`, hashToken(token)).Scan(&user.Email, &user.Theme)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Account{}, nil
+	}
+	return user, err
+}
+
+func SetTheme(ctx context.Context, db *sql.DB, token, theme string) error {
+	if theme != "light" && theme != "dark" && theme != "system" {
+		return ErrCredentials
+	}
+	var id string
+	return db.QueryRowContext(ctx, `UPDATE users u SET theme_mode=$2 FROM sessions s WHERE `+
+		activeSession+` RETURNING u.id`, hashToken(token), theme).Scan(&id)
+}
+
 func Logout(ctx context.Context, db *sql.DB, token string) error {
 	result, err := db.ExecContext(ctx, `WITH revoked AS (
  UPDATE sessions SET revoked_at=now() WHERE token_hash=$1 AND revoked_at IS NULL

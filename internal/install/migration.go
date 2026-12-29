@@ -42,6 +42,7 @@ func migrate(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requ
 		"GRANT USAGE ON SCHEMA " + schema + " TO " + role,
 		"GRANT SELECT ON installation,schema_migrations,site_settings,users,sessions,roles,permissions,user_roles,role_permissions TO " + role,
 		"GRANT INSERT ON sessions,audit_logs TO " + role,
+		"GRANT UPDATE(theme_mode) ON users TO " + role,
 		"GRANT UPDATE(last_seen_at,revoked_at) ON sessions TO " + role,
 	} {
 		if _, err := tx.ExecContext(ctx, stmt); err != nil {

@@ -14,6 +14,7 @@ function apply() {
 system.addEventListener('change', apply)
 watch(mode, () => {
   apply()
+  if (root.dataset.accountMode) return
   try {
     localStorage.setItem('ds-panel.mode', mode.value)
   } catch {

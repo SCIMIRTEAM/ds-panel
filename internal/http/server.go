@@ -77,7 +77,7 @@ func New(c Config) http.Handler {
 				installFailure(w, err)
 				return
 			}
-			accounts.serve(w, r, runtime, serveIndex)
+			accounts.serve(w, r, runtime, index)
 			return
 		}
 		mux.ServeHTTP(w, r)

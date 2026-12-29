@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
+import { mode } from '../themes/mode'
 import Card from '../ui/Card.vue'
 import Field from '../ui/Field.vue'
 import Icon from '../ui/Icon.vue'
@@ -51,6 +52,22 @@ async function submit() {
     busy.value = false
   }
 }
+// Preserve selection order when switching several times in quick succession.
+let saved = document.documentElement.dataset.accountMode
+let saving = Promise.resolve()
+watch([session, mode], ([account, theme]) => {
+  if (!account?.email) return
+  saving = saving.then(async () => {
+    if (theme === saved) return
+    const response = await fetch(api + 'theme', {
+      ...options, method: 'POST', keepalive: true,
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': account.csrf },
+      body: JSON.stringify({ theme }),
+    })
+    if (!response.ok) throw new Error()
+    saved = theme
+  }).catch(() => { error.value = '外观偏好未能保存到账号，请检查连接后重试。' })
+})
 onMounted(load)
 </script>
 
