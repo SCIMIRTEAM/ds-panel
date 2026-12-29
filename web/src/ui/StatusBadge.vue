@@ -13,7 +13,7 @@ export type Status = keyof typeof statuses
 <script setup lang="ts">
 import Icon from './Icon.vue'
 
-defineProps<{ status: Status; prefix?: string }>()
+defineProps<{ status: Status; prefix?: string; label?: string }>()
 </script>
 
 <template>
@@ -21,7 +21,7 @@ defineProps<{ status: Status; prefix?: string }>()
     color: 'var(--' + statuses[status][1] + ')',
     backgroundColor: 'var(--' + statuses[status][1] + '-soft)',
   }">
-    <span>{{ prefix }}{{ statuses[status][0] }}</span>
+    <span>{{ prefix }}{{ label ?? statuses[status][0] }}</span>
     <Icon :name="statuses[status][2]" :size="14" />
   </span>
 </template>
