@@ -83,52 +83,62 @@ onMounted(() => run(() => find(0)))
 </script>
 
 <template>
-  <template v-if="session">
-    <div class="row spread">
-      <h1>管理后台</h1>
+  <div v-if="session" class="stack users-page">
+    <header class="page-header">
+      <div>
+        <h1>管理后台</h1>
+        <p>账号目录、角色授权、安全复核与审计追踪</p>
+      </div>
       <Segments v-model="tab" label="后台页面" :options="[
         { label: '用户管理', value: 'users' }, { label: '审计日志', value: 'audit' },
       ]" />
-    </div>
+    </header>
+
     <Activity v-if="tab === 'audit'" admin />
     <div v-else class="management">
-      <aside class="stack">
+      <aside class="side-stack">
         <Reauth />
         <Card>
           <template #title><Icon name="sliders" module />公开注册</template>
-          <StatusBadge :status="session.registration ? 'normal' : 'suspended'" :label="session.registration ? '已开启' : '已关闭'" />
-          <PillButton variant="secondary" :disabled="disabled" @click="ask('registration')">{{ labels.registration }}</PillButton>
+          <div><StatusBadge :status="session.registration ? 'normal' : 'suspended'" :label="session.registration ? '已开启' : '已关闭'" /></div>
+          <p class="secondary small">控制访客是否可以通过公开入口创建新账号。</p>
+          <div><PillButton variant="secondary" :disabled="disabled" @click="ask('registration')">{{ labels.registration }}</PillButton></div>
         </Card>
       </aside>
-      <section class="stack">
-        <p v-if="error" role="alert">{{ error }}</p>
-        <p v-if="note" role="status">{{ note }}</p>
+
+      <section class="main-stack">
+        <p v-if="error" role="alert" class="alert-banner">{{ error }}</p>
+        <p v-if="note" role="status" class="notice-banner">{{ note }}</p>
+
         <Card v-if="token" paper>
           <template #title>一次性恢复令牌</template>
           <p>请核实目标身份，并通过独立安全渠道交付。令牌 15 分钟内有效，仅展示一次。</p>
-          <code class="mono" data-grant>{{ token }}</code>
-          <PillButton variant="secondary" @click="token = ''">完成交付</PillButton>
+          <code class="mono token-code" data-grant>{{ token }}</code>
+          <div><PillButton variant="secondary" @click="token = ''">完成交付</PillButton></div>
         </Card>
+
         <Card v-if="selected">
           <template #title><Icon name="user" module />用户详情</template>
           <template #action><PillButton variant="ghost" :disabled="busy || !!token" @click="selected = undefined">返回列表</PillButton></template>
-          <h3>{{ selected.name || selected.email }}</h3>
-          <p>{{ selected.email }}</p>
-          <span class="mono secondary">{{ selected.id }}</span>
-          <p>注册于 {{ date(selected.created) }}</p>
+          <div class="identity-block">
+            <h3>{{ selected.name || selected.email }}</h3>
+            <p class="secondary">{{ selected.email }}</p>
+            <span class="mono small secondary">{{ selected.id }}</span>
+          </div>
+          <p class="small secondary">注册于 {{ date(selected.created) }}</p>
           <div class="row">
             <StatusBadge :status="selected.status === 'active' ? 'normal' : 'suspended'" :label="selected.status === 'active' ? '已启用' : '已停用'" />
             <StatusBadge :status="selected.mfa ? 'normal' : 'suspended'" :label="selected.mfa ? 'MFA 已绑定' : 'MFA 未绑定'" />
           </div>
-          <h3 class="detail">角色</h3>
+          <h3 class="role-heading">角色</h3>
           <div class="role-grid">
-            <label v-for="(label, value) in roles" :key="value" class="row">
+            <label v-for="(label, value) in roles" :key="value" class="role-option">
               <input v-model="assigned" type="checkbox" :value="value"
                 :disabled="!manageable || (!owner && ['owner', 'admin'].includes(value))" />
-              {{ label }}
+              <span>{{ label }}</span>
             </label>
           </div>
-          <template v-if="manageable && !token">
+          <div v-if="manageable && !token" class="action-row detail-actions">
             <template v-if="selected.status === 'active'">
               <PillButton :disabled="disabled || !assigned.length" @click="ask('roles')">保存角色</PillButton>
               <PillButton variant="secondary" :disabled="disabled" @click="ask('revoke')">撤销全部会话</PillButton>
@@ -136,76 +146,150 @@ onMounted(() => run(() => find(0)))
               <PillButton v-if="!self && selected.mfa" variant="outline" :disabled="disabled" @click="ask('reset-mfa')">重置多因素认证</PillButton>
             </template>
             <PillButton variant="outline" :disabled="disabled" @click="ask('status')">{{ labels.status }}</PillButton>
-          </template>
-          <p v-if="!manageable" class="secondary">仅站点所有者可管理此账号。</p>
+          </div>
+          <p v-if="!manageable" class="secondary small">仅站点所有者可管理此账号。</p>
         </Card>
-        <Card v-else>
-          <template #title><Icon name="user" module />用户列表</template>
-          <form class="stack" @submit.prevent="run(() => find(0))">
-            <Field v-model.trim="filters.q" label="搜索账号" placeholder="邮箱或显示名称" />
-            <div class="pair">
-              <label class="stack">角色
-                <select v-model="filters.role">
-                  <option value="">全部角色</option>
-                  <option v-for="(name, key) in roles" :key="key" :value="key">{{ name }}</option>
-                </select>
-              </label>
-              <label class="stack">状态
-                <select v-model="filters.status">
-                  <option value="">全部状态</option><option value="active">启用</option><option value="disabled">停用</option>
-                </select>
-              </label>
-              <label class="stack">排序字段
-                <select v-model="filters.sort">
-                  <option value="created">注册时间</option><option value="email">邮箱</option><option value="name">显示名称</option>
-                </select>
-              </label>
-              <label class="stack">顺序
-                <select v-model="filters.direction"><option value="desc">降序</option><option value="asc">升序</option></select>
-              </label>
-            </div>
-            <PillButton type="submit" :loading="busy">查询用户</PillButton>
+
+        <template v-else>
+          <form class="toolbar filter-bar" @submit.prevent="run(() => find(0))">
+            <Field v-model.trim="filters.q" label="搜索账号" placeholder="邮箱或显示名称" icon="search" />
+            <label class="stack filter-control">角色
+              <select v-model="filters.role">
+                <option value="">全部角色</option>
+                <option v-for="(name, key) in roles" :key="key" :value="key">{{ name }}</option>
+              </select>
+            </label>
+            <label class="stack filter-control">状态
+              <select v-model="filters.status">
+                <option value="">全部状态</option><option value="active">启用</option><option value="disabled">停用</option>
+              </select>
+            </label>
+            <label class="stack filter-control">排序字段
+              <select v-model="filters.sort">
+                <option value="created">注册时间</option><option value="email">邮箱</option><option value="name">显示名称</option>
+              </select>
+            </label>
+            <label class="stack filter-control">顺序
+              <select v-model="filters.direction"><option value="desc">降序</option><option value="asc">升序</option></select>
+            </label>
+            <PillButton type="submit" :loading="busy" icon="search">查询用户</PillButton>
           </form>
-          <p v-if="!users.length && !busy" class="secondary">没有符合条件的用户。</p>
-          <article v-for="user in users" :key="user.id" class="row spread detail">
-            <div class="stack">
-              <h3>{{ user.email }}</h3>
-              <span class="secondary">{{ user.roles.map(r => roles[r]).join(' · ') }} · {{ user.status === 'active' ? '启用' : '停用' }}</span>
-            </div>
-            <PillButton variant="secondary" icon="right" :disabled="busy" @click="run(() => detail(user.id))">查看详情</PillButton>
-          </article>
-          <div class="row spread">
+
+          <div class="list-meta row spread">
+            <span class="section-label">用户列表</span>
+            <span class="secondary small">当前显示 {{ users.length }} 个账号</span>
+          </div>
+
+          <div class="data-table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th>用户</th><th>角色</th><th>状态</th><th>注册时间</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="user in users" :key="user.id">
+                  <td data-label="用户">
+                    <article class="user-cell">
+                      <div class="user-id">
+                        <strong>{{ user.name || user.email }}</strong>
+                        <span v-if="user.name" class="mono small secondary">{{ user.email }}</span>
+                      </div>
+                      <PillButton variant="secondary" size="small" icon="right" :disabled="busy" @click="run(() => detail(user.id))">查看详情</PillButton>
+                    </article>
+                  </td>
+                  <td data-label="角色">
+                    <div class="role-chips">
+                      <span v-for="r in user.roles" :key="r" class="chip">{{ roles[r] || r }}</span>
+                    </div>
+                  </td>
+                  <td data-label="状态">
+                    <StatusBadge :status="user.status === 'active' ? 'normal' : 'suspended'" :label="user.status === 'active' ? '启用' : '停用'" />
+                  </td>
+                  <td data-label="注册时间">
+                    <time class="small secondary">{{ date(user.created) }}</time>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div v-if="!users.length && !busy" class="empty-box">没有符合条件的用户。</div>
+
+          <div class="pager">
             <PillButton variant="ghost" :disabled="busy || !offset" @click="run(() => find(offset - 50))">上一页</PillButton>
+            <span class="secondary small">偏移 {{ offset }}</span>
             <PillButton variant="ghost" :disabled="busy || users.length < 50" @click="run(() => find(offset + 50))">下一页</PillButton>
           </div>
-        </Card>
+        </template>
       </section>
     </div>
+
     <Sheet v-model="confirming" :title="labels[operation] || '确认操作'">
-      <p>{{ operation === 'registration' ? session.site : selected?.email }}</p>
-      <p v-if="operation === 'registration'">将立即更改本站公开注册入口。</p>
-      <p v-else-if="operation === 'recover'">请确认已核对用户身份。签发新令牌会作废此前的恢复令牌。</p>
-      <template v-else>
-        <p v-if="operation === 'roles'">新角色为 {{ assigned.map(r => roles[r]).join('、') }}。</p>
-        <p v-if="operation === 'reset-mfa'">原验证器和恢复码将失效。</p>
-        <p>此账号的全部会话会立即失效。</p>
-      </template>
-      <template v-if="sensitive">
-        <h3>操作原因</h3>
-        <Segments v-model="reason" label="操作原因" :options="[
-          { value: 'lost_access', label: '凭据遗失' }, { value: 'identity_verified', label: '身份核实' },
-          { value: 'security_incident', label: '安全事件' },
-        ]" />
-      </template>
-      <PillButton variant="danger" :disabled="disabled || (sensitive && !reason)" @click="apply">确认操作</PillButton>
+      <div class="stack confirm-body">
+        <p>{{ operation === 'registration' ? session.site : selected?.email }}</p>
+        <p v-if="operation === 'registration'">将立即更改本站公开注册入口。</p>
+        <p v-else-if="operation === 'recover'">请确认已核对用户身份。签发新令牌会作废此前的恢复令牌。</p>
+        <template v-else>
+          <p v-if="operation === 'roles'">新角色为 {{ assigned.map(r => roles[r]).join('、') }}。</p>
+          <p v-if="operation === 'reset-mfa'">原验证器和恢复码将失效。</p>
+          <p>此账号的全部会话会立即失效。</p>
+        </template>
+        <template v-if="sensitive">
+          <h3>操作原因</h3>
+          <Segments v-model="reason" label="操作原因" :options="[
+            { value: 'lost_access', label: '凭据遗失' }, { value: 'identity_verified', label: '身份核实' },
+            { value: 'security_incident', label: '安全事件' },
+          ]" />
+        </template>
+        <div><PillButton variant="danger" :disabled="disabled || (sensitive && !reason)" @click="apply">确认操作</PillButton></div>
+      </div>
     </Sheet>
-  </template>
+  </div>
 </template>
 
 <style scoped>
-.management, .role-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-lg); align-items: start }
-.role-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-sm) }
-.role-grid label { min-height: var(--touch); cursor: pointer }
-.role-grid input { width: 20px; height: 20px; accent-color: var(--brand-primary) }
-@media (min-width: 768px) { .management { grid-template-columns: minmax(0, 4fr) minmax(0, 7fr) } }
+.users-page { min-width: 0 }
+.side-stack, .main-stack { display: grid; gap: var(--grid-gap); align-content: start; min-width: 0 }
+.management { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--grid-gap); align-items: start }
+@media (min-width: 1024px) { .management { grid-template-columns: minmax(0, 300px) minmax(0, 1fr) } }
+
+.alert-banner, .notice-banner {
+  margin: 0; padding: var(--space-md) var(--space-lg); border-radius: var(--radius-control);
+  font: var(--body); overflow-wrap: anywhere;
+}
+.alert-banner { background: var(--danger-soft); color: var(--danger); border: var(--line) solid color-mix(in srgb, var(--danger) 24%, var(--border)) }
+.notice-banner { background: var(--success-soft); color: var(--success); border: var(--line) solid color-mix(in srgb, var(--success) 24%, var(--border)) }
+
+.token-code {
+  display: block; max-width: 100%; padding: var(--space-md); border-radius: var(--radius-control);
+  background: rgb(255 255 255 / 10%); overflow-wrap: anywhere; word-break: break-all;
+}
+.identity-block { display: grid; gap: var(--space-xs); min-width: 0 }
+.role-heading { margin-top: var(--space-xs) }
+.role-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: var(--space-sm) }
+.role-option {
+  display: flex; align-items: center; gap: var(--space-sm); min-height: var(--touch);
+  padding: var(--space-sm) var(--space-md); border: var(--line) solid var(--border);
+  border-radius: var(--radius-control); background: var(--surface-subtle); cursor: pointer; min-width: 0;
+}
+.role-grid input { width: 20px; height: 20px; flex: none; accent-color: var(--brand-primary) }
+.detail-actions { margin-top: var(--space-xs) }
+
+.filter-bar {
+  padding: var(--space-lg); background: var(--surface);
+  border: var(--line) solid var(--border); border-radius: var(--radius-card);
+}
+.filter-control { flex: 1 1 140px; min-width: 0 }
+.list-meta { padding-inline: var(--space-xs) }
+
+.user-cell { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm); min-width: 0; text-align: left }
+.user-id { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere }
+.role-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0 }
+.pager { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-sm) }
+.confirm-body p { line-height: 1.6 }
+
+@media (max-width: 640px) {
+  .user-cell { justify-content: flex-end; text-align: right }
+  .role-chips { justify-content: flex-end }
+  .filter-bar .pill { width: 100% }
+}
 </style>
