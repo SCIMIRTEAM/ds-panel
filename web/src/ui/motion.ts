@@ -92,6 +92,8 @@ export function installPressFeedback() {
     active.set(el, pressed)
     pressed.move(1, 'press')
   })
+  reduced.addEventListener('change', release)
+  document.addEventListener('visibilitychange', release)
   for (const event of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(event, release)
 }
 

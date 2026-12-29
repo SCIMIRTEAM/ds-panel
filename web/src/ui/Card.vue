@@ -1,9 +1,13 @@
 <script setup lang="ts">
+import { ref } from 'vue'
+
+const entering = ref(!matchMedia('(prefers-reduced-motion: reduce)').matches)
 defineProps<{ paper?: boolean; entrance?: number }>()
 </script>
 
 <template>
-  <section class="card" :class="{ paper, enter: entrance != null && entrance >= 0 && entrance < 4 }"
+  <section class="card" :class="{ paper, enter: entering && entrance != null && entrance >= 0 && entrance < 4 }"
+    @animationend.self="entering = false" @animationcancel.self="entering = false"
     :style="{ animationDelay: entrance != null ? entrance * 32 + 'ms' : undefined }">
     <header v-if="$slots.title || $slots.action" class="row">
       <h2 class="row"><slot name="title" /></h2>
