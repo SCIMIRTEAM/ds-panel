@@ -15,6 +15,7 @@ import (
 	"time"
 
 	httpapi "ds-panel/internal/http"
+	"ds-panel/internal/install"
 )
 
 func main() {
@@ -40,11 +41,25 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	var store install.Store
+	flags.StringVar(&store.Data, "data", env("DATA_DIR", "data"), "private data root")
+	flags.StringVar(&store.KeyFile, "key-file", env("KEY_FILE", "secrets/root.key"), "separate root key file")
 	listen := flags.String("listen", env("LISTEN", "127.0.0.1:8080"), "HTTP listen address")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return errors.New("invalid options")
 	}
 	switch command {
+	case "init", "reissue-code":
+		issue := store.Init
+		if command == "reissue-code" {
+			issue = store.Reissue
+		}
+		code, err := issue(time.Now())
+		if err != nil {
+			return fmt.Errorf("%s failed: %w", command, err)
+		}
+		_, err = fmt.Fprintln(stdout, code)
+		return err
 	case "health":
 		_, port, err := net.SplitHostPort(*listen)
 		if err != nil {
@@ -63,7 +78,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	case "serve":
 		return serve(ctx, *listen, httpapi.New())
 	default:
-		return errors.New("usage: ds-panel serve|health [--listen host:port]")
+		return errors.New("usage: ds-panel init|reissue-code|serve|health [--data dir] [--key-file path] [--listen host:port]")
 	}
 }
 
