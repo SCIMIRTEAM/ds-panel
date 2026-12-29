@@ -1,0 +1,94 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import Card from '../ui/Card.vue'
+import Field from '../ui/Field.vue'
+import PillButton from '../ui/PillButton.vue'
+import { api, message, passwordHint, type State } from './api'
+
+const props = defineProps<{ state: State }>()
+const register = location.pathname === '/register'
+const recover = location.pathname === '/recover'
+const challenge = ref(!register && !recover && props.state.challenge)
+const email = ref('')
+const password = ref('')
+const confirm = ref('')
+const code = ref('')
+const busy = ref(false)
+const error = ref('')
+const result = ref('')
+const title = computed(() => register ? '创建账号' : recover ? '重设密码' : challenge.value ? '二步验证' : '登录')
+
+async function submit() {
+  if (busy.value) return
+  error.value = ''
+  busy.value = true
+  try {
+    if (challenge.value) {
+      await api('auth/challenge', { code: code.value.trim() })
+    } else if (register || recover) {
+      await api(register ? 'auth/register' : 'auth/recover', {
+        email: email.value, password: password.value, confirm: confirm.value, code: code.value.trim(),
+      })
+      result.value = register ? '注册请求已处理，请使用你的邮箱登录。' : '密码已更新，原有会话已撤销，请重新登录。'
+      return
+    } else {
+      const response = await api<{ challenge?: boolean }>('auth/login', { email: email.value, password: password.value })
+      if (response.challenge) {
+        challenge.value = true
+        return
+      }
+    }
+    location.replace('/home')
+  } catch (e) {
+    error.value = e instanceof Error && e.message === 'invalid_credentials' && title.value === '登录'
+      ? '邮箱或密码不正确。' : message(e)
+  } finally {
+    code.value = password.value = confirm.value = ''
+    busy.value = false
+  }
+}
+</script>
+
+<template>
+  <Card paper :entrance="0">
+    <div class="row spread">
+      <div class="stack"><p>{{ state.site }}</p><h1>{{ title }}</h1></div>
+      <svg viewBox="0 0 92 76" width="92" aria-hidden="true" fill="none" stroke="var(--chart-selected)"
+        stroke-width="3.2" stroke-linecap="round" stroke-dasharray="0.01 6">
+        <circle cx="46" cy="38" r="34" /><circle cx="46" cy="38" r="28" />
+        <path d="M46 49V38a8 8 0 1 1 .1 0" />
+      </svg>
+    </div>
+  </Card>
+  <Card :entrance="1">
+    <p v-if="result" role="status">{{ result }}</p>
+    <p v-else-if="register && !state.registration">站点已关闭注册。</p>
+    <form v-else class="stack" method="post" @submit.prevent="submit">
+      <template v-if="challenge">
+        <p class="secondary">输入验证器中的 6 位动态码，或一组未使用的恢复码。挑战有效期为 5 分钟。</p>
+        <Field v-model="code" label="动态码或恢复码" type="password" autocomplete="one-time-code" required />
+      </template>
+      <template v-else>
+        <p v-if="recover" class="secondary">邮件重置未开启。请联系管理员核实身份，获取 15 分钟内有效的一次性恢复令牌。</p>
+        <Field v-model.trim="email" label="邮箱" autocomplete="username" inputmode="email" required />
+        <Field v-if="recover" v-model="code" label="恢复令牌" type="password" autocomplete="off" required />
+        <p v-if="register || recover" class="secondary">{{ passwordHint }}</p>
+        <Field v-model="password" :label="recover ? '新密码' : '密码'" type="password"
+          :autocomplete="register || recover ? 'new-password' : 'current-password'" required />
+        <Field v-if="register || recover" v-model="confirm" label="确认密码" type="password" autocomplete="new-password" required />
+      </template>
+      <p v-if="error" role="alert">{{ error }}</p>
+      <PillButton icon="arrow" size="large" type="submit" :disabled="challenge ? !code : !email || !password" :loading="busy">
+        {{ challenge ? '验证并登录' : title }}
+      </PillButton>
+    </form>
+    <div class="row spread">
+      <a v-if="register || recover" href="/login">返回登录</a>
+      <PillButton v-else-if="challenge" variant="ghost" @click="challenge = false; error = ''">重新输入密码</PillButton>
+      <template v-else>
+        <a v-if="state.registration" href="/register">注册账号</a>
+        <a href="/recover">找回密码</a>
+      </template>
+    </div>
+  </Card>
+</template>

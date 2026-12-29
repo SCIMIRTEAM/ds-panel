@@ -21,7 +21,7 @@ import Wordmark from './ui/Wordmark.vue'
 const diagnostic = document.documentElement.dataset.diagnostic
 if (diagnostic) document.title = '站点维护 · DS-Panel'
 const installing = ['/install', '/install/'].includes(location.pathname)
-const account = ['/login', '/home'].includes(location.pathname)
+const account = ['/login', '/home', '/register', '/recover', '/account', '/admin'].includes(location.pathname)
 const tab = ref<Tab>('overview')
 const title = computed(() => tabs.find(item => item.key === tab.value)!.label)
 const scroll = new Map<Tab, number>()
