@@ -12,6 +12,7 @@ func TestUpgradeFrom002(t *testing.T) { testUpgrade(t, 2) }
 func TestUpgradeFrom003(t *testing.T) { testUpgrade(t, 3) }
 func TestUpgradeFrom004(t *testing.T) { testUpgrade(t, 4) }
 func TestUpgradeFrom005(t *testing.T) { testUpgrade(t, 5) }
+func TestUpgradeFrom006(t *testing.T) { testUpgrade(t, 6) }
 func testUpgrade(t *testing.T, version int) {
 	pg, f, _, _, _ := reviewed(t)
 	s := f.Gate.Store
@@ -48,8 +49,13 @@ func testUpgrade(t *testing.T, version int) {
 				return err
 			}
 		}
-		if version == 5 {
+		if version >= 5 {
 			if err := applyUpstream(ctx, tx, c.Connection.User); err != nil {
+				return err
+			}
+		}
+		if version == 6 {
+			if err := applyPlugins(ctx, tx, c.Connection.User); err != nil {
 				return err
 			}
 		}
@@ -76,7 +82,7 @@ func testUpgrade(t *testing.T, version int) {
 		}
 	}
 	run, err := dep.Current(ctx)
-	if err != nil || run == nil || schemaVersion(ctx, run.DB) != 6 {
+	if err != nil || run == nil || schemaVersion(ctx, run.DB) != 7 {
 		t.Fatal("upgrade unavailable")
 	}
 	var count int
@@ -85,7 +91,7 @@ func testUpgrade(t *testing.T, version int) {
 	}
 	if version >= 3 {
 		var ok bool
-		if run.DB.QueryRow("SELECT (SELECT count(*) FROM accounts)=3 AND EXISTS(SELECT FROM products WHERE sku='LEGACY')").Scan(&ok) != nil || !ok {
+		if run.DB.QueryRow("SELECT (SELECT count(*) FROM accounts)=4 AND EXISTS(SELECT FROM products WHERE sku='LEGACY')").Scan(&ok) != nil || !ok {
 			t.Fatal("legacy catalog or wallets lost")
 		}
 	}

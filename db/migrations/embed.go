@@ -20,3 +20,6 @@ var Upstream string
 
 //go:embed 006_plugins.sql
 var Plugins string
+
+//go:embed 007_payments.sql
+var Payments string

@@ -38,7 +38,10 @@ func migrate(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requ
 	if err := applyUpstream(ctx, tx, c.Connection.User); err != nil {
 		return err
 	}
-	return applyPlugins(ctx, tx, c.Connection.User)
+	if err := applyPlugins(ctx, tx, c.Connection.User); err != nil {
+		return err
+	}
+	return applyPayments(ctx, tx, c.Connection.User)
 }
 
 func migrateInitial(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requestID string) error {

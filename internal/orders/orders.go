@@ -83,7 +83,7 @@ func (s Store) List(ctx context.Context, q url.Values, admin, summary bool) ([]O
 	}
 	offset, err := strconv.Atoi("0" + q.Get("offset"))
 	id, user, status := q.Get("id"), q.Get("user"), q.Get("status")
-	if err != nil || offset > 1000000 || id != "" && !catalog.ValidID(id) || user != "" && !catalog.ValidID(user) || !slices.Contains([]string{"", "unpaid", "cancelled", "expired", "paid", "refunded"}, status) {
+	if err != nil || offset > 1000000 || id != "" && !catalog.ValidID(id) || user != "" && !catalog.ValidID(user) || !slices.Contains([]string{"", "unpaid", "cancelled", "expired", "paid", "refund_pending", "refunded"}, status) {
 		return nil, invalid
 	}
 	if !admin {

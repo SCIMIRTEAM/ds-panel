@@ -154,8 +154,9 @@ func (s Store) Pay(ctx context.Context, in orders.Change, key string) (Result, e
 func (s Store) settle(ctx context.Context, a attempt, o order, channel, event, targetService string) (Result, error) {
 	var txn string
 	// Inserting the unique payment owns its row before acquiring account locks.
-	err := s.Tx.QueryRowContext(ctx, `INSERT INTO payments(order_id,kind,channel_id,amount_minor,currency,txn_id)
- VALUES($1,$2,$3,$4,$5,gen_random_uuid()) RETURNING id,txn_id`, o.id, o.kind, channel, o.amount, s.Currency).Scan(&o.payment, &txn)
+	err := s.Tx.QueryRowContext(ctx, `INSERT INTO payments(order_id,kind,channel_id,attempt_no,provider_txn,amount_minor,currency,state,verified_at,txn_id)
+ VALUES($1,$2,$3,(SELECT coalesce(max(attempt_no),0)+1 FROM payments WHERE order_id=$1),gen_random_uuid()::text,$4,$5,'succeeded',clock_timestamp(),gen_random_uuid())
+ RETURNING id,txn_id`, o.id, o.kind, channel, o.amount, s.Currency).Scan(&o.payment, &txn)
 	if err != nil {
 		return Result{}, err
 	}
@@ -235,7 +236,7 @@ func (s Store) Reverse(ctx context.Context, in Refund, key string) (Result, erro
 	if err = s.Post(ctx, ledger.Posting{ID: txn, Key: "refund/" + o.id, Kind: "reversal", User: o.user, Amount: o.amount, Original: o.original, RequestID: s.RequestID}); err != nil {
 		return res, err
 	}
-	_, err = s.Tx.ExecContext(ctx, `INSERT INTO refunds(payment_id,request_key,actor,reason,amount_minor,currency,txn_id) VALUES($1,$2,$3,$4,$5,$6,$7)`, o.payment, key, s.Actor, in.Reason, o.amount, s.Currency, txn)
+	_, err = s.Tx.ExecContext(ctx, `INSERT INTO refunds(payment_id,request_key,actor,reason,amount_minor,currency,state,txn_id,completed_at) VALUES($1,$2,$3,$4,$5,$6,'succeeded',$7,clock_timestamp())`, o.payment, key, s.Actor, in.Reason, o.amount, s.Currency, txn)
 	if err != nil {
 		return res, err
 	}
