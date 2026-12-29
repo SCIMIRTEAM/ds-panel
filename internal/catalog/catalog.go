@@ -15,7 +15,10 @@ import (
 	"unicode/utf8"
 
 	"ds-panel/internal/access"
+	"ds-panel/internal/install"
+	"ds-panel/internal/platform"
 	"ds-panel/internal/upstream/mock"
+	"ds-panel/internal/upstream/rest"
 	"github.com/lib/pq"
 )
 
@@ -23,6 +26,7 @@ type Store struct {
 	Tx          *sql.Tx
 	Currency    string
 	Environment string
+	Vault       install.Vault
 }
 type Schema map[string][]string
 type ProductInput struct {
@@ -72,7 +76,10 @@ type Account struct {
 	Status      string       `json:"status"`
 	SyncMinutes int          `json:"syncMinutes,omitempty"`
 	Version     int64        `json:"version"`
+	EndpointID  string       `json:"endpointId,omitempty"`
+	APISecret   string       `json:"apiSecret,omitempty"`
 	Mock        *mock.Config `json:"mock,omitempty"`
+	Rest        *rest.Config `json:"rest,omitempty"`
 }
 type Transition struct {
 	ID      string `json:"id"`
@@ -189,7 +196,7 @@ func (s Store) SaveAccount(ctx context.Context, in Account) (string, error) {
 	if in.PluginID == "" {
 		in.PluginID = "placeholder"
 	}
-	if in.PluginID != "placeholder" && in.PluginID != "mock" {
+	if in.PluginID != "placeholder" && in.PluginID != "mock" && in.PluginID != rest.PluginID {
 		var validPlugin bool
 		if err := s.Tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM plugins WHERE plugin_id=$1 AND kind='upstream' AND state='enabled')`, in.PluginID).Scan(&validPlugin); err != nil {
 			return "", err
@@ -218,15 +225,71 @@ func (s Store) SaveAccount(ctx context.Context, in Account) (string, error) {
 	} else if in.Mock != nil {
 		return "", invalid
 	}
+
+	var restCfgRaw []byte
+	var epID sql.NullString
+	if in.PluginID == rest.PluginID {
+		in.EndpointID = strings.TrimSpace(in.EndpointID)
+		if in.EndpointID == "" {
+			return "", invalid
+		}
+		var ep platform.EndpointPolicy
+		err := s.Tx.QueryRowContext(ctx, `SELECT id,base_url,status,allow_local FROM authorized_endpoints WHERE id=$1`, in.EndpointID).Scan(
+			&ep.ID, &ep.BaseURL, &ep.Status, &ep.AllowLocal,
+		)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", access.Problem{Status: 422, Code: "endpoint_unauthorized"}
+		}
+		if err != nil {
+			return "", err
+		}
+		env := s.Environment
+		if env == "" {
+			_ = s.Tx.QueryRowContext(ctx, "SELECT environment FROM installation WHERE singleton").Scan(&env)
+		}
+		if _, err := platform.ValidateEndpointPolicy(ep, env); err != nil {
+			if errors.Is(err, platform.ErrLocalForbidden) {
+				return "", access.Problem{Status: 403, Code: "local_endpoint_forbidden"}
+			}
+			if errors.Is(err, platform.ErrEndpointDisabled) {
+				return "", access.Problem{Status: 409, Code: "endpoint_disabled"}
+			}
+			return "", access.Problem{Status: 422, Code: "endpoint_ssrf_blocked"}
+		}
+		epID = sql.NullString{String: ep.ID, Valid: true}
+		rc := rest.DefaultConfig()
+		if in.Rest != nil {
+			rc = *in.Rest
+		}
+		norm, err := rc.ValidateAndNormalize()
+		if err != nil {
+			return "", invalid
+		}
+		restCfgRaw, err = json.Marshal(norm)
+		if err != nil {
+			return "", err
+		}
+		if s := strings.TrimSpace(in.APISecret); s != "" && (len(s) > 512 || strings.ContainsAny(s, "\r\n\x00")) {
+			return "", invalid
+		}
+	} else {
+		if in.Rest != nil || strings.TrimSpace(in.EndpointID) != "" || strings.TrimSpace(in.APISecret) != "" {
+			return "", invalid
+		}
+		restCfgRaw = []byte("{}")
+	}
+
 	var id string
 	var err error
 	switch {
 	case in.ID == "" && in.Version == 0:
-		err = s.Tx.QueryRowContext(ctx, "INSERT INTO upstream_accounts(name,plugin_id,status,sync_minutes) VALUES($1,$2,$3,$4) RETURNING id",
-			in.Name, in.PluginID, in.Status, in.SyncMinutes).Scan(&id)
+		err = s.Tx.QueryRowContext(ctx, `INSERT INTO upstream_accounts(name,plugin_id,endpoint_id,config,status,sync_minutes)
+ VALUES($1,$2,$3,$4::jsonb,$5,$6) RETURNING id`,
+			in.Name, in.PluginID, epID, string(restCfgRaw), in.Status, in.SyncMinutes).Scan(&id)
 	case ValidID(in.ID) && in.Version > 0:
-		err = s.Tx.QueryRowContext(ctx, `UPDATE upstream_accounts SET name=$1,plugin_id=$2,status=$3,sync_minutes=$4,version=version+1,updated_at=clock_timestamp()
- WHERE id=$5 AND version=$6 RETURNING id`, in.Name, in.PluginID, in.Status, in.SyncMinutes, in.ID, in.Version).Scan(&id)
+		err = s.Tx.QueryRowContext(ctx, `UPDATE upstream_accounts SET name=$1,plugin_id=$2,endpoint_id=$3,config=$4::jsonb,
+ status=$5,sync_minutes=$6,version=version+1,updated_at=clock_timestamp()
+ WHERE id=$7 AND version=$8 RETURNING id`, in.Name, in.PluginID, epID, string(restCfgRaw), in.Status, in.SyncMinutes, in.ID, in.Version).Scan(&id)
 	default:
 		return "", invalid
 	}
@@ -239,6 +302,35 @@ func (s Store) SaveAccount(ctx context.Context, in Account) (string, error) {
 			return "", conflict
 		}
 		return "", mutationError(err)
+	}
+	if in.PluginID == rest.PluginID && strings.TrimSpace(in.APISecret) != "" {
+		rawSecret := []byte(strings.TrimSpace(in.APISecret))
+		defer clear(rawSecret)
+		scope := "upstream_account:" + id
+		nonce, cipher, err := s.Vault.SealSecret(scope, rawSecret)
+		if err != nil {
+			return "", err
+		}
+		var existingRef sql.NullString
+		if err = s.Tx.QueryRowContext(ctx, "SELECT secret_ref FROM upstream_accounts WHERE id=$1", id).Scan(&existingRef); err != nil {
+			return "", err
+		}
+		var secID string
+		if existingRef.Valid {
+			if _, err = s.Tx.ExecContext(ctx, `UPDATE secrets SET key_id=gen_random_uuid(),nonce=$2,ciphertext=$3,rotated_at=clock_timestamp()
+ WHERE id=$1 AND scope=$4`, existingRef.String, nonce, cipher, scope); err != nil {
+				return "", err
+			}
+			secID = existingRef.String
+		} else {
+			if err = s.Tx.QueryRowContext(ctx, `INSERT INTO secrets(scope,key_id,nonce,ciphertext,rotated_at)
+ VALUES($1,gen_random_uuid(),$2,$3,clock_timestamp()) RETURNING id`, scope, nonce, cipher).Scan(&secID); err != nil {
+				return "", err
+			}
+		}
+		if _, err = s.Tx.ExecContext(ctx, `UPDATE upstream_accounts SET secret_ref=$2,secret_rotated_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1`, id, secID); err != nil {
+			return "", err
+		}
 	}
 	if in.PluginID == "mock" {
 		if err := mock.EnsureAccount(ctx, s.Tx, id, in.Mock); err != nil {

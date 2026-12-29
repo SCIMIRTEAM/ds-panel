@@ -9,11 +9,14 @@ import (
 	"time"
 
 	"ds-panel/internal/access"
+	"ds-panel/internal/extensions"
 	"ds-panel/internal/identity"
 	"ds-panel/internal/install"
+	"ds-panel/internal/platform"
 	"ds-panel/internal/services"
 	"ds-panel/internal/upstream"
 	"ds-panel/internal/upstream/mock"
+	"ds-panel/internal/upstream/rest"
 )
 
 func upstreamRegistry(run *install.Runtime) *upstream.Registry {
@@ -21,6 +24,16 @@ func upstreamRegistry(run *install.Runtime) *upstream.Registry {
 	if run.Settings.Mode == "demo" {
 		reg.Register("mock", mock.Adapter{DB: run.DB})
 	}
+	reg.Register(rest.PluginID, &rest.Adapter{
+		Loader: rest.PGAccountLoader{
+			DB:          run.DB,
+			Vault:       run.Vault,
+			Environment: run.Settings.Mode,
+		},
+		Proxy: &platform.OutboundProxy{
+			Environment: run.Settings.Mode,
+		},
+	})
 	return reg
 }
 
@@ -33,6 +46,9 @@ func (a *auth) services(w http.ResponseWriter, r *http.Request, run *install.Run
 	case "POST admin/operations/link":
 		a.manualLink(w, r, run, token)
 		return true
+	case "POST admin/operations/close":
+		a.manualClose(w, r, run, token)
+		return true
 	}
 
 	var (
@@ -42,6 +58,7 @@ func (a *auth) services(w http.ResponseWriter, r *http.Request, run *install.Run
 		termIn      services.TerminateInput
 		syncIn      services.SyncInput
 		mockIn      services.MockControlInput
+		epIn        extensions.EndpointInput
 		interveneIn services.InterventionInput
 		event       string
 		permission  string
@@ -64,6 +81,8 @@ func (a *auth) services(w http.ResponseWriter, r *http.Request, run *install.Run
 		event, permission, form = "service.sync", "service.use", &syncIn
 	case "GET admin/upstreams":
 		event, permission = "admin.upstreams.read", "catalog.manage"
+	case "POST admin/upstreams/endpoints":
+		event, permission, recent, form = "admin.upstream.endpoint.save", "extensions.manage", true, &epIn
 	case "POST admin/upstreams/mock":
 		event, permission, form = "admin.upstream.mock", "catalog.manage", &mockIn
 	case "GET admin/services":
@@ -137,7 +156,28 @@ func (a *auth) services(w http.ResponseWriter, r *http.Request, run *install.Run
 
 		case "GET admin/upstreams":
 			list, err := store.ListUpstreams(ctx)
-			return payload{"upstreams": list, "mockAllowed": run.Settings.Mode == "demo"}, "", err
+			if err != nil {
+				return nil, "", err
+			}
+			endpoints, err := a.pluginHost(run).ListEndpoints(ctx, tx)
+			if err != nil {
+				return nil, "", err
+			}
+			return payload{
+				"upstreams":          list,
+				"endpoints":          endpoints,
+				"mockAllowed":        run.Settings.Mode == "demo",
+				"localAllowed":       run.Settings.Mode == "demo",
+				"canManageEndpoints": actor.Has("extensions.manage"),
+			}, "", nil
+
+		case "POST admin/upstreams/endpoints":
+			ep, err := a.pluginHost(run).SaveEndpoint(ctx, tx, actor.ID, epIn)
+			if err == nil {
+				audit.Metadata["allowLocal"] = ep.AllowLocal
+				audit.Metadata["status"] = ep.Status
+			}
+			return payload{"endpoint": ep}, ep.ID, err
 
 		case "POST admin/upstreams/mock":
 			st, err := store.ConfigureMock(ctx, mockIn)
@@ -332,6 +372,65 @@ func (a *auth) manualLink(w http.ResponseWriter, r *http.Request, run *install.R
 		op, err := store.ApplyManualLink(ctx, audit.RequestID, in, snap)
 		if err == nil {
 			audit.Metadata["remoteId"] = strings.TrimSpace(in.RemoteID)
+		}
+		return payload{"operation": op}, target.OperationID, err
+	})
+	if err != nil {
+		reject(w, 503, "unavailable")
+		return
+	}
+	respond(w, out.Status, out.Body)
+}
+
+func (a *auth) manualClose(w http.ResponseWriter, r *http.Request, run *install.Runtime, token string) {
+	var in services.CloseoutInput
+	if !decode(w, r, &in, 16<<10) {
+		return
+	}
+	ctx := r.Context()
+	var target services.LookupTarget
+	prep, err := identity.Audited(ctx, run.DB, token, "admin.operation.close.read", "service.manage", true, func(tx *sql.Tx, actor access.Account, _ identity.Audit) (payload, string, error) {
+		store := services.Store{Tx: tx, Currency: run.Settings.Currency, Environment: run.Settings.Mode, User: actor.ID}
+		t, err := store.PrepareClose(ctx, in)
+		target = t
+		return payload{}, t.OperationID, err
+	})
+	if err != nil {
+		reject(w, 503, "unavailable")
+		return
+	}
+	if prep.Status != 200 {
+		respond(w, prep.Status, prep.Body)
+		return
+	}
+
+	// Verify live upstream state outside DB transaction when a remote resource exists.
+	var snap *upstream.ServiceSnapshot
+	if target.RemoteID.Valid && target.RemoteID.String != "" {
+		reg := upstreamRegistry(run)
+		adapter, resErr := reg.Resolve(target.PluginID, run.Settings.Mode)
+		if resErr != nil {
+			reject(w, 409, "upstream_disabled")
+			return
+		}
+		callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		s, callErr := adapter.SyncStatus(callCtx, upstream.InstanceRef{
+			AccountID: target.AccountID,
+			RemoteID:  target.RemoteID.String,
+		})
+		if callErr != nil {
+			reject(w, 503, "unavailable")
+			return
+		}
+		snap = &s
+	}
+
+	out, err := identity.Audited(ctx, run.DB, token, "admin.operation.close", "service.manage", true, func(tx *sql.Tx, actor access.Account, audit identity.Audit) (payload, string, error) {
+		store := services.Store{Tx: tx, Currency: run.Settings.Currency, Environment: run.Settings.Mode, User: actor.ID}
+		op, err := store.ApplyManualClose(ctx, audit.RequestID, in, snap)
+		if err == nil {
+			audit.Metadata["resolution"] = in.Resolution
 		}
 		return payload{"operation": op}, target.OperationID, err
 	})

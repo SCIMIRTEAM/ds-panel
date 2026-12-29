@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,6 +17,7 @@ import (
 
 	"ds-panel/internal/access"
 	"ds-panel/internal/install"
+	"ds-panel/internal/platform"
 	sdkv1 "ds-panel/sdk/v1"
 	"github.com/lib/pq"
 )
@@ -88,18 +88,20 @@ type TrustKeyInput struct {
 }
 
 type EndpointView struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	BaseURL   string    `json:"baseUrl"`
-	Status    string    `json:"status"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	BaseURL    string    `json:"baseUrl"`
+	Status     string    `json:"status"`
+	AllowLocal bool      `json:"allowLocal"`
+	CreatedAt  time.Time `json:"createdAt"`
 }
 
 type EndpointInput struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	BaseURL string `json:"baseUrl"`
-	Status  string `json:"status"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	BaseURL    string `json:"baseUrl"`
+	Status     string `json:"status"`
+	AllowLocal bool   `json:"allowLocal"`
 }
 
 type ImportInput struct {
@@ -276,7 +278,7 @@ func (h *Host) RevokeTrustKey(ctx context.Context, tx *sql.Tx, actor, keyID stri
 }
 
 func (h *Host) ListEndpoints(ctx context.Context, tx *sql.Tx) ([]EndpointView, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,name,base_url,status,created_at FROM authorized_endpoints ORDER BY id`)
+	rows, err := tx.QueryContext(ctx, `SELECT id,name,base_url,status,allow_local,created_at FROM authorized_endpoints ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +286,7 @@ func (h *Host) ListEndpoints(ctx context.Context, tx *sql.Tx) ([]EndpointView, e
 	out := []EndpointView{}
 	for rows.Next() {
 		var e EndpointView
-		if err = rows.Scan(&e.ID, &e.Name, &e.BaseURL, &e.Status, &e.CreatedAt); err != nil {
+		if err = rows.Scan(&e.ID, &e.Name, &e.BaseURL, &e.Status, &e.AllowLocal, &e.CreatedAt); err != nil {
 			return nil, err
 		}
 		e.CreatedAt = e.CreatedAt.UTC()
@@ -303,21 +305,34 @@ func (h *Host) SaveEndpoint(ctx context.Context, tx *sql.Tx, actor string, in En
 	if !endpointPattern.MatchString(in.ID) || !cleanLabel(in.Name, 96) || (in.Status != "enabled" && in.Status != "disabled") {
 		return EndpointView{}, ErrInvalidInput
 	}
-	u, err := url.Parse(in.BaseURL)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+	if _, err := platform.ValidateEndpointPolicy(platform.EndpointPolicy{
+		ID: in.ID, BaseURL: in.BaseURL, Status: "enabled", AllowLocal: in.AllowLocal,
+	}, h.Environment); err != nil {
+		if errors.Is(err, platform.ErrLocalForbidden) {
+			return EndpointView{}, access.Problem{Status: 403, Code: "local_endpoint_forbidden"}
+		}
+		if errors.Is(err, platform.ErrSSRFBlocked) {
+			return EndpointView{}, access.Problem{Status: 422, Code: "endpoint_ssrf_blocked"}
+		}
 		return EndpointView{}, ErrInvalidInput
 	}
 	var out EndpointView
-	err = tx.QueryRowContext(ctx, `INSERT INTO authorized_endpoints(id,name,base_url,status,created_by)
- VALUES($1,$2,$3,$4,$5)
- ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,base_url=EXCLUDED.base_url,status=EXCLUDED.status
- RETURNING id,name,base_url,status,created_at`, in.ID, in.Name, in.BaseURL, in.Status, actor).Scan(
-		&out.ID, &out.Name, &out.BaseURL, &out.Status, &out.CreatedAt,
+	err := tx.QueryRowContext(ctx, `INSERT INTO authorized_endpoints(id,name,base_url,status,allow_local,created_by)
+ VALUES($1,$2,$3,$4,$5,$6)
+ ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,base_url=EXCLUDED.base_url,status=EXCLUDED.status,
+ allow_local=EXCLUDED.allow_local,updated_at=clock_timestamp()
+ RETURNING id,name,base_url,status,allow_local,created_at`, in.ID, in.Name, in.BaseURL, in.Status, in.AllowLocal, actor).Scan(
+		&out.ID, &out.Name, &out.BaseURL, &out.Status, &out.AllowLocal, &out.CreatedAt,
 	)
-	if err == nil {
-		out.CreatedAt = out.CreatedAt.UTC()
+	if err != nil {
+		var p *pq.Error
+		if errors.As(err, &p) && p.Code == "23514" {
+			return EndpointView{}, access.Problem{Status: 403, Code: "local_endpoint_forbidden"}
+		}
+		return EndpointView{}, err
 	}
-	return out, err
+	out.CreatedAt = out.CreatedAt.UTC()
+	return out, nil
 }
 
 func (h *Host) ListPlugins(ctx context.Context, tx *sql.Tx, filterID string) ([]PluginView, error) {

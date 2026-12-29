@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -386,4 +387,191 @@ func (s Store) ManualRefund(ctx context.Context, requestID, key string, in Inter
 		}
 	}
 	return res, nil
+}
+
+// PrepareClose validates an operation eligible for audited manual closeout
+// before running live SyncStatus outside the database transaction.
+func (s Store) PrepareClose(ctx context.Context, in CloseoutInput) (LookupTarget, error) {
+	if !catalog.ValidID(in.OperationID) || !cleanText(in.Reason, 256) || !cleanText(in.Evidence, 1000) ||
+		(in.Resolution != "verified_succeeded" && in.Resolution != "confirmed_unexecuted") {
+		return LookupTarget{}, ErrInvalid
+	}
+	var t LookupTarget
+	var state string
+	err := s.Tx.QueryRowContext(ctx, `SELECT op.id,op.service_id,op.account_id,a.plugin_id,op.order_item_id,op.action,
+ op.request_key,op.remote_task_id,s.remote_id,op.reason_code,s.expires_at,op.state
+ FROM service_operations op
+ JOIN services s ON s.id=op.service_id
+ JOIN upstream_accounts a ON a.id=op.account_id
+ WHERE op.id=$1`, in.OperationID).Scan(
+		&t.OperationID, &t.ServiceID, &t.AccountID, &t.PluginID, &t.OrderID, &t.Action,
+		&t.RequestKey, &t.RemoteTaskID, &t.RemoteID, &t.ReasonCode, &t.SvcExpiresAt, &state,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return LookupTarget{}, ErrMissing
+	}
+	if err != nil {
+		return LookupTarget{}, err
+	}
+	if state != "manual" && state != "uncertain" && state != "checking" {
+		return LookupTarget{}, ErrConflict
+	}
+	if in.Resolution == "verified_succeeded" && !t.RemoteID.Valid {
+		// Provision without a remoteId must use manualLink (which verifies the
+		// remote resource exists and is unique); never fake success without evidence.
+		return LookupTarget{}, ErrEvidenceMismatch
+	}
+	if in.Resolution == "confirmed_unexecuted" && t.Action == "provision" && t.RemoteID.Valid {
+		return LookupTarget{}, ErrEvidenceMismatch
+	}
+	return t, nil
+}
+
+// ApplyManualClose finalizes an audited manual closeout using live upstream
+// SyncStatus evidence. It NEVER fabricates success without matching remote
+// state/expiry evidence and NEVER bypasses the ledger.
+func (s Store) ApplyManualClose(ctx context.Context, requestID string, in CloseoutInput, snap *upstream.ServiceSnapshot) (OperationSummary, error) {
+	var orderID sql.NullString
+	if err := s.Tx.QueryRowContext(ctx, "SELECT order_item_id FROM service_operations WHERE id=$1", in.OperationID).Scan(&orderID); errors.Is(err, sql.ErrNoRows) {
+		return OperationSummary{}, ErrMissing
+	} else if err != nil {
+		return OperationSummary{}, err
+	}
+	if orderID.Valid {
+		if _, err := s.Tx.ExecContext(ctx, "SELECT id FROM orders WHERE id=$1 FOR UPDATE", orderID.String); err != nil {
+			return OperationSummary{}, err
+		}
+	}
+
+	var c claimedOp
+	var svcStatus, suspendReason, state string
+	var syncMinutes int
+	var payloadRaw []byte
+	var now time.Time
+	err := s.Tx.QueryRowContext(ctx, `SELECT op.id,op.service_id,op.account_id,a.plugin_id,op.order_item_id,op.action,
+ op.request_key,op.remote_task_id,s.remote_id,op.reason_code,op.state,op.request_payload,
+ s.status,s.suspend_reason,s.expires_at,a.sync_minutes,clock_timestamp()
+ FROM service_operations op
+ JOIN services s ON s.id=op.service_id
+ JOIN upstream_accounts a ON a.id=op.account_id
+ WHERE op.id=$1 FOR UPDATE OF s, op`, in.OperationID).Scan(
+		&c.id, &c.serviceID, &c.accountID, &c.pluginID, &c.orderID, &c.action,
+		&c.requestKey, &c.remoteTaskID, &c.remoteID, &c.reasonCode, &state, &payloadRaw,
+		&svcStatus, &suspendReason, &c.svcExpiresAt, &syncMinutes, &now,
+	)
+	if err != nil {
+		return OperationSummary{}, err
+	}
+	if state != "manual" && state != "uncertain" && state != "checking" {
+		return OperationSummary{}, ErrConflict
+	}
+	now = now.UTC()
+
+	var prevExp *time.Time
+	if c.action == "renew" {
+		var rp struct {
+			PreviousExpiresAt *time.Time `json:"previousExpiresAt"`
+		}
+		_ = json.Unmarshal(payloadRaw, &rp)
+		if rp.PreviousExpiresAt != nil {
+			t := rp.PreviousExpiresAt.UTC()
+			prevExp = &t
+		} else if c.svcExpiresAt.Valid {
+			t := c.svcExpiresAt.Time.UTC()
+			prevExp = &t
+		}
+	}
+
+	if in.Resolution == "verified_succeeded" {
+		if snap == nil || !snap.Found || !c.remoteID.Valid {
+			return OperationSummary{}, ErrEvidenceMismatch
+		}
+		obs := snap.ObservedAt.UTC()
+		if obs.IsZero() {
+			obs = now
+		}
+		verified := false
+		switch c.action {
+		case "renew":
+			verified = snap.ExpiresAt != nil && (prevExp == nil || snap.ExpiresAt.UTC().After(*prevExp))
+		case "suspend":
+			verified = snap.Status == upstream.StatusSuspended
+		case "resume":
+			verified = snap.Status == upstream.StatusActive
+		case "terminate":
+			verified = snap.Status == upstream.StatusTerminated
+		case "provision":
+			verified = snap.Status == upstream.StatusActive && snap.ExpiresAt != nil
+		}
+		if !verified {
+			return OperationSummary{}, ErrEvidenceMismatch
+		}
+		res := upstream.NormalizeResult(c.action, upstream.OperationResult{
+			Outcome:     upstream.OutcomeSucceeded,
+			RemoteID:    c.remoteID.String,
+			EffectiveAt: &obs,
+			ExpiresAt:   snap.ExpiresAt,
+			Revision:    snap.Revision,
+			SafeMessage: "经人工同步核验远端实况确认成功结案",
+		}, nil, prevExp)
+		if res.Outcome != upstream.OutcomeSucceeded {
+			return OperationSummary{}, ErrEvidenceMismatch
+		}
+		if _, err = s.Tx.ExecContext(ctx, `INSERT INTO manual_interventions(operation_id,service_id,actor,action,reason,evidence,remote_id,request_id)
+ VALUES($1,$2,$3,'close_verified',$4,$5,$6,$7)`,
+			c.id, c.serviceID, s.User, strings.TrimSpace(in.Reason), strings.TrimSpace(in.Evidence), c.remoteID.String, requestID); err != nil {
+			return OperationSummary{}, err
+		}
+		if _, err = s.Tx.ExecContext(ctx, `INSERT INTO service_operation_events(operation_id,service_id,kind,outcome,message,actor,evidence)
+ VALUES($1,$2,'manual_close','succeeded','经人工同步核验远端实况确认成功结案',$3,jsonb_build_object('reason',$4::text,'evidence',$5::text,'remoteStatus',$6::text))`,
+			c.id, c.serviceID, s.User, strings.TrimSpace(in.Reason), strings.TrimSpace(in.Evidence), snap.Status); err != nil {
+			return OperationSummary{}, err
+		}
+		if err = applyNormalizedToTx(ctx, s.Tx, c, svcStatus, suspendReason, syncMinutes, now, res, upstream.CapabilitySet{}, true, DefaultEscalationTimeout, nil); err != nil {
+			return OperationSummary{}, err
+		}
+	} else {
+		// confirmed_unexecuted: reject if live upstream evidence contradicts unexecuted claim!
+		if c.action == "provision" && c.remoteID.Valid {
+			return OperationSummary{}, ErrEvidenceMismatch
+		}
+		if snap != nil && snap.Found {
+			switch c.action {
+			case "renew":
+				if snap.ExpiresAt != nil && prevExp != nil && snap.ExpiresAt.UTC().After(*prevExp) {
+					return OperationSummary{}, ErrEvidenceMismatch
+				}
+			case "terminate":
+				if snap.Status == upstream.StatusTerminated {
+					return OperationSummary{}, ErrEvidenceMismatch
+				}
+			}
+		}
+		if _, err = s.Tx.ExecContext(ctx, `UPDATE service_operations SET state='rejected',result_outcome='rejected',
+ error_code='manual_unexecuted',safe_message='经人工核实未执行，已结案等待重试或原路退款',lease_until=NULL,
+ completed_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1`, c.id); err != nil {
+			return OperationSummary{}, err
+		}
+		if c.orderID.Valid {
+			if _, err = s.Tx.ExecContext(ctx, `UPDATE orders SET delivery_state='failed',version=version+1 WHERE id=$1 AND pay_state='paid'`, c.orderID.String); err != nil {
+				return OperationSummary{}, err
+			}
+		}
+		if _, err = s.Tx.ExecContext(ctx, `INSERT INTO manual_interventions(operation_id,service_id,actor,action,reason,evidence,request_id)
+ VALUES($1,$2,$3,'close_unexecuted',$4,$5,$6)`,
+			c.id, c.serviceID, s.User, strings.TrimSpace(in.Reason), strings.TrimSpace(in.Evidence), requestID); err != nil {
+			return OperationSummary{}, err
+		}
+		if _, err = s.Tx.ExecContext(ctx, `INSERT INTO service_operation_events(operation_id,service_id,kind,outcome,error_code,message,actor,evidence)
+ VALUES($1,$2,'manual_close','rejected','manual_unexecuted','经人工核实未执行结案，不伪造成功且不绕过账本',$3,jsonb_build_object('reason',$4::text,'evidence',$5::text))`,
+			c.id, c.serviceID, s.User, strings.TrimSpace(in.Reason), strings.TrimSpace(in.Evidence)); err != nil {
+			return OperationSummary{}, err
+		}
+	}
+
+	var out OperationSummary
+	err = s.Tx.QueryRowContext(ctx, `SELECT id,action,state,error_code,safe_message,attempts FROM service_operations WHERE id=$1`, c.id).Scan(
+		&out.ID, &out.Action, &out.State, &out.ErrorCode, &out.SafeMessage, &out.Attempts,
+	)
+	return out, err
 }

@@ -20,6 +20,7 @@ import (
 	"ds-panel/internal/orders"
 	"ds-panel/internal/upstream"
 	"ds-panel/internal/upstream/mock"
+	"ds-panel/internal/upstream/rest"
 	"github.com/lib/pq"
 )
 
@@ -326,8 +327,12 @@ func (s Store) operationInterventions(ctx context.Context, opID string) ([]Inter
 
 func (s Store) ListUpstreams(ctx context.Context) ([]UpstreamSummary, error) {
 	rows, err := s.Tx.QueryContext(ctx, `SELECT a.id,a.name,a.plugin_id,a.status,a.sync_minutes,a.version,
- (SELECT count(*) FROM services sv WHERE sv.account_id=a.id)
- FROM upstream_accounts a ORDER BY a.name,a.id`)
+ (SELECT count(*) FROM services sv WHERE sv.account_id=a.id),
+ a.endpoint_id,a.secret_ref IS NOT NULL,a.secret_rotated_at,a.config,
+ coalesce(e.name,''),coalesce(e.base_url,''),coalesce(e.allow_local,false)
+ FROM upstream_accounts a
+ LEFT JOIN authorized_endpoints e ON e.id=a.endpoint_id
+ ORDER BY a.name,a.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -335,8 +340,43 @@ func (s Store) ListUpstreams(ctx context.Context) ([]UpstreamSummary, error) {
 	out := []UpstreamSummary{}
 	for rows.Next() {
 		var u UpstreamSummary
-		if err = rows.Scan(&u.ID, &u.Name, &u.PluginID, &u.Status, &u.SyncMinutes, &u.Version, &u.ServiceCount); err != nil {
+		var epID sql.NullString
+		var hasSecret, epLocal bool
+		var rotAt sql.NullTime
+		var cfgRaw []byte
+		var epName, epURL string
+		if err = rows.Scan(&u.ID, &u.Name, &u.PluginID, &u.Status, &u.SyncMinutes, &u.Version, &u.ServiceCount,
+			&epID, &hasSecret, &rotAt, &cfgRaw, &epName, &epURL, &epLocal); err != nil {
 			return nil, err
+		}
+		if u.PluginID == rest.PluginID {
+			cfg := rest.ParseStoredConfig(cfgRaw)
+			summary := &rest.ConfigSummary{
+				EndpointID:       epID.String,
+				EndpointName:     epName,
+				EndpointBaseURL:  epURL,
+				EndpointLocal:    epLocal,
+				SecretConfigured: hasSecret,
+				Config:           cfg,
+			}
+			if rotAt.Valid {
+				t := rotAt.Time.UTC()
+				summary.SecretRotatedAt = &t
+			}
+			u.Rest = summary
+			caps := upstream.CapabilitySet{
+				AdapterVersion: "generic-rest/v1",
+				Cycles:         cfg.SupportedCycles(),
+				Provision:      true,
+				Renew:          true,
+				Suspend:        true,
+				Resume:         cfg.SupportsResume,
+				Terminate:      true,
+				SyncStatus:     true,
+				Idempotent:     true,
+				AsyncQuery:     cfg.SupportsLookup,
+			}
+			u.Capabilities = &caps
 		}
 		out = append(out, u)
 	}
@@ -730,6 +770,13 @@ func (s Store) RequestResume(ctx context.Context, in ResumeInput, key string, ad
 		st, err := mock.ReadState(ctx, s.Tx, svc.accountID)
 		if err == nil && !st.SupportsResume {
 			return OperationSummary{}, ErrResumeNotSupported
+		}
+	} else if svc.pluginID == rest.PluginID {
+		var cfgRaw []byte
+		if err := s.Tx.QueryRowContext(ctx, "SELECT config FROM upstream_accounts WHERE id=$1", svc.accountID).Scan(&cfgRaw); err == nil {
+			if !rest.ParseStoredConfig(cfgRaw).SupportsResume {
+				return OperationSummary{}, ErrResumeNotSupported
+			}
 		}
 	}
 

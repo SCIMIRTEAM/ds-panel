@@ -11,6 +11,7 @@ import (
 	"ds-panel/internal/access"
 	"ds-panel/internal/upstream"
 	"ds-panel/internal/upstream/mock"
+	"ds-panel/internal/upstream/rest"
 )
 
 const DefaultEscalationTimeout = 30 * time.Minute
@@ -41,6 +42,7 @@ var (
 	ErrMockForbidden      = access.Problem{Status: 403, Code: "mock_forbidden"}
 	ErrUpstreamDisabled   = access.Problem{Status: 409, Code: "upstream_disabled"}
 	ErrKeyRequired        = access.Problem{Status: 400, Code: "idempotency_required"}
+	ErrEvidenceMismatch   = access.Problem{Status: 409, Code: "evidence_mismatch"}
 )
 
 // BackoffDelay computes the 5s / 30s / 2m / 10m lookup retry backoff with
@@ -187,6 +189,7 @@ type UpstreamSummary struct {
 	ServiceCount int                     `json:"serviceCount"`
 	Capabilities *upstream.CapabilitySet `json:"capabilities,omitempty"`
 	Mock         *mock.State             `json:"mock,omitempty"`
+	Rest         *rest.ConfigSummary     `json:"rest,omitempty"`
 }
 
 type RenewInput struct {
@@ -227,6 +230,13 @@ type InterventionInput struct {
 type LinkInput struct {
 	OperationID string `json:"operationId"`
 	RemoteID    string `json:"remoteId"`
+	Reason      string `json:"reason"`
+	Evidence    string `json:"evidence"`
+}
+
+type CloseoutInput struct {
+	OperationID string `json:"operationId"`
+	Resolution  string `json:"resolution"` // "verified_succeeded" | "confirmed_unexecuted"
 	Reason      string `json:"reason"`
 	Evidence    string `json:"evidence"`
 }

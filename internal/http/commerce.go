@@ -76,9 +76,24 @@ func (a *auth) commerce(w http.ResponseWriter, r *http.Request, run *install.Run
 			}
 		}
 	}
-	result, err := identity.Authorized(ctx, run.DB, token, op.event, op.permission, func(tx *sql.Tx, actor access.Account) (payload, string, error) {
-		return op.perform(ctx, catalog.Store{Tx: tx, Currency: run.Settings.Currency, Environment: run.Settings.Mode}, actor)
-	})
+	recent := false
+	if route == "POST admin/upstreams" {
+		if acc, ok := op.input.(*catalog.Account); ok && strings.TrimSpace(acc.APISecret) != "" {
+			recent = true
+		}
+	}
+	var result identity.Result
+	var err error
+	if recent {
+		result, err = identity.Audited(ctx, run.DB, token, op.event, op.permission, true, func(tx *sql.Tx, actor access.Account, audit identity.Audit) (payload, string, error) {
+			audit.Metadata["secretRotated"] = true
+			return op.perform(ctx, catalog.Store{Tx: tx, Currency: run.Settings.Currency, Environment: run.Settings.Mode, Vault: run.Vault}, actor)
+		})
+	} else {
+		result, err = identity.Authorized(ctx, run.DB, token, op.event, op.permission, func(tx *sql.Tx, actor access.Account) (payload, string, error) {
+			return op.perform(ctx, catalog.Store{Tx: tx, Currency: run.Settings.Currency, Environment: run.Settings.Mode, Vault: run.Vault}, actor)
+		})
+	}
 	if err != nil {
 		reject(w, 503, "unavailable")
 	} else {
