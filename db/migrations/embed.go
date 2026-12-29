@@ -29,3 +29,6 @@ var GenericRest string
 
 //go:embed 009_support_content.sql
 var SupportContent string
+
+//go:embed 010_themes_market.sql
+var ThemesMarket string

@@ -166,7 +166,25 @@ func applySupportContent(ctx context.Context, tx *sql.Tx, user string) error {
 	return err
 }
 
-const latestSchema = 9
+func applyThemesMarket(ctx context.Context, tx *sql.Tx, user string) error {
+	role := pq.QuoteIdentifier(user)
+	for _, stmt := range []string{
+		migrations.ThemesMarket,
+		"REVOKE ALL ON theme_bindings,market_settings,market_entries FROM PUBLIC, " + role,
+		"GRANT SELECT ON theme_bindings,market_settings,market_entries TO " + role,
+		"GRANT UPDATE(plugin_id) ON theme_bindings TO " + role,
+		"GRANT UPDATE(mode,endpoint_id,catalog_key) ON market_settings TO " + role,
+		"GRANT INSERT,UPDATE(key_id,revoked,entry,source,listed) ON market_entries TO " + role,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version,checksum) VALUES(10,$1)", digest([]byte(migrations.ThemesMarket)))
+	return err
+}
+
+const latestSchema = 10
 
 func schemaVersion(ctx context.Context, q queryer) int {
 	var count int
@@ -175,7 +193,7 @@ func schemaVersion(ctx context.Context, q queryer) int {
 	if err != nil || count > latestSchema || len(checksums) != count {
 		return 0
 	}
-	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream, migrations.Plugins, migrations.Payments, migrations.GenericRest, migrations.SupportContent}
+	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream, migrations.Plugins, migrations.Payments, migrations.GenericRest, migrations.SupportContent, migrations.ThemesMarket}
 	for i, sum := range checksums {
 		if sum != digest([]byte(sources[i])) {
 			return 0
@@ -278,7 +296,12 @@ func (s Store) Upgrade(ctx context.Context, user, file string) error {
 			if applySupportContent(ctx, tx, c.Connection.User) != nil {
 				return ErrUpgrade
 			}
-			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','009','success',gen_random_uuid())`); err != nil {
+			fallthrough
+		case 9:
+			if applyThemesMarket(ctx, tx, c.Connection.User) != nil {
+				return ErrUpgrade
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','010','success',gen_random_uuid())`); err != nil {
 				return ErrUpgrade
 			}
 		default:
