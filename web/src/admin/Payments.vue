@@ -302,7 +302,7 @@ onMounted(load)
     <Card v-if="!payments.length">
       <LoadState state="empty" title="暂无支付记录" description="外部收银尝试、异常来款与站内入账记录会显示在此处。不提供手工将未知支付改为已支付的入口。" />
     </Card>
-    <div v-else class="data-table-wrap">
+    <div v-else class="data-table-wrap admin-card-table">
       <table class="data-table">
         <thead>
           <tr><th>渠道与订单</th><th>金额与状态</th><th>交易标识</th><th>异常与退款</th><th>操作</th></tr>
@@ -363,7 +363,7 @@ onMounted(load)
     <Card v-if="!channels.length">
       <LoadState state="empty" title="尚未登记支付渠道" :description="canManageChannels ? '站点所有者可登记支付渠道并加密保存回调签名密钥。' : '请联系站点所有者配置支付渠道。'" />
     </Card>
-    <div v-else class="data-table-wrap">
+    <div v-else class="data-table-wrap admin-card-table">
       <table class="data-table">
         <thead>
           <tr><th>渠道名称</th><th>状态</th><th>插件与商户</th><th>签名密钥与回调</th><th>操作</th></tr>
@@ -405,7 +405,7 @@ onMounted(load)
     <Card v-if="!events.length">
       <LoadState state="empty" title="暂无回调与查询事件" description="所有通过验签的支付/退款回调与主动查询核验结果均按事件号去重并不可篡改记录。" />
     </Card>
-    <div v-else class="data-table-wrap">
+    <div v-else class="data-table-wrap admin-card-table">
       <table class="data-table">
         <thead>
           <tr><th>渠道</th><th>处理结果</th><th>事件与交易号</th><th>金额</th><th>通知与时间</th></tr>
@@ -452,7 +452,7 @@ onMounted(load)
     <Card v-if="!refunds.length">
       <LoadState state="empty" title="暂无退款记录" description="整单退款、异常款原路退款与充值余额不足转人工的记录均显示于此。" />
     </Card>
-    <div v-else class="data-table-wrap">
+    <div v-else class="data-table-wrap admin-card-table">
       <table class="data-table">
         <thead>
           <tr><th>退款单与订单</th><th>状态</th><th>金额</th><th>参考与说明</th><th>退款操作</th></tr>
@@ -567,6 +567,8 @@ onMounted(load)
   </Sheet>
 </template>
 
+<style src="../ui/admin-layout.css"></style>
+
 <style scoped>
 .kpi-card .metric-value { margin: 0; color: var(--heading) }
 .kpi-caption { margin: 0; font: var(--body-small); color: var(--text-secondary) }
@@ -594,7 +596,8 @@ p.boundary-copy { padding: var(--space-md) var(--space-lg) }
 .cell-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; text-align: left }
 .cell-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; min-width: 0 }
 .cell-stack p { margin: 0 }
-.amount { overflow-wrap: anywhere }
+.amount { white-space: nowrap }
+.data-table th { white-space: nowrap }
 .anomaly-note {
   padding: var(--space-sm) var(--space-md); background: var(--danger-soft); color: var(--danger);
   border-radius: var(--radius-control); font: var(--body-small); line-height: 1.6;

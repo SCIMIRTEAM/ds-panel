@@ -107,7 +107,7 @@ onMounted(() => load())
       <p class="secondary small">核对 {{ currency }} 分录、账户快照、订单收款与冲正记录。保留最近 10 次结果供查看。</p>
 
       <LoadState v-if="!overview.runs.length" state="empty" title="暂无对账记录" description="执行对账后，将显示核对结果和请求编号。" />
-      <div v-else class="data-table-wrap inner-table">
+      <div v-else class="data-table-wrap inner-table admin-card-table">
         <table class="data-table">
           <thead>
             <tr><th>核对时间</th><th>结果</th><th>请求编号</th><th>差异明细</th></tr>
@@ -148,7 +148,7 @@ onMounted(() => load())
       <h2>发件箱投递</h2><span class="secondary small">待处理任务优先</span>
     </div>
     <Card v-if="!jobs.length"><LoadState state="empty" title="暂无任务" description="充值、支付和冲正入账后将生成投递任务。" /></Card>
-    <div v-else class="data-table-wrap">
+    <div v-else class="data-table-wrap admin-card-table">
       <table class="data-table">
         <thead>
           <tr><th>事件类型</th><th>状态</th><th>投递目标</th><th>事件编号</th><th>投递详情</th></tr>
@@ -190,7 +190,10 @@ onMounted(() => load())
   </template>
 </template>
 
+<style src="../ui/admin-layout.css"></style>
+
 <style scoped>
+.data-table th { white-space: nowrap }
 .kpi-card .metric-value { margin: 0; color: var(--heading) }
 .money-value { font-size: clamp(1.15rem, 1.5vw, 1.4rem); overflow-wrap: anywhere }
 .kpi-caption { margin: 0; font: var(--body-small); color: var(--text-secondary) }

@@ -172,7 +172,7 @@ onMounted(() => run(() => find(0)))
             <label class="stack filter-control">顺序
               <select v-model="filters.direction"><option value="desc">降序</option><option value="asc">升序</option></select>
             </label>
-            <PillButton type="submit" :loading="busy" icon="search">查询用户</PillButton>
+            <PillButton type="submit" class="filter-submit" :loading="busy" icon="search">查询用户</PillButton>
           </form>
 
           <div class="list-meta row spread">
@@ -180,8 +180,8 @@ onMounted(() => run(() => find(0)))
             <span class="secondary small">当前显示 {{ users.length }} 个账号</span>
           </div>
 
-          <div class="data-table-wrap">
-            <table class="data-table">
+          <div class="data-table-wrap admin-card-table">
+            <table class="data-table users-table">
               <thead>
                 <tr><th>用户</th><th>角色</th><th>状态</th><th>注册时间</th></tr>
               </thead>
@@ -246,6 +246,8 @@ onMounted(() => run(() => find(0)))
   </div>
 </template>
 
+<style src="../ui/admin-layout.css"></style>
+
 <style scoped>
 .users-page { min-width: 0 }
 .side-stack, .main-stack { display: grid; gap: var(--grid-gap); align-content: start; min-width: 0 }
@@ -275,10 +277,28 @@ onMounted(() => run(() => find(0)))
 .detail-actions { margin-top: var(--space-xs) }
 
 .filter-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 12px 16px;
   padding: var(--space-lg); background: var(--surface);
   border: var(--line) solid var(--border); border-radius: var(--radius-card);
 }
-.filter-control { flex: 1 1 140px; min-width: 0 }
+@media (min-width: 1100px) {
+  .filter-bar { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+}
+.filter-bar :deep(.field) { min-width: 0 }
+.filter-control { min-width: 0; white-space: nowrap }
+.filter-submit { width: 100%; align-self: end }
+.users-table { table-layout: fixed }
+.users-table th { white-space: nowrap }
+.users-table th:nth-child(1) { width: 44% }
+.users-table th:nth-child(2) { width: 24% }
+.users-table th:nth-child(3) { width: 12% }
+.users-table th:nth-child(4) { width: 20% }
+@container (max-width: 1060px) {
+  .users-table { table-layout: auto }
+}
 .list-meta { padding-inline: var(--space-xs) }
 
 .user-cell { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm); min-width: 0; text-align: left }
@@ -291,5 +311,6 @@ onMounted(() => run(() => find(0)))
   .user-cell { justify-content: flex-end; text-align: right }
   .role-chips { justify-content: flex-end }
   .filter-bar .pill { width: 100% }
+  .user-cell :deep(.pill) { width: auto }
 }
 </style>

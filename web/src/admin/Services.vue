@@ -218,7 +218,7 @@ onMounted(() => {
     <Card v-if="!servicesList.length">
       <LoadState state="empty" title="暂无实例" description="已付款且配置有效上游适配器的订单会自动生成实例。" />
     </Card>
-    <div v-else class="data-table-wrap">
+    <div v-else class="data-table-wrap admin-card-table">
       <table class="data-table">
         <thead>
           <tr><th>实例</th><th>状态</th><th>上游与远端</th><th>到期 / 修订</th><th>操作</th></tr>
@@ -281,7 +281,7 @@ onMounted(() => {
     <Card v-if="!operations.length">
       <LoadState state="empty" title="暂无上游操作" description="开通、续费、暂停、恢复与终止操作会按顺序记录在此。" />
     </Card>
-    <div v-else class="data-table-wrap">
+    <div v-else class="data-table-wrap admin-card-table">
       <table class="data-table">
         <thead>
           <tr><th>操作与实例</th><th>状态</th><th>上游与订单</th><th>重试与远端</th><th>时间线与处置</th></tr>
@@ -340,7 +340,7 @@ onMounted(() => {
     <Card v-if="!manualOps.length">
       <LoadState state="empty" title="暂无待人工处置项" description="所有上游操作均已收敛，或正在自动退避对查中。" />
     </Card>
-    <div v-else class="data-table-wrap">
+    <div v-else class="data-table-wrap admin-card-table">
       <table class="data-table">
         <thead>
           <tr><th>操作与服务</th><th>状态</th><th>上游与操作键</th><th>结果与时间线</th><th>处置</th></tr>
@@ -488,7 +488,10 @@ onMounted(() => {
   </Sheet>
 </template>
 
+<style src="../ui/admin-layout.css"></style>
+
 <style scoped>
+.data-table th { white-space: nowrap }
 .pill-link {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   min-height: var(--control-height); max-width: 100%; padding: 0 14px;
