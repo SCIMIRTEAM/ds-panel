@@ -1,6 +1,21 @@
-# 第 03 阶段 · 安装闭环
+# 第 04 阶段 · 安装与账号管理
 
 每个站点需要独立的空数据库、数据卷和根密钥。先确定规范访问地址，再进行安装。演示与正式环境相互独立，环境在安装后固定。正常启动不会重新初始化或自动运行迁移。
+
+## 从第 03 阶段升级
+
+新站点在同一安装事务中顺序执行 001 和 002。已有站点需要停服备份，在原服务身份下用新版程序执行一次 `ds-panel migrate`。升级从原加密配置读取目标库、证书和运行账号，另行提供 `DS_DB_USER` 与 `DS_DB_PASSWORD_FILE` 指向原 schema 所有者及其私有凭据文件。原有数据路径、根密钥及双标记必须匹配。请勿重跑初始化。升级完成后卸载迁移凭据，再以运行账号启动。
+
+随包 Compose 在 `deploy/` 中执行以下命令。保留原项目名、端口、卷及规范地址。请先确认数据库进程健康。
+
+```sh
+docker compose stop app
+docker compose build app
+docker compose -f docker-compose.yml -f install.yml run --rm --no-deps app migrate
+docker compose up -d app
+```
+
+升级程序取得本机排他锁与库内咨询锁，检查版本和摘要，在单一事务中迁移。重复执行已完成的迁移不会新建用户。普通服务检测到旧版本时只进入维护状态。失败后核对版本、权限与备份，禁止通过删除安装标记重试。回退需同时还原同一时间点的数据库、状态文件和对应程序版本。
 
 ## Linux Compose
 
@@ -81,14 +96,43 @@ CREATE SCHEMA ds_panel AUTHORIZATION ds_migration;
 
 默认只允许从回环直连 `http://127.0.0.1:8080`。在同机反代上终止 TLS 时，设置 `DS_ORIGIN=https://panel.example.invalid` 和 `DS_TRUSTED_PROXY=127.0.0.1`，替换为实际站点及反代来源。来源也可为受控的窄 CIDR。代理须覆盖 Host 为规范外部主机名并覆盖 X-Forwarded-Proto 为 https，保留浏览器 Origin。限制后端端口仅反代可达，禁止记录请求体、Cookie 和令牌。只有来自可信地址且满足上述条件的请求可访问向导。
 
-安装 API 使用同源的 `/api/v1/install/` 前缀。`GET status` 查询阶段并在有效会话下恢复 CSRF 令牌，`POST claim` 只接收表单字段 `code`，`POST checks` 要求空请求体、会话 Cookie 和 `X-CSRF-Token`。写请求均核对 Origin。检测不回显凭据或原始数据库错误。
+安装 API 使用同源的 `/api/v1/install/` 前缀。`GET status` 在待领取阶段下发匿名 Cookie 和 `claimCsrf`，在有效安装会话下恢复 CSRF 令牌。`POST claim` 携带该匿名 Cookie、`X-CSRF-Token` 和唯一表单字段 `code`，`POST checks` 要求空请求体、会话 Cookie 和 `X-CSRF-Token`。写请求均核对 Origin。检测不回显凭据或原始数据库错误。
 
 ## 安装、恢复和登录
 
 - 安装会话提交 `POST database` 校验配置并领取临时数据库引用。接着 `POST site` 提交站点和首管信息，返回非敏感摘要及确认标识。最后 `POST submit` 只携带 `requestId`。这三步使用 JSON、安装 Cookie 和 `X-CSRF-Token`。刷新页面需要从检测继续，进程重启需本机重新签发。并发确认或重复提交返回 409。
 - 站点根密钥单独保管。将 `state/runtime.enc`、`state/install.lock` 和数据库做一致性备份，另外离线备份根密钥。保留 `state/bootstrap.guard` 文件作为本机排他锁。请勿手工编辑或移除安装证据。
 - 出现 DS-I301 时核对密钥、文件权限、规范地址、数据库连通性和双标记。若有 `state/install.pending` 或提示 DS-I302，在本机以原服务身份和相同路径执行 `ds-panel recover`。程序会验证密钥与批次，并在数据库咨询锁内核实状态。DS-I303 表示事务未提交，旧会话已作废，可执行 `ds-panel reissue-code` 重试。DS-I304 表示已提交并完成文件发布。若无可靠待完成文件或标记不匹配，停止安装并从同批备份恢复。DS-I305 表示安装目标含有来源不明的数据，将持续阻断当前引导。请在本机检查并换用已授权的独立空库，随后重新签发安装码。没有公开恢复接口。
-- 安装成功后 `/install` 和安装 API 关闭。访问 `/login` 后由 `GET /api/v1/auth/session` 获取会话信息和 CSRF 令牌。`POST /api/v1/auth/login` 接收 JSON，登录后更换会话标识。`POST /api/v1/auth/logout` 为空请求体，撤销服务端会话。`POST /api/v1/auth/theme` 仅接受登录账号本人的 system、light 或 dark 偏好。三者都校验 Origin 与 CSRF。会话空闲 30 分钟或达到 12 小时即过期。首次登录显示 MFA 引导，实际绑定属于第 04 阶段。
+- 安装成功后 `/install` 和安装 API 关闭。访问 `/login` 后由 `GET /api/v1/auth/session` 获取会话信息和 CSRF 令牌。`POST /api/v1/auth/login` 接收 JSON，登录后更换会话标识。`POST /api/v1/auth/logout` 为空请求体，撤销服务端会话。`POST /api/v1/auth/theme` 仅接受登录账号本人的 system、light 或 dark 偏好。三者都校验 Origin 与 CSRF。会话空闲 30 分钟或达到 12 小时即过期。首次登录可通过安全中心绑定验证器。
+
+## 账号与权限
+
+公开注册默认关闭。所有者或管理员在 `/admin` 复核身份后方可开启。访客通过 `/register` 注册，默认获得普通用户角色。个人中心 `/account` 支持显示名称、修改密码、管理会话、验证器和查看本人安全活动。规范邮箱用作登录标识。
+
+- 所有用户写操作使用 JSON POST，需同源、Cookie 和 `X-CSRF-Token`。登录、挑战、复核与凭据轮换后，使用响应中的新 CSRF 值。旧账号会话在角色、密码、MFA 或状态变化后失效。后台修改角色会要求目标用户重新登录。
+- 注册、登录、密码恢复、改密、身份复核和动态码按操作与账号每分钟最多 8 次，同一连接来源合计每分钟最多 24 次。采用单进程内存限速，重启重置。反代后的请求共享直接代理的来源额度，不信任任意转发 IP。
+- 身份复核有效 5 分钟，已绑定 MFA 时还需当前动态码或未使用的恢复码。每个动态码时间步只接受一次。绑定后离线保存 10 组一次性恢复码。重新生成后旧码失效。
+- 无邮件渠道时，仅能由另一名有权限的管理人员核实身份后在用户详情中签发恢复令牌，选择固定原因并通过安全渠道单独交付。令牌 15 分钟内可使用一次，重新签发会替换旧令牌。在 `/recover` 完成密码重设后仍需验证原 MFA。遗失验证器且没有可用恢复码时，单独执行受审计的 MFA 重置。请妥善保管所有者凭据及离线恢复码，避免唯一所有者失去登录能力。
+- 管理员可管理普通及业务角色账号。仅所有者可管理管理员或其他所有者，系统保留至少一位启用的所有者。用户管理与站点审计页面仅向具有对应权限的账号开放。财务和所有者可以复核身份并指定对象和原因后验证调账权限，当前阶段不写入账本。
+
+### 同源接口
+
+下表省略 `/api/v1/` 前缀。用户搜索、审计查询每页 50 项，使用 `offset` 翻页。请关闭请求体和认证头日志，浏览器一次性展示的凭据不得放入 URL 或持久化存储。
+
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| GET | `auth/session`、`me` | 登录状态与 CSRF、本人资料 |
+| POST | `auth/register`、`auth/login`、`auth/challenge` | 注册和登录。启用 MFA 时登录返回 202，二步挑战 5 分钟有效 |
+| POST | `auth/reauth`、`auth/recover`、`auth/logout`、`auth/theme` | 复核、使用人工恢复令牌、登出及外观设置 |
+| POST | `me/profile`、`me/password` | 修改显示名称和密码 |
+| GET | `me/sessions`、`me/activity` | 本人活跃会话和安全摘要 |
+| POST | `me/sessions/revoke` | 按会话 ID 撤销或撤销全部其他会话 |
+| POST | `me/mfa/enroll`、`me/mfa/activate`、`me/mfa/regenerate`、`me/mfa/disable` | 绑定准备、验证激活、更新恢复码、解绑 |
+| GET | `admin/users` | 按 id 查看详情，或按 q、role、status 筛选，sort、direction 排序 |
+| POST | `admin/registration`、`admin/users/status`、`admin/users/roles`、`admin/users/revoke` | 注册设置、启停账号、角色、撤销所有会话 |
+| POST | `admin/users/recover`、`admin/users/reset-mfa` | 人工恢复和多因素重置 |
+| POST | `admin/ledger/adjust-check` | 调账权限校验，原因限 duplicate 或 reconciliation |
+| GET | `admin/audit` | 只读查询，支持 target、action、outcome、request_id |
 
 ## 本地验证
 
