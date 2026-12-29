@@ -12,6 +12,7 @@ import (
 
 	"ds-panel/internal/identity"
 	"ds-panel/internal/install"
+	"ds-panel/internal/platform"
 	"ds-panel/web"
 )
 
@@ -22,6 +23,9 @@ func New(c Config) http.Handler {
 	deployment := &install.Deployment{Store: c.Gate.Store, Origin: c.Access.origin}
 	if _, err := deployment.Current(context.Background()); err != nil {
 		log.Print(err)
+	}
+	if c.WorkerContext != nil {
+		go consume(c.WorkerContext, deployment)
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -94,4 +98,26 @@ func New(c Config) http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// Recheck installation markers on each batch, including after an in-process
+// installation. A site in maintenance mode cannot run background effects.
+func consume(ctx context.Context, d *install.Deployment) {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			batch, cancel := context.WithTimeout(ctx, 5*time.Second)
+			run, err := d.Current(batch)
+			if err == nil && run != nil {
+				if err = (platform.Worker{DB: run.DB}).Drain(batch); err != nil && ctx.Err() == nil {
+					log.Print("DS-J101: outbox processing interrupted")
+				}
+			}
+			cancel()
+		}
+	}
 }

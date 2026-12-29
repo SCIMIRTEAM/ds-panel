@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,10 +18,12 @@ const (
 )
 
 type Config struct {
-	Database install.Database
-	External install.ExternalTarget
-	Gate     *install.Gate
-	Access   Access
+	WorkerContext context.Context
+	DemoTopUp     bool
+	Database      install.Database
+	External      install.ExternalTarget
+	Gate          *install.Gate
+	Access        Access
 }
 
 func respond(w http.ResponseWriter, status int, value any) {

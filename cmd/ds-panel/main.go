@@ -110,7 +110,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 			PasswordFile: env("DB_PASSWORD_FILE", ""), TLSName: env("DB_TLS_NAME", ""), CAFile: env("DB_CA_FILE", ""),
 		}
 		ext := install.ExternalTarget{Address: env("EXTERNAL_DB_ADDR", ""), Host: env("EXTERNAL_DB_HOST", ""), Name: env("EXTERNAL_DB_NAME", "")}
-		return serve(ctx, ln, httpapi.New(httpapi.Config{Gate: install.NewGate(store), Access: access, Database: db, External: ext}))
+		return serve(ctx, ln, httpapi.New(httpapi.Config{WorkerContext: ctx, DemoTopUp: env("DEMO_TOPUP", "") == "true", Gate: install.NewGate(store), Access: access, Database: db, External: ext}))
 	default:
 		return errors.New("usage: ds-panel init|reissue-code|recover|migrate|serve|health [--data dir] [--key-file path] [--listen host:port]")
 	}
