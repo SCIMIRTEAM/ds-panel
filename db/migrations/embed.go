@@ -17,3 +17,6 @@ var Ledger string
 
 //go:embed 005_upstream.sql
 var Upstream string
+
+//go:embed 006_plugins.sql
+var Plugins string

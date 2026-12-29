@@ -134,6 +134,8 @@ type Runtime struct {
 	Vault    Vault
 	DB       *sql.DB
 	Settings Settings
+	SiteID   string
+	DataDir  string
 }
 
 type Deployment struct {
@@ -194,5 +196,5 @@ func (d *Deployment) Current(ctx context.Context) (*Runtime, error) {
 	if fingerprint != d.fingerprint || !c.matches(ctx, d.run) || schemaVersion(ctx, d.run) != latestSchema {
 		return nil, ErrMaintenance
 	}
-	return &Runtime{DB: d.run.DB, Settings: c.Settings, Vault: Vault{s, c.Marker.SiteID}}, nil
+	return &Runtime{DB: d.run.DB, Settings: c.Settings, Vault: Vault{s, c.Marker.SiteID}, SiteID: c.Marker.SiteID, DataDir: s.Data}, nil
 }

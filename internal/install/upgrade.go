@@ -95,7 +95,27 @@ func applyUpstream(ctx context.Context, tx *sql.Tx, user string) error {
 	return err
 }
 
-const latestSchema = 5
+func applyPlugins(ctx context.Context, tx *sql.Tx, user string) error {
+	role := pq.QuoteIdentifier(user)
+	for _, stmt := range []string{
+		migrations.Plugins,
+		"REVOKE ALL ON trusted_keys,authorized_endpoints,plugins,plugin_versions,plugin_grants,plugin_settings,plugin_kv,plugin_kv_backups,plugin_events,plugin_event_deliveries,plugin_invocations FROM PUBLIC, " + role,
+		"GRANT SELECT,INSERT ON trusted_keys,plugin_versions,plugin_grants,plugin_settings,plugin_kv_backups,plugin_events,plugin_invocations TO " + role,
+		"GRANT UPDATE(status,revoked_at,revoked_by,note) ON trusted_keys TO " + role,
+		"GRANT SELECT,INSERT,UPDATE ON authorized_endpoints,plugins,plugin_event_deliveries TO " + role,
+		"GRANT UPDATE(removed_at) ON plugin_versions TO " + role,
+		"GRANT UPDATE(revoked_at,revoked_by) ON plugin_grants TO " + role,
+		"GRANT SELECT,INSERT,UPDATE,DELETE ON plugin_kv,secrets TO " + role,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version,checksum) VALUES(6,$1)", digest([]byte(migrations.Plugins)))
+	return err
+}
+
+const latestSchema = 6
 
 func schemaVersion(ctx context.Context, q queryer) int {
 	var count int
@@ -104,7 +124,7 @@ func schemaVersion(ctx context.Context, q queryer) int {
 	if err != nil || count > latestSchema || len(checksums) != count {
 		return 0
 	}
-	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream}
+	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream, migrations.Plugins}
 	for i, sum := range checksums {
 		if sum != digest([]byte(sources[i])) {
 			return 0
@@ -187,7 +207,12 @@ func (s Store) Upgrade(ctx context.Context, user, file string) error {
 			if applyUpstream(ctx, tx, c.Connection.User) != nil {
 				return ErrUpgrade
 			}
-			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','005','success',gen_random_uuid())`); err != nil {
+			fallthrough
+		case 5:
+			if applyPlugins(ctx, tx, c.Connection.User) != nil {
+				return ErrUpgrade
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','006','success',gen_random_uuid())`); err != nil {
 				return ErrUpgrade
 			}
 		default:
