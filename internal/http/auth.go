@@ -21,10 +21,11 @@ const authCookie = "__Host-ds_session"
 const authPrefix = "/api/v1/auth/"
 
 type auth struct {
-	key      []byte
-	mu       sync.Mutex
-	until    time.Time
-	attempts map[string]int
+	demoTopUp bool
+	key       []byte
+	mu        sync.Mutex
+	until     time.Time
+	attempts  map[string]int
 }
 
 // Limit both principals and socket peers (a proxy shares the peer budget).
@@ -124,7 +125,7 @@ func (a *auth) serve(w http.ResponseWriter, r *http.Request, run *install.Runtim
 	path := r.URL.Path
 	if r.Method == "GET" {
 		switch path {
-		case "/", "/login", "/register", "/recover", "/home", "/account", "/admin", "/shop", "/orders", "/admin/products", "/admin/orders", authPrefix + "session":
+		case "/", "/login", "/register", "/recover", "/home", "/account", "/admin", "/shop", "/orders", "/admin/products", "/admin/orders", "/wallet", "/admin/ledger", authPrefix + "session":
 			a.page(w, r, run, index, token)
 			return
 		}
@@ -132,7 +133,7 @@ func (a *auth) serve(w http.ResponseWriter, r *http.Request, run *install.Runtim
 		reject(w, 403, "session_required")
 		return
 	}
-	if strings.HasPrefix(path, "/api/v1/") && commerce(w, r, run, token) {
+	if strings.HasPrefix(path, "/api/v1/") && (a.money(w, r, run, token) || commerce(w, r, run, token)) {
 		return
 	}
 	event, ok := routes[r.Method+" "+strings.TrimPrefix(path, "/api/v1/")]
@@ -207,7 +208,7 @@ func (a *auth) page(w http.ResponseWriter, r *http.Request, run *install.Runtime
 			}
 		}
 		respond(w, 200, map[string]any{"account": account, "email": account.Email, "site": run.Settings.Name,
-			"mode": run.Settings.Mode, "currency": run.Settings.Currency, "timezone": run.Settings.Timezone, "csrf": a.csrf(token), "registration": registration, "challenge": challenge})
+			"mode": run.Settings.Mode, "demoTopUp": a.demoTopUp && run.Settings.Mode == "demo", "currency": run.Settings.Currency, "timezone": run.Settings.Timezone, "csrf": a.csrf(token), "registration": registration, "challenge": challenge})
 		return
 	}
 	public := path == "/login" || path == "/register" || path == "/recover"
@@ -219,7 +220,7 @@ func (a *auth) page(w http.ResponseWriter, r *http.Request, run *install.Runtime
 		http.Redirect(w, r, "/home", 303)
 		return
 	}
-	permissions := map[string]string{"/admin/products": "catalog.manage", "/admin/orders": "order.summary", "/shop": "shop.use", "/orders": "shop.use"}
+	permissions := map[string]string{"/wallet": "shop.use", "/admin/ledger": "ledger.reconcile", "/admin/products": "catalog.manage", "/admin/orders": "order.summary", "/shop": "shop.use", "/orders": "shop.use"}
 	if perm := permissions[path]; perm != "" && !account.Has(perm) {
 		reject(w, 403, "forbidden")
 		return

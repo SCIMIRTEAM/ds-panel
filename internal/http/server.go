@@ -19,7 +19,7 @@ import (
 func New(c Config) http.Handler {
 	mux := http.NewServeMux()
 	c.register(mux)
-	accounts := auth{key: []byte(identity.Token())}
+	accounts := auth{demoTopUp: c.DemoTopUp, key: []byte(identity.Token())}
 	deployment := &install.Deployment{Store: c.Gate.Store, Origin: c.Access.origin}
 	if _, err := deployment.Current(context.Background()); err != nil {
 		log.Print(err)

@@ -157,8 +157,19 @@ func Run(ctx context.Context, db *sql.DB, vault Vault, token, event string, in I
 // commits the domain mutation, session touch and audit record together.
 // The callback returns a server-resolved audit target, never raw input.
 func Authorized(ctx context.Context, db *sql.DB, token, event, permission string, handler func(*sql.Tx, access.Account) (map[string]any, string, error)) (Result, error) {
-	op := operation{permission: permission, handler: func(r *request) error {
-		body, target, err := handler(r.tx, r.actor)
+	return Audited(ctx, db, token, event, permission, false, func(tx *sql.Tx, actor access.Account, _ Audit) (map[string]any, string, error) {
+		return handler(tx, actor)
+	})
+}
+
+type Audit struct {
+	RequestID string
+	Metadata  map[string]any
+}
+
+func Audited(ctx context.Context, db *sql.DB, token, event, permission string, recent bool, handler func(*sql.Tx, access.Account, Audit) (map[string]any, string, error)) (Result, error) {
+	op := operation{permission: permission, recent: recent, handler: func(r *request) error {
+		body, target, err := handler(r.tx, r.actor, Audit{r.requestID, r.metadata})
 		r.target = target
 		var p access.Problem
 		if errors.As(err, &p) {
