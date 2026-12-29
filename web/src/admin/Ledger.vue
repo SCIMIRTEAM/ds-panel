@@ -108,7 +108,7 @@ onMounted(() => load())
         <template #action>
           <StatusBadge :status="job.status === 'done' ? 'normal' : job.status === 'review' ? 'terminated' : 'checking'" :label="statuses[job.status]" />
         </template>
-        <p>{{ job.subscriber === 'timeline' ? '订单时间线' : '结算核验' }} · {{ job.attempts }} 次尝试</p>
+        <p>{{ job.subscriber === 'timeline' ? '订单时间线' : job.subscriber === 'delivery' ? '上游交付' : '结算核验' }} · {{ job.attempts }} 次尝试</p>
         <p class="mono">事件 {{ job.eventId }}</p>
         <details class="detail">
           <summary>投递详情</summary>

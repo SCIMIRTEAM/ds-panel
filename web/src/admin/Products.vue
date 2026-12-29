@@ -121,10 +121,18 @@ onMounted(load)
   <template v-else>
     <Card>
       <template #title><Icon name="layers" module />上游账号</template>
-      <template #action><PillButton variant="secondary" @click="edit('account')">新增账号</PillButton></template>
-      <p class="secondary small">仅用于保存映射关系，不连接外部服务。停用后，关联商品将无法报价。</p>
+      <template #action>
+        <div class="row">
+          <a href="/admin/upstreams">适配器与演练</a>
+          <PillButton variant="secondary" @click="edit('account')">新增账号</PillButton>
+        </div>
+      </template>
+      <p class="secondary small">占位账号仅用于保存映射关系；演示环境可在上游管理中配置 Mock 适配器进行闭环演练。</p>
       <div v-for="a in accounts" :key="a.id" class="detail row spread">
-        <strong>{{ a.name }}</strong>
+        <div class="row">
+          <strong>{{ a.name }}</strong>
+          <span class="secondary small">{{ a.pluginId === 'mock' ? 'Mock 演示' : '占位' }}</span>
+        </div>
         <div class="row">
           <StatusBadge :status="a.status === 'enabled' ? 'normal' : 'suspended'" :label="a.status === 'enabled' ? '已启用' : '已停用'" />
           <PillButton variant="ghost" @click="edit('account', undefined, a)">编辑账号</PillButton>
