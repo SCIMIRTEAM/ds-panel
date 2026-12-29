@@ -21,9 +21,9 @@ const running = useVisibleMotion(root)
       <i /><i /><i />
     </div>
     <template v-else>
-      <Icon module :name="state === 'empty' ? 'inbox' : 'alert'" />
-      <h3>{{ title }}</h3>
-      <p class="secondary">{{ description }}</p>
+      <Icon module :class="{ error: state === 'error' }" :name="state === 'empty' ? 'inbox' : 'alert'" />
+      <h3 v-if="title">{{ title }}</h3>
+      <p v-if="description" class="secondary">{{ description }}</p>
       <PillButton v-if="state === 'error'" variant="secondary" icon="refresh" @click="$emit('retry')">
         重新加载
       </PillButton>
@@ -41,13 +41,18 @@ const running = useVisibleMotion(root)
   align-content: center;
   gap: var(--space-sm);
   min-height: 180px;
+  padding-block: var(--space-xl);
   text-align: center;
 }
+.state .module { width: 48px; height: 48px; border-radius: 50%; margin-bottom: var(--space-xs) }
+.state .error { color: var(--danger); background: var(--danger-soft) }
+.state p { max-width: 32em; line-height: 1.6 }
+.state button { margin-top: var(--space-xs) }
 .skeleton { width: 100%; container-type: inline-size }
 i {
   position: relative;
   height: 1.25rem;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-pill);
   overflow: hidden;
   background: var(--surface-subtle);
 }

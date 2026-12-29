@@ -24,3 +24,9 @@ watch(mode, () => {
     // Storage may be unavailable. The current page still follows the selected mode.
   }
 })
+
+export const modes = [
+  { value: 'system', label: '系统', icon: 'monitor' },
+  { value: 'light', label: '浅色', icon: 'sun' },
+  { value: 'dark', label: '深色', icon: 'moon' },
+] as const

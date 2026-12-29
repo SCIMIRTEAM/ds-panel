@@ -21,11 +21,11 @@ const width = name.length * 24 + 10
 
 <template>
   <svg role="img" :aria-label="name" :viewBox="'0 0 ' + width + ' 28'" width="164" fill="currentColor">
-    <circle v-for="(dot, i) in dots" :key="i" :cx="dot.x" :cy="dot.y" r="1.625" />
-    <circle :cx="width - 4" cy="23" r="4" fill="var(--brand-primary)" />
+    <circle v-for="(dot, i) in dots" :key="i" :cx="dot.x" :cy="dot.y" r="1.7" />
+    <circle :cx="width - 4" cy="23" r="4" fill="var(--mark-accent, var(--brand-primary))" />
   </svg>
 </template>
 
 <style scoped>
-svg { color: var(--heading); max-width: 100%; height: auto }
+svg { flex: 0 1 auto; min-width: 0; color: var(--heading); max-width: 100%; height: auto }
 </style>

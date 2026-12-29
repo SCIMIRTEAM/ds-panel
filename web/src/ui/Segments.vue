@@ -25,12 +25,13 @@ const name = useId()
   display: grid;
   grid-auto-columns: minmax(0, 1fr);
   grid-auto-flow: column;
-  padding: var(--space-xs);
+  padding: 3px;
+  gap: 2px;
   background: var(--well);
   border-radius: var(--radius-pill);
   max-width: 100%;
 }
-label { display: grid; position: relative; cursor: pointer; border-radius: inherit }
+label { min-width: 0; display: grid; position: relative; cursor: pointer; border-radius: inherit }
 input { position: absolute; opacity: 0; margin: 0; inset: 0; width: 100%; height: 100%; cursor: inherit }
 .option {
   display: flex;
@@ -38,14 +39,19 @@ input { position: absolute; opacity: 0; margin: 0; inset: 0; width: 100%; height
   justify-content: center;
   flex-wrap: wrap;
   gap: var(--space-xs);
-  min-height: var(--touch);
+  min-width: 0;
+  min-height: var(--control-height);
   padding: 4px 10px;
   border-radius: inherit;
   color: var(--text-secondary);
   font: var(--label);
+  text-align: center;
   pointer-events: none;
 }
-input:checked + .option { color: var(--on-primary); background: var(--segment); animation: select var(--selection) var(--ease) }
+input:checked + .option { color: var(--on-primary); background: var(--segment); font-weight: 600 }
 input:focus-visible + .option { outline: 3px solid var(--focus); outline-offset: 1px }
-@keyframes select { from { opacity: .96 } }
+@media (hover: hover) and (pointer: fine) {
+  input:not(:focus-visible) + .option { transition: color var(--selection) ease, background-color var(--selection) ease }
+  label:hover input:not(:checked) + .option { background: var(--surface-hover); color: var(--link) }
+}
 </style>

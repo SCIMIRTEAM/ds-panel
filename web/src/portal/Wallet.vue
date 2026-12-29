@@ -9,6 +9,7 @@ import Sheet from '../ui/Sheet.vue'
 import { api, message, session } from './api'
 import { localDate, money, parseAmount, zeroDecimals, type PaymentAttempt, type PublicPaymentChannel, type Wallet } from './commerce'
 
+defineEmits<{ shop: [] }>()
 const types = { topup: '余额充值', purchase: '余额支付', renew: '余额续费', reversal: '整单冲正' }
 const currency = session.value!.currency
 const wallet = ref<Wallet>()
@@ -87,7 +88,10 @@ onMounted(() => load())
 <template>
   <div class="row spread">
     <h1>我的钱包</h1>
-    <PillButton variant="ghost" :disabled="busy" icon="refresh" @click="load(offset)">刷新余额</PillButton>
+    <div class="action-row">
+      <PillButton variant="ghost" :disabled="busy" icon="refresh" @click="load(offset)">刷新余额</PillButton>
+      <PillButton class="shop" icon="shop" @click="$emit('shop')">商城</PillButton>
+    </div>
   </div>
   <Card v-if="failure || !wallet">
     <LoadState :state="failure ? 'error' : 'loading'" :title="failure" @retry="load()" />
@@ -155,6 +159,7 @@ onMounted(() => load())
 </template>
 
 <style scoped>
+@media (max-width: 767px) { .shop { display: none } }
 .credit { color: var(--success) }
 summary { cursor: pointer; min-height: var(--touch); line-height: var(--touch) }
 .paper .kpi { font-size: 1.8rem; line-height: 1.25 }

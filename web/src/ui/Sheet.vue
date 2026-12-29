@@ -2,7 +2,7 @@
 import { onBeforeUnmount, ref, useId, watch } from 'vue'
 import Icon from './Icon.vue'
 
-defineProps<{ title: string }>()
+defineProps<{ title: string; drawer?: boolean }>()
 const open = defineModel<boolean>({ required: true })
 const id = useId()
 const dialog = ref<HTMLDialogElement>()
@@ -17,6 +17,7 @@ function close() {
 watch(open, value => {
   if (value) {
     trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    dialog.value!.classList.toggle('instant', !!trigger?.matches(':focus-visible'))
     dialog.value!.showModal()
   } else {
     close()
@@ -40,13 +41,13 @@ function trap(event: KeyboardEvent) {
 
 <template>
   <Teleport to="body">
-    <dialog ref="dialog" :aria-labelledby="id" @keydown.tab="trap"
+    <dialog ref="dialog" :class="{ drawer }" :aria-label="drawer ? title : undefined" :aria-labelledby="drawer ? undefined : id" @keydown.tab="trap"
       @cancel.prevent="open = false" @click.self="open = false">
       <div class="body">
         <span class="handle" aria-hidden="true" />
         <header>
-          <h2 :id="id">{{ title }}</h2>
-          <button class="icon-action" type="button" aria-label="关闭弹层" autofocus @click="open = false">
+          <slot name="title"><h2 :id="id">{{ title }}</h2></slot>
+          <button class="icon-action" type="button" :aria-label="drawer ? '关闭菜单' : '关闭弹层'" autofocus @click="open = false">
             <Icon name="close" />
           </button>
         </header>
@@ -67,17 +68,18 @@ dialog {
   margin: auto auto 0;
   background: var(--surface);
   color: var(--text-primary);
-  border: 0;
+  border: 1px solid var(--border);
+  border-bottom: 0;
   border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
   box-shadow: var(--raised);
 }
 dialog::backdrop { background: var(--scrim) }
-dialog[open] { animation: slide var(--slow) var(--ease) }
+dialog[open] { animation: slide var(--slow) var(--ease-drawer) }
 dialog[open]::backdrop { animation: dim var(--normal) var(--ease) }
 .body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
+  gap: var(--space-lg);
   padding: var(--space-xl);
   padding-bottom: max(var(--safe-bottom), 16px);
 }
@@ -88,12 +90,33 @@ dialog[open]::backdrop { animation: dim var(--normal) var(--ease) }
   border-radius: var(--radius-pill);
   background: var(--border);
 }
+header .icon-action { background: var(--surface-subtle); color: var(--text-secondary) }
+header h2 { font: var(--app-bar-title) }
+@media (hover: hover) and (pointer: fine) {
+  header .icon-action:hover { color: var(--link); background: var(--brand-soft) }
+}
 header { display: flex; justify-content: space-between; gap: var(--space-sm); align-items: center }
+dialog.drawer {
+  inset: 0 auto 0 0;
+  margin: 0;
+  width: min(320px, 90vw);
+  height: 100dvh;
+  max-height: 100dvh;
+  border: 0;
+  border-radius: 0 var(--radius-card) var(--radius-card) 0;
+  animation-name: reveal;
+}
+.drawer .body { height: 100%; grid-template-rows: auto minmax(0, 1fr); padding: 0; gap: 0 }
+.drawer header { padding: var(--space-sm) var(--space-lg) }
+.drawer .handle { display: none }
+dialog[open].instant, dialog[open].instant::backdrop { animation: none }
+@keyframes reveal { from { transform: translateX(-100%) } }
 @keyframes slide { from { transform: translateY(100%) } }
 @keyframes dim { from { opacity: 0 } }
 @keyframes appear { from { transform: scale(.97); opacity: .72 } }
 @media (min-width: 768px) {
-  dialog[open] { margin: auto; border-radius: var(--radius-sheet); animation-name: appear }
+  .body { padding: var(--space-xxl) }
+  dialog[open] { border-bottom: 1px solid var(--border); margin: auto; border-radius: var(--radius-sheet); animation-name: appear }
   .handle { display: none }
 }
 </style>

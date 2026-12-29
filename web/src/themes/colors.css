@@ -42,7 +42,7 @@
 
   /* Web component roles. Keep the palette intact when small text needs more contrast. */
   --heading: var(--brand-navy);
-  --primary: var(--brand-secondary);
+  --primary: var(--brand-primary);
   --on-primary: var(--text-inverse);
   --on-danger: var(--text-inverse);
   --on-paper: var(--text-inverse);
@@ -58,7 +58,14 @@
   --beam-mid: rgb(51 106 181 / 8%);
   --beam-end: rgb(51 106 181 / 0%);
   --shimmer: #fff;
-  --shadow: rgb(244 246 248 / 6%);
+  --shadow: rgb(15 27 51 / 6%);
+  --bar-surface: color-mix(in srgb, var(--surface) 86%, transparent);
+  --surface-hover: color-mix(in srgb, var(--brand-soft) 38%, var(--surface));
+  --border-hover: color-mix(in srgb, var(--brand-primary) 24%, var(--border));
+  --focus-halo: color-mix(in srgb, var(--focus) 16%, transparent);
+  --paper-line: rgb(255 255 255 / 18%);
+  --paper-highlight: rgb(70 146 239 / 25%);
+  --primary-hover: var(--brand-hover);
 }
 
 :root[data-theme="dark"] {
@@ -108,5 +115,6 @@
   --beam-mid: rgb(76 140 224 / 11%);
   --beam-end: rgb(76 140 224 / 0%);
   --shimmer: #384457;
-  --shadow: rgb(0 0 0 / 28%);
+  --shadow: rgb(0 0 0 / 22%);
+  --primary-hover: var(--brand-secondary);
 }

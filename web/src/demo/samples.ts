@@ -19,8 +19,3 @@ export const modules = [
   { key: 'order', label: '订单', unit: '笔', status: 'unpaid' },
   { key: 'ticket', label: '工单', unit: '条', status: 'checking' },
 ] as const
-export const modes = [
-  { value: 'system', label: '系统', icon: 'monitor' },
-  { value: 'light', label: '浅色', icon: 'sun' },
-  { value: 'dark', label: '深色', icon: 'moon' },
-] as const

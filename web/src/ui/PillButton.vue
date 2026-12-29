@@ -34,13 +34,13 @@ const running = useVisibleMotion(root)
   isolation: isolate;
   display: inline-grid;
   place-items: center;
-  min-height: var(--touch);
+  min-height: var(--control-height);
   max-width: 100%;
   border-radius: var(--radius-pill);
-  padding: 0 14px;
+  padding: 0 18px;
   font: var(--button);
   color: var(--on-primary);
-  background: var(--heading);
+  background: var(--surface);
   --fill: var(--primary);
 }
 .pill::before {
@@ -51,10 +51,12 @@ const running = useVisibleMotion(root)
   z-index: -1;
   background: var(--fill);
   opacity: var(--press-opacity, 1);
+  transition: background-color var(--selection) ease;
 }
-.small { padding-inline: 10px }
+.small { padding-inline: 12px; font: var(--label) }
 .large { min-height: 50px }
-.secondary { --fill: var(--well); background: var(--surface); color: var(--text-primary) }
+.secondary { --fill: var(--well); color: var(--text-primary) }
+.secondary::before { border: var(--line) solid var(--border) }
 .ghost, .outline { --fill: transparent; background: transparent; color: var(--link) }
 .outline { color: var(--danger); border: var(--line) solid var(--danger) }
 .danger { --fill: var(--danger); color: var(--on-danger) }
@@ -64,11 +66,15 @@ const running = useVisibleMotion(root)
   --fill: var(--disabled-soft);
   border-color: transparent;
 }
+.primary:disabled:not([aria-busy="true"]) {
+  color: var(--text-secondary);
+  --fill: var(--brand-soft);
+}
 .content {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 7px;
   padding-block: var(--space-xs);
   min-width: 0;
 }
@@ -81,10 +87,14 @@ const running = useVisibleMotion(root)
   border-right-color: transparent;
   border-radius: 50%;
 }
+@media (min-width: 768px) {
+  .small { min-height: var(--small-control-height, 38px) }
+}
 .running { animation: spin 1s linear infinite }
 @keyframes spin { to { transform: rotate(1turn) } }
 @media (hover: hover) and (pointer: fine) {
-  .pill:enabled:hover:not(:active)::before { opacity: .94 }
+  .primary:enabled:hover { --fill: var(--primary-hover) }
+  .danger:enabled:hover { --fill: color-mix(in srgb, var(--danger) 88%, var(--text-primary)) }
   .secondary:enabled:hover, .ghost:enabled:hover { --fill: var(--brand-soft) }
   .outline:enabled:hover { --fill: var(--danger-soft) }
 }

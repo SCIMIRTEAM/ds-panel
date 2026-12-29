@@ -80,8 +80,10 @@ export function installPressFeedback() {
       ?? target.closest<HTMLElement>('button, [data-press]')
     if (!el || el.matches(':disabled, [aria-disabled="true"]')) return
     release()
+    const depthScale = el.dataset.press === 'card' ? .015
+      : el.classList.contains('pill') && el.dataset.press !== 'strong' ? .025 : .03
     pressed = active.get(el) ?? spring(0, depth => {
-      el.style.scale = depth ? String(1 - depth * (el.dataset.press === 'card' ? .015 : .03)) : ''
+      el.style.scale = depth ? String(1 - depth * depthScale) : ''
       // Keep text fully opaque on solid fills. Only the feedback layer dims.
       if (el.classList.contains('pill')) {
         el.style.setProperty('--press-opacity', String(1 - depth * .12))

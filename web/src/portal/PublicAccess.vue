@@ -4,8 +4,11 @@ import Card from '../ui/Card.vue'
 import Field from '../ui/Field.vue'
 import Icon from '../ui/Icon.vue'
 import PillButton from '../ui/PillButton.vue'
-import StatusBadge from '../ui/StatusBadge.vue'
-import { api, date, message, passwordHint, type State } from './api'
+import DotGlobe from '../ui/DotGlobe.vue'
+import SiteBrand from '../ui/SiteBrand.vue'
+import ThemeSwitcher from '../ui/ThemeSwitcher.vue'
+import AnnouncementList from './AnnouncementList.vue'
+import { api, message, passwordHint, type State } from './api'
 import type { Announcement } from './support'
 
 const props = defineProps<{ state: State }>()
@@ -59,62 +62,102 @@ async function submit() {
 </script>
 
 <template>
-  <Card paper :entrance="0">
-    <div class="row spread">
-      <div class="stack"><p>{{ state.site }}</p><h1>{{ title }}</h1></div>
-      <svg viewBox="0 0 92 76" width="92" aria-hidden="true" fill="none" stroke="var(--chart-selected)"
-        stroke-width="3.2" stroke-linecap="round" stroke-dasharray="0.01 6">
-        <circle cx="46" cy="38" r="34" /><circle cx="46" cy="38" r="28" />
-        <path d="M46 49V38a8 8 0 1 1 .1 0" />
-      </svg>
+  <div class="access-panel">
+    <div class="showcase hero-banner">
+      <SiteBrand />
+      <DotGlobe class="globe" />
+      <div class="stack">
+        <strong>{{ state.site }}</strong>
+        <span class="eyebrow">云服务控制台</span>
+      </div>
     </div>
-  </Card>
-  <Card :entrance="1">
-    <p v-if="result" role="status">{{ result }}</p>
-    <p v-else-if="register && !state.registration">站点已关闭注册。</p>
-    <form v-else class="stack" method="post" @submit.prevent="submit">
-      <template v-if="challenge">
-        <p class="secondary">输入验证器中的 6 位动态码，或一组未使用的恢复码。挑战有效期为 5 分钟。</p>
-        <Field v-model="code" label="动态码或恢复码" type="password" autocomplete="one-time-code" required />
-      </template>
-      <template v-else>
-        <p v-if="recover" class="secondary">邮件重置未开启。请联系管理员核实身份，获取 15 分钟内有效的一次性恢复令牌。</p>
-        <Field v-model.trim="email" label="邮箱" autocomplete="username" inputmode="email" required />
-        <Field v-if="recover" v-model="code" label="恢复令牌" type="password" autocomplete="off" required />
-        <p v-if="register || recover" class="secondary">{{ passwordHint }}</p>
-        <Field v-model="password" :label="recover ? '新密码' : '密码'" type="password"
-          :autocomplete="register || recover ? 'new-password' : 'current-password'" required />
-        <Field v-if="register || recover" v-model="confirm" label="确认密码" type="password" autocomplete="new-password" required />
-      </template>
-      <p v-if="error" role="alert">{{ error }}</p>
-      <PillButton icon="arrow" size="large" type="submit" :disabled="challenge ? !code : !email || !password" :loading="busy">
-        {{ challenge ? '验证并登录' : title }}
-      </PillButton>
-    </form>
-    <div class="row spread">
-      <a v-if="register || recover" href="/login">返回登录</a>
-      <PillButton v-else-if="challenge" variant="ghost" @click="challenge = false; error = ''">重新输入密码</PillButton>
-      <template v-else>
-        <a v-if="state.registration" href="/register">注册账号</a>
-        <a href="/recover">找回密码</a>
-      </template>
+    <div class="form-panel stack">
+      <div class="tools">
+        <SiteBrand />
+        <ThemeSwitcher />
+      </div>
+      <div class="intro stack">
+        <span class="eyebrow">{{ state.site }}</span>
+        <h1>{{ title }}</h1>
+      </div>
+      <p v-if="result" role="status">{{ result }}</p>
+      <p v-else-if="register && !state.registration">站点已关闭注册。</p>
+      <form v-else class="stack" method="post" @submit.prevent="submit">
+        <template v-if="challenge">
+          <p class="secondary">输入验证器中的 6 位动态码，或一组未使用的恢复码。挑战有效期为 5 分钟。</p>
+          <Field v-model="code" icon="key" label="动态码或恢复码" type="password" autocomplete="one-time-code" required />
+        </template>
+        <template v-else>
+          <p v-if="recover" class="secondary">邮件重置未开启。请联系管理员核实身份，获取 15 分钟内有效的一次性恢复令牌。</p>
+          <Field v-model.trim="email" icon="mail" label="邮箱" autocomplete="username" inputmode="email" required />
+          <Field v-if="recover" v-model="code" icon="key" label="恢复令牌" type="password" autocomplete="off" required />
+          <p v-if="register || recover" class="secondary">{{ passwordHint }}</p>
+          <Field v-model="password" icon="lock" :label="recover ? '新密码' : '密码'" type="password"
+            :autocomplete="register || recover ? 'new-password' : 'current-password'" required />
+          <Field v-if="register || recover" v-model="confirm" icon="lock" label="确认密码" type="password" autocomplete="new-password" required />
+        </template>
+        <p v-if="error" role="alert">{{ error }}</p>
+        <PillButton icon="arrow" size="large" type="submit" :disabled="challenge ? !code : !email || !password" :loading="busy">
+          {{ challenge ? '验证并登录' : title }}
+        </PillButton>
+      </form>
+      <div class="row spread">
+        <a v-if="register || recover" href="/login">返回登录</a>
+        <PillButton v-else-if="challenge" variant="ghost" @click="challenge = false; error = ''">重新输入密码</PillButton>
+        <template v-else>
+          <a v-if="state.registration" href="/register">注册账号</a>
+          <a href="/recover">找回密码</a>
+        </template>
+      </div>
     </div>
-  </Card>
-  <Card v-if="announcements.length" :entrance="2">
-    <template #title><Icon name="inbox" module />公开公告</template>
-    <div class="stack">
-      <article v-for="a in announcements" :key="a.id" class="stack detail">
-        <div class="row spread">
-          <strong>{{ a.title }}</strong>
-          <StatusBadge v-if="a.pinned" status="checking" label="置顶" />
-        </div>
-        <p class="plain-text small secondary">{{ a.body }}</p>
-        <span v-if="a.publishAt" class="small secondary">{{ date(a.publishAt) }}</span>
-      </article>
-    </div>
+  </div>
+  <Card v-if="announcements.length" class="public-news">
+    <template #title><Icon name="megaphone" module />公开公告</template>
+    <AnnouncementList :items="announcements" />
   </Card>
 </template>
 
 <style scoped>
-.plain-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 }
+.access-panel, .public-news { width: min(100%, 500px) }
+.access-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--surface);
+  border-radius: var(--radius-card);
+  border: var(--line) solid var(--border);
+  box-shadow: var(--raised);
+}
+.showcase { display: none }
+.form-panel { padding: clamp(20px, 5vw, 40px); gap: var(--space-xl) }
+.tools { display: flex; justify-content: space-between; align-items: center; gap: var(--space-sm) }
+.intro { gap: var(--space-sm) }
+.intro h1 { font: var(--hero-title) }
+form { gap: var(--space-lg) }
+form p { font: var(--body-small); line-height: 1.6 }
+form button { margin-top: var(--space-sm) }
+.form-panel a { text-decoration: none }
+.form-panel [role=status] { color: var(--success) }
+@media (hover: hover) and (pointer: fine) {
+  .form-panel a:hover { text-decoration: underline }
+}
+@media (max-width: 767px) {
+  .tools .site-brand { max-width: 136px }
+}
+@media (min-width: 1024px) {
+  .access-panel, .public-news { width: min(100%, 960px) }
+  .access-panel { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .tools { justify-content: end }
+  .tools .site-brand, .intro .eyebrow { display: none }
+  .showcase {
+    --mark-accent: var(--chart-selected);
+    display: grid;
+    padding: var(--space-huge);
+    border-radius: var(--radius-card) 0 0 var(--radius-card);
+    margin: -1px 0 -1px -1px;
+  }
+  .showcase strong { font: var(--hero-title) }
+  .showcase .eyebrow { font: var(--body); letter-spacing: .12em }
+  .globe { width: 96%; justify-self: center }
+  .form-panel { justify-content: center; padding: var(--space-xxxl) 48px; gap: var(--space-xxl) }
+}
 </style>

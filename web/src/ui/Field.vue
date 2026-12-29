@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { ref, useId } from 'vue'
 import Icon from './Icon.vue'
+import type { IconName } from './icons'
 
 defineOptions({ inheritAttrs: false })
 defineProps<{
   label: string
   type?: 'text' | 'password' | 'multiline'
   error?: string
+  icon?: IconName
 }>()
 const model = defineModel<string>({ required: true })
 const id = useId()
@@ -19,6 +21,7 @@ defineExpose({ focus: () => control.value?.focus() })
   <div class="field">
     <label :for="id">{{ label }}</label>
     <div class="well" :class="{ invalid: error }">
+      <Icon v-if="icon" class="lead" :name="icon" :size="18" />
       <textarea v-if="type === 'multiline'" :id="id" ref="control" v-model="model" rows="2" v-bind="$attrs"
         :aria-invalid="!!error" :aria-describedby="error ? id + '-error' : undefined" />
       <input v-else :id="id" ref="control" v-model="model" v-bind="$attrs"
@@ -35,33 +38,35 @@ defineExpose({ focus: () => control.value?.focus() })
 </template>
 
 <style scoped>
-.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-xs) }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0 }
 label { font: var(--label) }
 .well {
   display: flex;
   align-items: center;
   position: relative;
-  padding-inline: var(--space-md) var(--space-xs);
+  padding-inline: 14px;
+  gap: var(--space-sm);
   background: var(--well);
   border-radius: var(--radius-control);
-  border: var(--line) solid var(--field-edge);
+  border: var(--line) solid color-mix(in srgb, var(--field-edge) 36%, var(--border));
+  transition: border-color var(--selection) ease, box-shadow var(--selection) ease;
   min-height: 46px;
 }
 input, textarea { width: 100%; outline: none; padding-block: var(--space-sm); min-height: 44px }
 textarea { resize: vertical; min-height: 74px }
 ::placeholder { color: var(--text-secondary); opacity: 1 }
-button { color: var(--text-secondary) }
-.invalid { border-color: var(--danger) }
-p { color: var(--danger); font: var(--body-small) }
-.well:focus-within { border-color: var(--focus) }
-.well:focus-within::after {
-  content: "";
-  pointer-events: none;
-  position: absolute;
-  inset: -2px;
-  border: 2px solid var(--focus);
-  border-radius: inherit;
-  animation: focus 200ms var(--ease) 60ms backwards;
+.lead, button { color: var(--text-secondary) }
+button { margin-right: -10px }
+.well:has(:disabled) { color: var(--text-muted) }
+@media (hover: hover) and (pointer: fine) {
+  .well:where(:hover:not(:has(:disabled))) { border-color: var(--field-edge) }
 }
-@keyframes focus { from { transform: scale(.97); opacity: .72 } }
+.well.invalid { --focus: var(--danger); border-color: var(--danger) }
+p { color: var(--danger); font: var(--body-small) }
+.well:focus-within {
+  border-color: var(--focus);
+  box-shadow: var(--rim);
+  background: var(--surface);
+}
+.well:focus-within .lead { color: var(--focus) }
 </style>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { slots, type SlotName } from '../themes/appearance'
+import Icon from './Icon.vue'
 import Card from './Card.vue'
 import PillButton from './PillButton.vue'
 import StatusBadge from './StatusBadge.vue'
@@ -15,10 +16,10 @@ function perform(action?: string) {
 </script>
 
 <template>
-  <aside v-if="items.length" class="stack" aria-label="插件提供的内容">
+  <aside v-if="items.length" :class="name === 'portal.dashboard.cards' ? 'dashboard-slots' : 'stack'" aria-label="插件提供的内容">
     <template v-for="(s, i) in items" :key="s.pluginId + i">
       <Card v-if="s.view === 'card' || s.view === 'metric'">
-        <template #title>{{ s.label }}</template>
+        <template #title><Icon v-if="name === 'portal.dashboard.cards'" module name="plug" />{{ s.label }}</template>
         <span :class="{ metric: s.view === 'metric' }">{{ s.value }}</span>
       </Card>
       <StatusBadge v-else-if="s.view === 'badge'" status="checking" :label="s.label" />
@@ -31,6 +32,9 @@ function perform(action?: string) {
 
 <style scoped>
 aside { justify-items: start }
+.dashboard-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: var(--grid-gap); align-items: center }
+.dashboard-slots > * { min-width: 0 }
+.dashboard-slots :deep(.card) { align-self: stretch }
 aside :deep(.card) { width: 100% }
 .metric { text-align: right; font: var(--kpi); font-variant-numeric: tabular-nums }
 </style>

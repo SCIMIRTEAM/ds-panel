@@ -2,14 +2,14 @@
 import { computed, nextTick, reactive, ref } from 'vue'
 import InstallWizard from './install/InstallWizard.vue'
 import AccountPage from './portal/AccountPage.vue'
+import { accountPage } from './portal/navigation'
 import Overview from './demo/Overview.vue'
 import FormDemo from './demo/FormDemo.vue'
 import ControlDemo from './demo/ControlDemo.vue'
 import PaletteDemo from './demo/PaletteDemo.vue'
 import StateDemo from './demo/StateDemo.vue'
-import { modes, samples } from './demo/samples'
-import { siteTheme } from './themes/appearance'
-import { mode } from './themes/mode'
+import { samples } from './demo/samples'
+import { mode, modes } from './themes/mode'
 import Card from './ui/Card.vue'
 import Icon from './ui/Icon.vue'
 import LoadState from './ui/LoadState.vue'
@@ -17,12 +17,14 @@ import Segments from './ui/Segments.vue'
 import Sheet from './ui/Sheet.vue'
 import StatusBadge from './ui/StatusBadge.vue'
 import SpotlightNav, { tabs, type Tab } from './ui/SpotlightNav.vue'
-import Wordmark from './ui/Wordmark.vue'
+import SiteBrand from './ui/SiteBrand.vue'
+import ThemeSwitcher from './ui/ThemeSwitcher.vue'
 
 const diagnostic = document.documentElement.dataset.diagnostic
 if (diagnostic) document.title = '站点维护 · DS-Panel'
 const installing = ['/install', '/install/'].includes(location.pathname)
-const account = ['/login', '/home', '/register', '/recover', '/account', '/admin', '/admin/overview', '/shop', '/orders', '/services', '/tickets', '/admin/orders', '/admin/products', '/admin/services', '/admin/upstreams', '/admin/plugins', '/admin/payments', '/admin/tickets', '/admin/announcements', '/wallet', '/admin/ledger'].includes(location.pathname) || location.pathname.startsWith('/checkout/demo/')
+const account = accountPage(location.pathname)
+const baseline = !diagnostic && location.pathname === '/'
 const tab = ref<Tab>('overview')
 const title = computed(() => tabs.find(item => item.key === tab.value)!.label)
 const scroll = new Map<Tab, number>()
@@ -57,16 +59,14 @@ function showTickets() {
 </script>
 
 <template>
-  <div class="screen">
+  <AccountPage v-if="account && !diagnostic" />
+  <div v-else class="screen" :class="{ baseline }">
     <header class="app-bar">
       <div class="identity row">
-        <svg v-if="siteTheme?.mark" width="28" height="28" viewBox="0 0 24 24" aria-hidden="true">
-          <path :d="siteTheme.mark.path" :fill="siteTheme.mark.fill" :stroke="siteTheme.mark.stroke" />
-        </svg>
-        <Wordmark />
-        <span>{{ diagnostic ? '站点维护' : installing ? '站点安装' : account ? '站点管理' : '视觉基线' }}</span>
+        <SiteBrand />
+        <span>{{ diagnostic ? '站点维护' : installing ? '站点安装' : '视觉基线' }}</span>
       </div>
-      <Segments v-model="mode" class="themes" label="外观模式" :options="modes" />
+      <ThemeSwitcher />
     </header>
     <main v-if="diagnostic" class="maintenance stack">
       <h1>站点维护</h1>
@@ -79,7 +79,6 @@ function showTickets() {
       </Card>
     </main>
     <InstallWizard v-else-if="installing" />
-    <AccountPage v-else-if="account" />
     <main v-else class="stack">
       <div class="page-heading row">
         <h1 aria-live="polite">{{ title }}</h1>
@@ -136,9 +135,9 @@ function showTickets() {
       </Card>
     </main>
   </div>
-  <SpotlightNav v-if="!diagnostic && !installing && !account" :model-value="tab" :unread="counts[count]" @update:model-value="navigate" />
+  <SpotlightNav v-if="baseline" :model-value="tab" :unread="counts[count]" @update:model-value="navigate" />
 
-  <Sheet v-if="!diagnostic && !installing && !account" v-model="settings" title="演示设置">
+  <Sheet v-if="baseline" v-model="settings" title="演示设置">
     <p class="secondary">概览使用本地示例数据。切换显示状态不会发起请求。</p>
     <h3>概览数据</h3>
     <Segments v-model="data" label="概览数据" :options="[
@@ -155,9 +154,15 @@ function showTickets() {
 .maintenance { width: min(100%, 560px); margin: clamp(16px, 10vh, 120px) auto 0 }
 .maintenance a { color: var(--link); display: flex; align-items: center; min-height: var(--touch) }
 .screen {
-  max-width: 1240px;
+  max-width: 1280px;
   margin-inline: auto;
-  padding: var(--space-sm) var(--space-xl) calc(var(--space-xxl) + var(--nav-height) + var(--safe-bottom));
+  padding: 0 var(--gutter) var(--space-xxxl);
+}
+.baseline {
+  --card-padding: var(--space-lg);
+  --control-height: var(--touch);
+  --small-control-height: var(--touch);
+  padding-bottom: calc(var(--space-xxl) + var(--nav-height) + var(--safe-bottom));
 }
 .app-bar, .page-heading, .preview-heading, .sample {
   display: flex;
@@ -166,7 +171,18 @@ function showTickets() {
   flex-wrap: wrap;
   gap: var(--space-sm);
 }
-.app-bar { min-height: var(--app-bar); margin-bottom: var(--space-md) }
+.app-bar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  min-height: var(--app-bar);
+  margin: 0 calc(-1 * var(--gutter)) var(--space-lg);
+  padding-inline: var(--gutter);
+  border-bottom: var(--line) solid var(--border);
+  background: color-mix(in srgb, var(--background) 88%, transparent);
+  backdrop-filter: blur(16px);
+}
+.identity { flex-wrap: nowrap }
 .identity span {
   border-left: var(--line) solid var(--field-edge);
   margin-left: 8px;
@@ -174,21 +190,30 @@ function showTickets() {
   font: var(--label);
   color: var(--text-secondary);
 }
-.settings { color: var(--text-secondary); font: var(--label); min-height: var(--touch) }
+.settings {
+  color: var(--text-secondary);
+  font: var(--label);
+  min-height: var(--control-height);
+  padding: 0 14px;
+  background: var(--surface);
+  border: var(--line) solid var(--border);
+  border-radius: var(--radius-pill);
+}
+@media (hover: hover) and (pointer: fine) {
+  .settings:hover { color: var(--link); border-color: var(--border-hover) }
+}
 .preview-heading { margin-top: var(--space-md) }
 .preview-heading h2 { font: var(--app-bar-title) }
 .grid { display: grid; gap: var(--space-md); grid-template-columns: minmax(0, 1fr) }
 .sample { padding-block: var(--space-md); border-top: var(--line) solid var(--divider) }
 @media (max-width: 767px) {
-  .identity span, .themes :deep(.option-label) { display: none }
+  .identity span { display: none }
   .identity { max-width: calc(100% - 148px) }
-  .themes :deep(.option) { min-width: 44px; padding: 0 }
-  .app-bar { margin: 0 }
+  .app-bar { margin-bottom: var(--space-md) }
   .preview-heading > .segments { width: 100% }
 }
 @media (min-width: 768px) {
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
-  .themes { min-width: 252px }
   .preview-heading > .segments { min-width: 304px }
 }
 @media (min-width: 1200px) {

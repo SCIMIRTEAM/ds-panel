@@ -110,6 +110,9 @@ onMounted(load)
   <div class="row spread">
     <h1>商品管理</h1>
     <div class="row">
+      <a v-if="session?.account.permissions.includes('order.summary')" class="orders" href="/admin/orders">
+        <Icon name="order" :size="16" />订单管理
+      </a>
       <PillButton variant="ghost" icon="refresh" :disabled="busy" @click="load">刷新</PillButton>
       <PillButton icon="shop" @click="edit('product')">新增商品</PillButton>
     </div>
@@ -235,6 +238,8 @@ onMounted(load)
 </template>
 
 <style scoped>
+.orders { gap: 6px }
+@media (min-width: 768px) { .account .orders { display: none } }
 summary { min-height: var(--touch); cursor: pointer; font: var(--button); color: var(--link) }
 details .stack { padding-block: var(--space-md) }
 input[type=datetime-local] {

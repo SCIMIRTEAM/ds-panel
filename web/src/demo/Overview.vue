@@ -34,7 +34,7 @@ const orders = ref(false)
           <div class="number">
             <span v-if="!missing" class="currency">¥</span>{{ hidden ? '••••' : balance }}
           </div>
-          <PillButton class="details" variant="secondary" size="small" @click="wallet = true">
+          <PillButton class="details" data-press="strong" variant="secondary" size="small" @click="wallet = true">
             余额明细
           </PillButton>
         </div>
@@ -49,7 +49,7 @@ const orders = ref(false)
     </Card>
     <Card v-for="(item, i) in modules" :key="item.key" :entrance="i + 1" class="metric" data-press="card">
       <template #title>
-        <Icon :name="item.key" module />{{ item.label }}
+        <Icon :name="item.key" :stroke-width="1.65" module />{{ item.label }}
       </template>
       <template #action>
         <button type="button" class="icon-action" :aria-label="'查看' + item.label"
@@ -57,7 +57,7 @@ const orders = ref(false)
           <Icon name="right" />
         </button>
       </template>
-      <div class="metric-value">
+      <div class="metric-row">
         <div class="kpi">{{ missing ? '—' : samples[item.key].length }}<span>{{ item.unit }}</span></div>
         <StatusBadge v-if="!missing" :status="item.status"
           :prefix="samples[item.key].filter(row => row.status === item.status).length + ' ' + item.unit" />
@@ -105,11 +105,13 @@ const orders = ref(false)
 .details:enabled:hover { background: var(--paper-secondary); color: var(--brand-navy) }
 .expiring { font: var(--button); display: flex; align-items: center; gap: 6px; min-height: 44px }
 .metric { min-height: var(--metric); position: relative }
+.metric :deep(header) { flex-wrap: nowrap }
+.metric :deep(h2) { gap: 6px }
 .metric button { color: var(--text-secondary); justify-items: end }
 .metric button::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-card) }
 .metric button:focus-visible { outline: none }
 .metric button:focus-visible::after { outline: 3px solid var(--focus); outline-offset: 2px }
-.metric-value, .line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px }
+.metric-row, .line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px }
 .kpi span { margin-left: 6px; font: var(--body-small); color: var(--text-secondary) }
 @media (hover: hover) and (pointer: fine) {
   .metric:hover { border-color: var(--brand-primary) }

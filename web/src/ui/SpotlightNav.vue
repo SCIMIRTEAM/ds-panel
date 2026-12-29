@@ -51,8 +51,12 @@ onUnmounted(() => {
   document.documentElement.style.removeProperty('--nav-height')
 })
 watch(selected, () => {
-  light.move(index(), 'spotlight')
   bounce.jump(1)
+  if (bar.value?.querySelector('button:focus-visible')) {
+    light.jump(index())
+    return
+  }
+  light.move(index(), 'spotlight')
   activeIcon = bar.value!.querySelectorAll<HTMLElement>('.symbol')[index()]
   bounce.jump(.86)
   bounce.move(1, 'icon')
@@ -82,10 +86,11 @@ watch(selected, () => {
 <style scoped>
 nav {
   position: fixed;
-  z-index: 5;
+  z-index: 10;
   inset: auto 0 0;
   padding-bottom: var(--safe-bottom);
-  background: var(--surface);
+  background: var(--bar-surface);
+  backdrop-filter: blur(20px);
   box-shadow: 0 -1px var(--divider);
 }
 .bar {
@@ -99,7 +104,7 @@ nav {
 .beam {
   position: absolute;
   width: 20%;
-  height: 52px;
+  height: min(100%, 62px);
   pointer-events: none;
 }
 .beam::before, .beam::after { content: ""; position: absolute }
@@ -108,11 +113,12 @@ nav {
   margin-inline: auto;
   background: var(--brand-primary);
   width: 32px;
+  box-shadow: 0 2px 8px var(--beam-start);
   height: 3px;
   border-radius: 0 0 3px 3px;
 }
 .beam::after {
-  --half: max(21%, 16px);
+  --half: 16px;
   inset: 0;
   clip-path: polygon(calc(50% - var(--half)) 0, calc(50% + var(--half)) 0, 98% 100%, 2% 100%);
   background: linear-gradient(var(--beam-start) 0%, var(--beam-mid) 55%, var(--beam-end) 100%);
@@ -140,7 +146,12 @@ button[aria-current] .symbol { color: var(--brand-primary) }
   min-width: 17px;
   border-radius: var(--radius-pill);
   font: 600 .6875rem/max(17px, .875rem) var(--sans);
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 2px var(--surface);
   background: var(--danger);
   color: var(--on-danger);
+}
+@media (hover: hover) and (pointer: fine) {
+  button:hover, button:hover .symbol { color: var(--nav-active) }
 }
 </style>

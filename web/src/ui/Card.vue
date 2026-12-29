@@ -10,7 +10,7 @@ defineProps<{ paper?: boolean; entrance?: number }>()
     @animationend.self="entering = false" @animationcancel.self="entering = false"
     :style="{ animationDelay: entrance != null ? entrance * 32 + 'ms' : undefined }">
     <header v-if="$slots.title || $slots.action" class="row">
-      <h2 class="row"><slot name="title" /></h2>
+      <h2 v-if="$slots.title" class="row"><slot name="title" /></h2>
       <slot name="action" />
     </header>
     <slot />
@@ -23,20 +23,25 @@ defineProps<{ paper?: boolean; entrance?: number }>()
   display: grid;
   align-content: start;
   gap: var(--space-md);
-  padding: var(--space-lg);
+  padding: var(--card-padding);
   border: var(--line) solid var(--border);
   border-radius: var(--radius-card);
   background: var(--surface);
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
   overflow-wrap: anywhere;
+  transition: border-color var(--normal) ease, box-shadow var(--normal) ease;
 }
 .card > header, .card > footer { justify-content: space-between }
 .card > footer { align-self: end }
+h2 { gap: 10px }
+@media (hover: hover) and (pointer: fine) {
+  .card:not(.paper):hover { box-shadow: var(--lift); border-color: var(--border-hover) }
+}
 .paper {
   --heading: var(--on-paper);
   --focus: var(--on-paper);
-  background: var(--paper);
+  background: radial-gradient(ellipse at top right, var(--paper-highlight), transparent 65%), var(--paper);
   color: var(--on-paper);
   border-color: var(--brand-navy-border);
 }
