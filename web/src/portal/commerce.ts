@@ -1,7 +1,31 @@
 import { session } from './api'
 
 export const cycles = { month: '月付', quarter: '季付', year: '年付' }
-export const states = { unpaid: '待支付', paid: '已付款', refunded: '已冲正', cancelled: '已取消', expired: '已过期' }
+export const states = {
+  unpaid: '待支付', paid: '已付款', refund_pending: '退款处理中', refunded: '已退款', cancelled: '已取消', expired: '已过期',
+}
+export const paymentStates: Record<string, string> = {
+  pending: '待回调确认', succeeded: '已核验入账', failed: '支付失败',
+  expired: '已过期', suspense: '异常款待核对', mismatch: '金额/币种不符',
+}
+export const anomalyReasons: Record<string, string> = {
+  amount_mismatch: '金额不符', currency_mismatch: '币种不符',
+  late_cancelled: '取消后晚到款', late_expired: '过期后晚到款', duplicate_payment: '同单第二笔真实来款',
+}
+export const refundStates: Record<string, string> = {
+  pending: '退款处理中', succeeded: '已退款', failed: '退款失败', manual: '待人工核实',
+}
+export const refundReasons: Record<string, string> = {
+  undelivered: '确认未交付', duplicate: '重复交易', customer_request: '用户申请',
+  reconciliation: '对账核实', late_payment: '取消/过期后晚到款', amount_mismatch: '金额或币种不符',
+}
+export const eventResults: Record<string, string> = {
+  settled: '已核验入账', suspense: '记入异常款账户', mismatch: '金额/币种不符拦截',
+  failed: '支付失败', ignored_duplicate: '重复回调已幂等忽略',
+  refund_succeeded: '退款确认成功', refund_pending: '退款处理中', refund_failed: '退款失败',
+  refund_ignored_stale: '乱序旧退款状态已忽略', rejected_conflict: '事件载荷冲突拒绝',
+  rejected_account: '商户账号不符拒绝', rejected_not_found: '未找到对应记录',
+}
 export const deliveryStates: Record<string, string> = {
   not_required: '无需交付', waiting: '待交付', processing: '交付处理中',
   succeeded: '已交付', failed: '交付失败', uncertain: '交付核对中',
@@ -105,6 +129,51 @@ export type Product = {
   id: string; sku: string; name: string; version: number; status: keyof typeof publications
   optionsSchema: Record<string, string[]>; purchaseLimit: number; prices: Price[]
   mappings?: { accountId: string; remoteSku: string; optionMap: Record<string, string>; revision: number }[]
+}
+export type PublicPaymentChannel = { id: string; pluginId: string; name: string }
+export type PaymentChannel = {
+  id: string; pluginId: string; accountRef: string; name: string; status: 'enabled' | 'disabled'
+  secretConfigured: boolean; secretRotatedAt?: string; config?: Record<string, string>
+  version: number; createdAt: string; updatedAt: string
+}
+export type PaymentAttempt = {
+  id: string; orderId: string; orderNo: string; orderKind: string; orderPayState: string; userId?: string
+  channelId: string; channelName: string; pluginId: string; accountRef?: string; attemptNo: number
+  attemptRef: string; providerTxn?: string; amountMinor: string; currency: string
+  expectedAmountMinor?: string; expectedCurrency?: string; state: string; anomalyReason?: string
+  anomalyDetail?: Record<string, unknown>; checkoutUrl?: string; remoteRef?: string; lastError?: string
+  verifiedAt?: string; expiresAt?: string; createdAt: string; refundState?: string; refundNo?: string
+  refundable: boolean
+}
+export type PaymentEvent = {
+  id: string; channelId: string; channelName: string; eventKey: string; eventKind: string
+  providerTxn?: string; attemptRef?: string; orderId?: string; paymentId?: string; refundId?: string
+  noticeStatus: string; amountMinor?: string; currency?: string; result: string
+  detail?: Record<string, unknown>; receivedAt: string
+}
+export type PaymentRefund = {
+  id: string; refundNo: string; paymentId: string; orderId: string; orderNo: string; channelId: string
+  channelName: string; providerTxn?: string; requestKey: string; actor: string; reason: string; note?: string
+  amountMinor: string; currency: string; state: string; remoteRef?: string; heldMinor: string
+  lastError?: string; createdAt: string; completedAt?: string; replay?: boolean
+}
+export function paymentBadge(state: string): 'normal' | 'unpaid' | 'checking' | 'suspended' | 'terminated' {
+  switch (state) {
+    case 'succeeded': return 'normal'
+    case 'pending': return 'checking'
+    case 'suspense': case 'mismatch': return 'unpaid'
+    case 'failed': return 'terminated'
+    default: return 'suspended'
+  }
+}
+export function refundBadge(state: string): 'normal' | 'unpaid' | 'checking' | 'suspended' | 'terminated' {
+  switch (state) {
+    case 'succeeded': return 'normal'
+    case 'pending': return 'checking'
+    case 'manual': return 'unpaid'
+    case 'failed': return 'terminated'
+    default: return 'suspended'
+  }
 }
 export type Catalog = { products: Product[]; accounts?: Upstream[] }
 

@@ -5,7 +5,8 @@ export type User = {
 }
 export type Account = User & { permissions: string[]; recent: boolean }
 export type State = {
-  account: Account; site: string; mode: string; demoTopUp: boolean; mockAllowed: boolean; upstreamConfigured: boolean
+  account: Account; site: string; mode: string; demoTopUp: boolean; mockAllowed: boolean
+  demoPaymentAllowed: boolean; paymentConfigured: boolean; upstreamConfigured: boolean
   currency: string; timezone: string; registration: boolean; challenge: boolean; csrf: string
 }
 export const session = ref<State>()
@@ -75,6 +76,23 @@ const messages: Record<string, string> = {
   hook_unavailable: '扩展校验超时或暂不可用，请稍后重试。',
   plugin_conflict: '插件状态或版本已变更，请刷新后重试。',
   invalid_plugin: '请检查填写的插件参数、密钥或端点地址格式。',
+  demo_payment_forbidden: '正式环境严禁注册或启用演示支付渠道。',
+  channel_disabled: '该支付渠道已停用，请选择其他支付方式。',
+  channel_secret_missing: '支付渠道尚未配置签名密钥，无法启用或处理回调。',
+  channel_conflict: '支付渠道商户引用重复或版本已变更，请刷新后核对。',
+  invalid_channel: '请核对渠道名称、商户引用与签名密钥（密钥长度至少 16 位）。',
+  callback_signature_invalid: '回调签名校验失败，已拒绝入账。',
+  callback_expired: '回调时间戳超出有效窗口，已拒绝入账。',
+  callback_invalid: '回调载荷格式非法，已拒绝处理。',
+  event_payload_conflict: '同一事件编号载荷不一致，已拒绝并记录审计。',
+  account_mismatch: '回调商户账号与渠道配置不符，已拒绝入账。',
+  checkout_failed: '创建收银请求失败，请重试或更换支付渠道。',
+  query_failed: '主动查询支付渠道失败，请稍后重试。',
+  refund_in_progress: '该笔支付已有处理中或待人工核实的退款，请勿重复发起。',
+  refund_exceeds_refundable: '退款金额超出该笔支付的可退额度。',
+  refund_amount_mismatch: '渠道返回的退款金额或币种与原支付记录不符。',
+  internal_channel_no_query: '站内余额或直充渠道无需外部主动查询。',
+  session_not_allowed: '机器回调端点禁用浏览器会话授权。',
 }
 export class ApiError extends Error {
   data: Record<string, unknown>

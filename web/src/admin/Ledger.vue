@@ -18,7 +18,7 @@ type Issue = {
 }
 type Report = { id: string; requestId: string; checkedAt: string; differences: Issue[] }
 type Overview = {
-  currency: string; frozen: boolean; walletsMinor: string; salesMinor: string; clearingMinor: string
+  currency: string; frozen: boolean; walletsMinor: string; salesMinor: string; clearingMinor: string; suspenseMinor: string
   postings: number; runs: Report[]
 }
 type Job = {
@@ -72,6 +72,7 @@ onMounted(() => load())
       <div class="amount kpi">{{ amount(overview.walletsMinor) }}</div>
       <div class="row spread"><span>销售待结算</span><span class="amount">{{ amount(overview.salesMinor) }}</span></div>
       <div class="row spread"><span>渠道清算</span><span class="amount">{{ amount(overview.clearingMinor) }}</span></div>
+      <div class="row spread"><span>异常款待核对</span><span class="amount">{{ amount(overview.suspenseMinor) }}</span></div>
     </Card>
     <Card :entrance="1">
       <template #title><Icon name="monitor" module />资金核对</template>

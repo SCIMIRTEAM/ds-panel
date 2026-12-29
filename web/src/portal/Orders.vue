@@ -10,7 +10,11 @@ import StatusBadge from '../ui/StatusBadge.vue'
 import Reauth from './Reauth.vue'
 import SnapshotInfo from './SnapshotInfo.vue'
 import { api, message, session } from './api'
-import { deliveryStates, localDate, money, states, type Order, type Wallet } from './commerce'
+import {
+  anomalyReasons, deliveryStates, localDate, money, paymentBadge, paymentStates,
+  refundBadge, refundStates, states,
+  type Order, type PaymentAttempt, type PaymentRefund, type PublicPaymentChannel, type Wallet,
+} from './commerce'
 
 const props = defineProps<{ admin: boolean }>()
 const path = props.admin ? 'admin/orders' : 'orders'
@@ -23,12 +27,16 @@ const orderNo = ref('')
 const offset = ref(0)
 const current = ref<Order>()
 const open = ref(false)
-const confirm = ref<'' | 'cancel' | 'balance' | 'refund'>('')
-const titles = { cancel: '确认取消订单', balance: '余额支付', refund: '整单冲正' }
+const confirm = ref<'' | 'cancel' | 'balance' | 'refund' | 'checkout'>('')
+const titles = { cancel: '确认取消订单', balance: '余额支付', refund: '整单冲正', checkout: '选择支付渠道' }
 const reason = ref('')
 const wallet = ref<Wallet>()
+const channels = ref<PublicPaymentChannel[]>([])
+const selectedChannel = ref('')
+const orderPayments = ref<PaymentAttempt[]>([])
+const orderRefunds = ref<PaymentRefund[]>([])
 const canRefund = computed(() => props.admin && has('refund.review') && current.value?.payState === 'paid')
-const badge = (o: Order) => o.payState === 'paid' ? 'normal' : o.payState === 'unpaid' ? 'unpaid' : 'suspended'
+const badge = (o: Order) => o.payState === 'paid' ? 'normal' : o.payState === 'unpaid' ? 'unpaid' : o.payState === 'refund_pending' ? 'checking' : 'suspended'
 const shortage = computed(() => {
   if (!wallet.value || !current.value) return ''
   const delta = BigInt(current.value.amountMinor) - BigInt(wallet.value.availableMinor)
@@ -45,7 +53,46 @@ function detail(item: Order) {
   confirm.value = ''
   reason.value = ''
   wallet.value = undefined
+  orderPayments.value = []
+  orderRefunds.value = []
   open.value = true
+  void loadOrderTimeline(item)
+}
+async function loadOrderTimeline(item: Order) {
+  try {
+    const reqs: Promise<unknown>[] = [
+      api<{ payments: PaymentAttempt[]; refunds: PaymentRefund[] }>('orders/payments?id=' + item.id)
+        .then(r => { orderPayments.value = r.payments; orderRefunds.value = r.refunds })
+        .catch(() => {}),
+    ]
+    if (!props.admin && item.payState === 'unpaid') {
+      reqs.push(api<{ channels: PublicPaymentChannel[] }>('payments/channels')
+        .then(r => {
+          channels.value = r.channels
+          if (!selectedChannel.value && r.channels.length) selectedChannel.value = r.channels[0].id
+        })
+        .catch(() => {}))
+    }
+    await Promise.all(reqs)
+  } catch { /* non-blocking timeline */ }
+}
+async function startCheckout() {
+  const o = current.value
+  if (!o || !selectedChannel.value || busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    const res = await api<{ payment: PaymentAttempt }>('orders/checkout', {
+      orderId: o.id, version: o.version, channelId: selectedChannel.value,
+    }, 'chk-' + o.id + '-' + o.version + '-' + crypto.randomUUID().slice(0, 8))
+    if (res.payment.checkoutUrl) {
+      location.assign(res.payment.checkoutUrl)
+      return
+    }
+    open.value = false
+    notice.value = '已创建支付尝试 ' + res.payment.attemptRef
+  } catch (err) { error.value = message(err) }
+  finally { busy.value = false }
 }
 async function load(start = 0) {
   if (busy.value) return
@@ -166,6 +213,16 @@ onMounted(async () => {
         <PillButton variant="danger" :loading="busy" :disabled="!reason || !session?.account.recent" @click="change('refund')">确认整单冲正</PillButton>
         <PillButton variant="secondary" :disabled="busy" @click="confirm = ''">返回详情</PillButton>
       </template>
+      <template v-else-if="confirm === 'checkout'">
+        <p class="secondary small">选择已启用的外部支付渠道。浏览器页面仅展示进度，实际入账以服务端验签回调或主动查询为准。</p>
+        <label class="stack">支付渠道
+          <select v-model="selectedChannel">
+            <option v-for="ch in channels" :key="ch.id" :value="ch.id">{{ ch.name }}</option>
+          </select>
+        </label>
+        <PillButton :loading="busy" :disabled="!selectedChannel" @click="startCheckout">前往收银台</PillButton>
+        <PillButton variant="secondary" :disabled="busy" @click="confirm = ''">返回详情</PillButton>
+      </template>
       <template v-else-if="confirm === 'cancel'">
         <p>取消后此订单无法恢复，重新购买时需要获取新报价。</p>
         <PillButton variant="danger" :loading="busy" @click="change('cancel')">确认取消</PillButton>
@@ -173,10 +230,32 @@ onMounted(async () => {
       </template>
       <template v-else-if="current.payState === 'unpaid'">
         <PillButton v-if="!admin && current.kind !== 'topup'" :loading="busy" @click="checkBalance">余额支付</PillButton>
-        <PillButton v-if="!admin" variant="secondary" :loading="busy" @click="change('pay')">发起付款</PillButton>
+        <PillButton v-if="!admin && channels.length" variant="secondary" :loading="busy" @click="confirm = 'checkout'; error = ''">外部渠道支付</PillButton>
+        <PillButton v-else-if="!admin" variant="secondary" :loading="busy" @click="change('pay')">发起付款</PillButton>
         <PillButton v-if="canCancel" variant="outline" :disabled="busy" @click="confirm = 'cancel'; error = ''">取消未付订单</PillButton>
       </template>
       <PillButton v-else-if="canRefund" variant="outline" @click="confirm = 'refund'; error = ''">整单冲正</PillButton>
+
+      <div v-if="!confirm && (orderPayments.length || orderRefunds.length)" class="stack detail">
+        <h3>支付与退款时间线</h3>
+        <article v-for="p in orderPayments" :key="p.id" class="stack detail">
+          <div class="row spread">
+            <span class="small">{{ p.channelName }} · 第 {{ p.attemptNo }} 次</span>
+            <StatusBadge :status="paymentBadge(p.state)" :label="paymentStates[p.state] ?? p.state" />
+          </div>
+          <span class="mono small">尝试号 {{ p.attemptRef }} · {{ money(p.amountMinor, p.currency) }}</span>
+          <span v-if="p.providerTxn" class="mono small secondary">交易号 {{ p.providerTxn }}</span>
+          <span v-if="p.anomalyReason" class="small secondary">异常标记：{{ anomalyReasons[p.anomalyReason] ?? p.anomalyReason }}</span>
+          <a v-if="!admin && p.state === 'pending' && p.checkoutUrl" :href="p.checkoutUrl">继续前往收银台</a>
+        </article>
+        <article v-for="rf in orderRefunds" :key="rf.id" class="stack detail">
+          <div class="row spread">
+            <span class="mono small">退款 {{ rf.refundNo }}</span>
+            <StatusBadge :status="refundBadge(rf.state)" :label="refundStates[rf.state] ?? rf.state" />
+          </div>
+          <span class="small secondary">{{ money(rf.amountMinor, rf.currency) }} · {{ localDate(rf.createdAt) }}</span>
+        </article>
+      </div>
     </div>
   </Sheet>
 </template>
