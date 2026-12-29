@@ -190,7 +190,13 @@ func (s Store) SaveAccount(ctx context.Context, in Account) (string, error) {
 		in.PluginID = "placeholder"
 	}
 	if in.PluginID != "placeholder" && in.PluginID != "mock" {
-		return "", invalid
+		var validPlugin bool
+		if err := s.Tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM plugins WHERE plugin_id=$1 AND kind='upstream' AND state='enabled')`, in.PluginID).Scan(&validPlugin); err != nil {
+			return "", err
+		}
+		if !validPlugin {
+			return "", invalid
+		}
 	}
 	if in.SyncMinutes == 0 {
 		in.SyncMinutes = 15
