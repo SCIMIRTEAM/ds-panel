@@ -91,3 +91,7 @@ func diskFree(dir string) (uint64, error) {
 }
 func writableMode(string) bool { return true }  // Check actual access by creating the probe.
 func clockSynced() bool        { return false } // No external time source. Ask the operator to verify.
+
+func tryLock(f *os.File) error {
+	return windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &windows.Overlapped{})
+}

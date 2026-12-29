@@ -44,6 +44,7 @@ type record struct {
 	Issued     time.Time `json:"issuedAt"`
 	Expires    time.Time `json:"expiresAt"`
 	ClaimID    string    `json:"claimId,omitempty"`
+	PendingID  string    `json:"pendingId,omitempty"`
 }
 
 func (s Store) state(name string) string { return filepath.Join(s.Data, "state", name) }
@@ -170,7 +171,11 @@ func (s Store) load() (record, error) {
 	if s.evidence() {
 		return r, ErrClosed
 	}
-	return s.bootstrap()
+	r, err := s.bootstrap()
+	if r.PendingID != "" {
+		return r, ErrClosed
+	}
+	return r, err
 }
 
 func (s Store) bootstrap() (record, error) {
