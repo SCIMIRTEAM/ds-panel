@@ -7,15 +7,19 @@
 | 组件 | 版本 | 说明 |
 | --- | --- | --- |
 | Go | 1.27 | 服务端、插件宿主与测试 |
-| Node.js / npm | 24 | 前端构建与 Playwright |
-| PostgreSQL | 17 | 集成测试使用的一次性集群（15 及以上可用） |
+| Node.js（含 npm） | 24 | 前端构建与 Playwright |
+| PostgreSQL 与客户端工具 | 17 | 一次性集群，备份恢复测试还需 `pg_dump` 和 `pg_restore` |
 | Docker 与 Compose v2 | 可选 | 验证 Compose 部署与安装脚本 |
 | Windows PowerShell | 5.1 | 编写与检查 `scripts/install.ps1` |
 | shellcheck | 任意近期版本 | 检查 `scripts/*.sh` |
 
-仓库结构与模块依赖方向见 `docs/PLAN.md` 第 2 节。
+仓库结构与模块依赖方向见 [技术方案中的目录结构](docs/PLAN.md#2-目录结构)。
 
 ## 本地验证
+
+命令从仓库根目录执行。要覆盖真实数据库用例，请在运行 Go 和 Playwright 测试前，按[数据库测试配置](deploy/README.md#本地验证)设置 `DS_TEST_PG_DSN`。Windows 交叉编译只验证构建，真机运行仍待实测。
+
+仅使用可丢弃的本地测试集群，不要将连接配置写入仓库。未设置该变量时会跳过相关用例。
 
 前端构建产物会被服务端内嵌，修改 `web/` 后需要重新构建：
 
@@ -40,12 +44,7 @@ GOOS=windows GOARCH=amd64 go build ./...
 cd web
 npx playwright install --with-deps chromium
 npm test
-```
-
-真实数据库用例需要通过环境注入连接配置，不要写进仓库。未设置 `DS_TEST_PG_DSN` 时相关用例会跳过：
-
-```sh
-export DS_TEST_PG_DSN='postgres://<测试管理员>@127.0.0.1:5432/postgres?sslmode=disable'
+cd ..
 ```
 
 脚本与许可证：

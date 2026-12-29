@@ -2,12 +2,14 @@
 
 处理原则：先备份与取证，再改动；不要删除安装标记、数据卷或根密钥来“修复”故障；不要把日志或凭据贴到公开渠道。
 
+命令路径见[运维约定](README.md#命令速查)。`/healthz` 正常但 `/readyz` 返回 503 时，先核对[就绪原因](monitoring.md#健康检查)。
+
 ## 数据库连不上
 
 - 现象：安装向导在数据库检测处阻断，或服务进入维护状态。
 - 检查：`DS_DB_ADDR` 是否为唯一授权的 IP 与端口（不接受主机名、连接串或多目标）；库名、账号、schema 是否与授权一致；数据库版本是否为 PostgreSQL 15 及以上、编码是否为 UTF-8；是否允许至少两个并发连接。
 - Compose：确认数据库容器健康（`docker compose ps`），端口是否与 `DS_PG_PORT` 一致；首次安装需要 `install.yml` 挂载的 `db-auth` 凭据。
-- 外部库：非回环连接必须使用 verify-full，并提供正确的证书名称与 CA 文件。
+- 外部库模式核对 `DS_EXTERNAL_DB_ADDR` 和 `DS_EXTERNAL_DB_NAME`。非回环连接必须使用 verify-full，私有 CA 需提供对应证书。
 - 权限：运行账号不得拥有对象、管理权限、`CREATE` 或 `TEMP` 权限；检查 `PUBLIC` 的隐式授权。
 - 注意：检测不会回显凭据或原始数据库错误；请在数据库侧查看日志。
 
@@ -43,6 +45,7 @@
 | 编号 | 含义与处理 |
 | --- | --- |
 | `DS-I301` | 核对密钥、文件权限、规范地址、数据库连通性与双标记 |
+| `DS-I301` | 核对根密钥、文件权限、规范地址、数据库连通性和双标记 |
 | `DS-I302` | 存在 `state/install.pending`：在原服务身份与相同路径下执行 `ds-panel recover` |
 | `DS-I303` | 事务未提交、旧会话已作废：执行 `ds-panel reissue-code` 重试 |
 | `DS-I304` | 已提交并完成文件发布：无需重装 |
@@ -53,7 +56,7 @@
 ## Windows 服务无法启动（错误 1053）
 
 - 现象：服务启动后报告“服务没有及时响应启动或控制请求”。
-- 处理：改用计划任务模式重新注册：`scripts\install.ps1 -ServiceMode Task -Source <ds-panel.exe 路径>`。
+- 处理：先停止并禁用旧服务以免重复启动，再从仓库根目录用管理员 PowerShell 执行 `.\scripts\install.ps1 -ServiceMode Task -Source .\ds-panel.exe`，沿用原数据路径。
 - 同时确认：服务账户对数据目录与密钥目录有权限；`--data` 与 `--key-file` 使用绝对路径；数据库环境变量已在机器级设置。
 
 ## 安装中断

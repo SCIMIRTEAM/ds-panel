@@ -1,8 +1,12 @@
-# 第 12 阶段 · 主题与市场
+# DS-Panel 部署与接口手册
+
+**v0.1.0-rc1** · [Linux Compose](#linux-compose) · [原生构建](#linux-和-windows-原生版) · [数据库授权](#原生数据库与反代) · [升级](../docs/ops/upgrade.md) · [备份与恢复](../docs/ops/backup-restore.md) · [监测](../docs/ops/monitoring.md)
+
+Linux 原生构建与 PostgreSQL 测试已通过。Compose 实际启动、Windows 真机运行及两个安装脚本的全流程均为实验性。
 
 每个站点需要独立的空数据库、数据卷和根密钥。先确定规范访问地址，再进行安装。演示与正式环境相互独立，环境在安装后固定。正常启动不会重新初始化或自动运行迁移。
 
-## 从第 03 至 11 阶段升级
+## 已有站点升级
 
 新站点在同一安装事务中顺序执行 001、002、003、004、005、006、007、008、009、010。已有站点需要停服备份，在原服务身份下用新版程序执行一次 `ds-panel migrate`。升级从原加密配置读取目标库、证书和运行账号，另行提供 `DS_DB_USER` 与 `DS_DB_PASSWORD_FILE` 指向原 schema 所有者及其私有凭据文件。原有数据路径、根密钥及双标记必须匹配。请勿重跑初始化。升级完成后卸载迁移凭据，再以运行账号启动。
 
@@ -21,6 +25,8 @@ docker compose up -d app
 
 在 `deploy/` 下使用 Docker Compose v2。默认端口为应用 8080、PostgreSQL 55432，均仅绑定主机回环。应用使用 Linux 主机网络保留真实来源，避免把网桥地址误判为回环。安装前确认两个端口空闲，按需将 `.env.example` 复制为 `.env` 调整端口。
 
+也可从仓库根目录运行 `bash scripts/install.sh` 自动执行首次启动步骤。用 `bash scripts/install.sh --help` 查看参数。脚本完成后直接进入向导，无需重复执行下方初始化命令。
+
 首次在空白环境执行以下命令。
 
 ```sh
@@ -38,7 +44,7 @@ docker compose ps
 docker compose up -d --force-recreate db app
 ```
 
-此后日常启动使用 `docker compose up -d db app`。应用只挂载数据卷 `data` 和只读根密钥卷 `keys`。数据库管理员凭据位于 `db-admin`，不会交给应用。安装覆盖文件 `install.yml` 仅在首次启动时挂载 `db-auth`，由 `init-db.sql` 在新建的 PostgreSQL 17 数据卷 `pgdata` 中创建两个独立账号。保留各卷并单独保护离线凭据，勿用删除卷修复故障。已有数据卷不会执行初始化脚本。使用第 02 阶段旧测试库时应先备份，按下方要求另备专用空库与两个受限账号。
+此后日常启动使用 `docker compose up -d db app`。应用只挂载数据卷 `data` 和只读根密钥卷 `keys`。数据库管理员凭据位于 `db-admin`，不会交给应用。安装覆盖文件 `install.yml` 仅在首次启动时挂载 `db-auth`，由 `init-db.sql` 在新建的 PostgreSQL 17 数据卷 `pgdata` 中创建两个独立账号。保留各卷并单独保护离线凭据，勿用删除卷修复故障。已有数据卷不会执行初始化脚本。
 
 安装码过期可执行 `docker compose run --rm --no-deps setup reissue-code`。如安装中断，需要数据库连接，请在运行中的应用容器执行 `docker compose exec app ds-panel recover`。
 
@@ -51,21 +57,27 @@ cd web
 npm ci
 npm run build
 cd ..
-go build -trimpath -o ds-panel ./cmd/ds-panel
+go build -trimpath -o bin/ds-panel ./cmd/ds-panel
 ```
 
-Windows 使用 `go build -trimpath -o ds-panel.exe ./cmd/ds-panel`。将二进制放入发行目录，在独立、仅服务账户可访问的工作目录中用同一账户执行命令。以下示例假定二进制已加入 PATH。
+Windows 构建命令为 `go build -trimpath -o ds-panel.exe ./cmd/ds-panel`。管理员可用 `.\scripts\install.ps1 -Source .\ds-panel.exe -ServiceMode Task` 注册计划任务。配置机器级数据库变量后，按脚本提示手动初始化并启动，见[快速开始](../README.zh-CN.md#快速开始)。
+
+Linux 示例使用本机 PostgreSQL。请先按[数据库授权说明](#原生数据库与反代)准备空库与账号，再从仓库根目录用同一服务账号执行以下命令，在向导中选择外部数据库。
 
 ```sh
-ds-panel init --data data --key-file secrets/root.key
-ds-panel serve --data data --key-file secrets/root.key
+export DS_EXTERNAL_DB_ADDR=127.0.0.1:5432
+export DS_EXTERNAL_DB_NAME=ds_panel
+export DS_DATA_DIR="$HOME/.ds-panel/data"
+export DS_KEY_FILE="$HOME/.ds-panel/keys/root.key"
+./bin/ds-panel init
+./bin/ds-panel serve
 ```
 
-默认命令为 `serve`，默认路径如上，也可设置 `DS_DATA_DIR` 和 `DS_KEY_FILE`。使用绝对路径可避免服务管理器工作目录变化。Windows 下请用专用账户，密钥和引导文件使用该账户独享的 ACL。Linux 密钥文件权限为 0600，可降至 0400。不要把密钥放进数据卷或静态目录。
+默认命令为 `serve`，未设置环境变量时相对工作目录使用 `data` 与 `secrets/root.key`。后文的原生命令 `ds-panel` 在上述 Linux 示例中写作 `./bin/ds-panel`，并沿用导出的路径。使用绝对路径可避免服务管理器工作目录变化。Windows 下请用专用账户，密钥和引导文件使用该账户独享的 ACL。Linux 密钥文件权限为 0600，可降至 0400。不要把密钥放进数据卷或静态目录。
 
 - `init` 仅接受新建或空的数据根和未占用的密钥路径。初始化中断后先核对已有文件，不能直接覆盖。
 - `reissue-code` 使用与初始化相同的路径参数。安装码过期、会话失效或进程重启后如已用码，重新签发并刷新向导。安装码和安装会话各自有效 15 分钟。
-- `health` 检查本机监听端口的 `/healthz`，只表示进程存活。未引导时根页面展示第 01 阶段样例，`/install` 不会接受安装码。
+- `health` 检查本机监听端口的 `/healthz`，只表示进程存活。未引导时根页面展示组件演示，`/install` 不会接受安装码。
 - `state/` 必须可写才能持久化作废安装码。整个数据卷只读时先恢复挂载权限并重试。已领取后，向导可报告目录只读和同卷替换失败。剩余空间低于 64 MiB 阻断，低于 1 GiB 警告。Windows 不主动访问外部授时源，请人工确认系统时间同步。
 
 ## 原生数据库与反代
@@ -141,7 +153,7 @@ CREATE SCHEMA ds_panel AUTHORIZATION ds_migration;
 - 站点沿用安装时确定的结算币种。价格按最小单位输入，JPY 和 KRW 展示整数，其余支持的币种展示两位小数。每个周期取生效时间已到且修订号最大的价格。未来生效的低版本不会覆盖后来追加的高版本。
 - 每个选项必须从白名单中选一个值，同周期所有配置同价。映射只转换选项字段名，省略的字段沿用原名。修改在售商品的选项会自动下架，须核对映射并重新上架。归档不可逆。下架与归档均保留历史修订、订单和明细。
 - 用户在 `/shop` 选配并核对报价，报价有效 15 分钟。价格或映射修订变化、商品版本变化、报价过期均要求重新获取报价并确认。每单新购一份。限购按用户和商品计算，0 表示不限，取消或到期的未付订单释放名额。
-- `/orders` 只展示本人的订单。未付订单自创建起 30 分钟有效，到期状态按数据库时钟在读取及写入校验时判定。外部付款预检在正式站无启用渠道时返回 `payment_unconfigured`。余额支付使用独立的站内结算接口。本阶段不发起外部收款、不执行上游交付，不提供手工标记已付的操作。
+- `/orders` 只展示本人的订单。未付订单自创建起 30 分钟有效，到期状态按数据库时钟在读取及写入校验时判定。外部付款预检在正式站无启用渠道时返回 `payment_unconfigured`。余额支付使用独立的站内结算接口。外部收款见[支付契约](#支付契约可信回调与异常款处置)。不提供手工标记已付的操作。
 - `/admin/orders` 向客服提供脱敏摘要，隐藏用户编号与配置。运营、财务、管理员及所有者可按用户编号查询完整订单。只有管理员和所有者可以代用户取消未付订单。
 
 ### 交易接口
@@ -171,7 +183,7 @@ CREATE SCHEMA ds_panel AUTHORIZATION ds_migration;
 
 演示充值默认关闭。仅在安装时选定 `demo` 的独立站点，设置服务环境变量 `DS_DEMO_TOPUP=true` 后重启服务。Compose 可修改 `.env` 并执行 `docker compose up -d app`。正式站即使误设此开关也拒绝演示充值。关闭开关不会删除历史记录或改变已记账余额。
 
-用户在 `/wallet` 查看可用余额、冻结额和本人流水。演示充值按币种主单位输入，页面会确认实际入账金额。充值单由演示渠道结算，不能用余额给自己充值。在 `/orders` 选择未付新购单，核对可用余额后确认支付。已付款的订单等待后续交付，当前版本不会发起上游请求。
+用户在 `/wallet` 查看可用余额、冻结额和本人流水。演示充值按币种主单位输入，页面会确认实际入账金额。充值单由演示渠道结算，不能用余额给自己充值。在 `/orders` 选择未付新购单，核对可用余额后确认支付。付款成功后可在服务实例和操作时间线中跟踪交付进度。
 
 ### 资金管理与对账
 
@@ -393,17 +405,18 @@ CREATE SCHEMA ds_panel AUTHORIZATION ds_migration;
 
 ## 本地验证
 
-先构建前端。设置 `DS_TEST_PG_DSN` 指向仅用于测试的回环 PostgreSQL 集群，使用可创建数据库及角色的测试管理员。测试按随机名称创建和移除独立数据库及角色。请通过环境注入连接配置，勿将其写进仓库。未设置时跳过真实数据库用例。可同时提供 `DS_TEST_DB_ADDR`、`DS_TEST_DB_USER`、`DS_TEST_DB_PASSWORD_FILE` 运行第 02 阶段只读探针。若集群启用 TLS，可另设 `DS_TEST_PG_CA_FILE` 和 `DS_TEST_PG_TLS_NAME` 验证私有 CA 与证书名称。
+先构建前端。设置 `DS_TEST_PG_DSN` 指向仅用于测试的回环 PostgreSQL 集群，使用可创建数据库及角色的测试管理员。测试按随机名称创建和移除独立数据库及角色。请通过环境注入连接配置，勿将其写进仓库。未设置时跳过真实数据库用例。可同时提供 `DS_TEST_DB_ADDR`、`DS_TEST_DB_USER`、`DS_TEST_DB_PASSWORD_FILE` 运行只读探针。若集群启用 TLS，可另设 `DS_TEST_PG_CA_FILE` 和 `DS_TEST_PG_TLS_NAME` 验证私有 CA 与证书名称。
 
 ```sh
 go vet ./...
 go test -race ./...
 GOOS=windows GOARCH=amd64 go build ./...
 cd web
+npx playwright install chromium
 npm test
 ```
 
-## 第 12 阶段 · 主题、界面插槽和签名市场
+## 主题、界面插槽和签名市场
 
 迁移 `010_themes_market.sql` 增加两条主题绑定、市场开关和本地目录记录，保留 `users.theme_mode` 的原有偏好。新站和升级站默认关闭市场，使用内置主题。源码部署需先在 `web/` 执行 `npm ci` 和 `npm run build`，再编译 Go 程序，确保嵌入当前页面。
 
