@@ -25,6 +25,7 @@ const busy = ref(false)
 const error = ref('')
 const title = ref<HTMLElement>()
 const errorField = ref('')
+const stepLabels = ['验证安装码', '环境检测', '数据库', '站点设置', '确认安装']
 const fields: Record<string, string> = {
   bad_name: 'name', bad_email: 'email', bad_origin: 'origin', bad_timezone: 'timezone', bad_password: 'confirm',
 }
@@ -109,7 +110,19 @@ async function advance() {
 </script>
 
 <template>
-  <form method="post" class="stack" autocomplete="off" @submit.prevent="advance">
+  <form method="post" class="stack steps" autocomplete="off" @submit.prevent="advance">
+    <ol class="stepper" aria-label="安装进度">
+      <li v-for="(label, i) in stepLabels" :key="label" :aria-current="step === i + 1 ? 'step' : undefined"
+        :class="{ done: step > i + 1, current: step === i + 1 }">
+        <span class="node" aria-hidden="true">
+          <Icon v-if="step > i + 1" name="check" :size="14" />
+          <template v-else>{{ i + 1 }}</template>
+        </span>
+        <span class="label">{{ label }}</span>
+      </li>
+    </ol>
+    <p class="mobile-step" aria-hidden="true">第 {{ step }} 步 · {{ stepLabels[step - 1] }}</p>
+
     <Card v-if="step === 3" :entrance="0">
       <template #title><Icon name="server" module /><span ref="title" tabindex="-1">配置数据库</span></template>
       <Segments v-model="kind" label="数据库来源" :options="sources" />
@@ -190,11 +203,59 @@ async function advance() {
 </template>
 
 <style scoped>
+.steps { gap: var(--space-lg) }
+.stepper {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-sm);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.stepper li {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  min-width: 0;
+  text-align: center;
+  font: var(--label);
+  color: var(--text-secondary);
+}
+.stepper .node {
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  border: var(--line) solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font: var(--label);
+}
+.stepper .label { overflow-wrap: anywhere }
+.stepper li.done { color: var(--text-primary) }
+.stepper li.done .node { background: var(--brand-soft); border-color: transparent; color: var(--brand-primary) }
+.stepper li.current { color: var(--link); font-weight: 600 }
+.stepper li.current .node { background: var(--brand-primary); border-color: var(--brand-primary); color: var(--on-primary); font-weight: 600 }
+.stepper li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 14px;
+  left: calc(50% + 22px);
+  width: calc(100% - 44px);
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--border);
+}
+.stepper li.done:not(:last-child)::after { background: var(--brand-primary) }
+.mobile-step { display: none; margin: 0; font: var(--label); color: var(--text-secondary) }
 .pair { display: grid; gap: var(--space-md); grid-template-columns: minmax(0, 1fr) }
 @media (min-width: 580px) { .pair { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
 .currency { display: grid; gap: var(--space-xs); font: var(--label) }
 select, input[type=file] {
-  width: 100%; min-height: 46px; font: var(--body); color: inherit; background: var(--well);
+  width: 100%; min-width: 0; max-width: 100%; min-height: 46px; font: var(--body); color: inherit; background: var(--well);
   border-radius: var(--radius-control); border: var(--line) solid var(--field-edge); padding: 10px;
 }
 .actions { justify-content: space-between }
@@ -203,4 +264,25 @@ a { color: var(--link) }
 dl, dd { margin: 0 }
 dl > div { justify-content: space-between; padding-block: var(--space-md) }
 dl > div + div { border-top: var(--line) solid var(--divider) }
+@media (max-width: 639px) {
+  .stepper {
+    gap: 6px;
+    padding: var(--space-sm) var(--space-md);
+    background: var(--surface);
+    border: var(--line) solid var(--border);
+    border-radius: var(--radius-control);
+  }
+  .stepper li { display: block }
+  .stepper .node, .stepper .label { display: none }
+  .stepper li::before {
+    content: "";
+    display: block;
+    height: 6px;
+    border-radius: var(--radius-pill);
+    background: var(--border);
+  }
+  .stepper li.done::before, .stepper li.current::before { background: var(--brand-primary) }
+  .stepper li::after { display: none }
+  .mobile-step { display: block }
+}
 </style>

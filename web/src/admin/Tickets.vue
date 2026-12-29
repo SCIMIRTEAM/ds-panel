@@ -178,20 +178,25 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="row spread">
-    <h1>客服工单队列</h1>
-    <PillButton variant="ghost" icon="refresh" :disabled="busy" @click="load(offset)">刷新队列</PillButton>
+  <div class="page-header">
+    <div class="titles">
+      <h1>客服工单队列</h1>
+      <p>按状态、处理人与优先级分派并响应用户工单</p>
+    </div>
+    <div class="action-row">
+      <PillButton variant="ghost" icon="refresh" :disabled="busy" @click="load(offset)">刷新队列</PillButton>
+    </div>
   </div>
 
-  <form class="queue-filters" @submit.prevent="load(0)">
+  <form class="toolbar queue-filters" @submit.prevent="load(0)">
     <Field v-model="queryText" label="关键词（单号 / 主题 / 用户邮箱）" />
-    <label class="stack">状态
+    <label class="filter">状态
       <select v-model="stateFilter">
         <option value="">全部状态</option>
         <option v-for="(label, key) in ticketStates" :key="key" :value="key">{{ label }}</option>
       </select>
     </label>
-    <label class="stack">处理人
+    <label class="filter">处理人
       <select v-model="assigneeFilter">
         <option value="">全部处理人</option>
         <option value="unassigned">未分派</option>
@@ -199,19 +204,19 @@ onMounted(async () => {
         <option v-for="s in staff" :key="s.id" :value="s.id">{{ s.name }}</option>
       </select>
     </label>
-    <label class="stack">分类
+    <label class="filter">分类
       <select v-model="categoryFilter">
         <option value="">全部分类</option>
         <option v-for="(label, key) in ticketCategories" :key="key" :value="key">{{ label }}</option>
       </select>
     </label>
-    <label class="stack">优先级
+    <label class="filter">优先级
       <select v-model="priorityFilter">
         <option value="">全部优先级</option>
         <option v-for="(label, key) in ticketPriorities" :key="key" :value="key">{{ label }}</option>
       </select>
     </label>
-    <label class="stack">排序字段
+    <label class="filter">排序字段
       <select v-model="sortKey">
         <option value="updated_at">按更新时间</option>
         <option value="created_at">按创建时间</option>
@@ -219,7 +224,7 @@ onMounted(async () => {
         <option value="state">按状态</option>
       </select>
     </label>
-    <label class="stack">排序方向
+    <label class="filter">排序方向
       <select v-model="direction">
         <option value="desc">降序</option>
         <option value="asc">升序</option>
@@ -228,30 +233,61 @@ onMounted(async () => {
     <PillButton type="submit" variant="secondary" :disabled="busy">筛选队列</PillButton>
   </form>
 
-  <p v-if="notice" role="status">{{ notice }}</p>
+  <p v-if="notice" role="status" class="notice">{{ notice }}</p>
   <Card v-if="failure || !list">
     <LoadState :state="failure ? 'error' : 'loading'" :title="failure" @retry="load(offset)" />
   </Card>
   <Card v-else-if="!list.length">
     <LoadState state="empty" title="当前队列暂无匹配工单" description="可以调整状态、处理人或关键词筛选条件。" />
   </Card>
-  <div v-else class="pair">
-    <Card v-for="(t, i) in list" :key="t.id" :entrance="i">
-      <template #title><Icon name="ticket" module />{{ t.subject }}</template>
-      <template #action><StatusBadge :status="ticketBadge(t.state)" :label="ticketStates[t.state] ?? t.state" /></template>
-      <span class="mono">{{ t.ticketNo }}</span>
-      <p class="small secondary">提交用户 · {{ t.userName || t.userEmail }}（{{ t.userEmail }}）</p>
-      <div class="row spread small secondary">
-        <span>{{ ticketCategories[t.category] ?? t.category }} · {{ ticketPriorities[t.priority] ?? t.priority }}</span>
-        <span>处理人：{{ t.assigneeName || '未分派' }}</span>
-      </div>
-      <p v-if="t.serviceNo" class="mono small secondary">实例 {{ t.serviceNo }} {{ t.serviceName ? '· ' + t.serviceName : '' }}</p>
-      <p v-if="t.orderNo" class="mono small secondary">订单 {{ t.orderNo }}</p>
-      <p class="small secondary">最近活动 {{ localDate(t.lastMessageAt) }}</p>
-      <template #footer>
-        <PillButton variant="secondary" icon="right" @click="openTicket(t)">进入处理</PillButton>
-      </template>
-    </Card>
+  <div v-else class="data-table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th scope="col">工单</th>
+          <th scope="col" class="col-user">用户</th>
+          <th scope="col" class="col-meta">分类 / 优先级</th>
+          <th scope="col">状态</th>
+          <th scope="col" class="col-assignee">处理人</th>
+          <th scope="col" class="col-activity">最近活动</th>
+          <th scope="col">操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="t in list" :key="t.id">
+          <td data-label="工单">
+            <div class="cell">
+              <strong>{{ t.subject }}</strong>
+              <span class="mono small">{{ t.ticketNo }}</span>
+              <span v-if="t.serviceNo" class="mono small secondary">实例 {{ t.serviceNo }}{{ t.serviceName ? ' · ' + t.serviceName : '' }}</span>
+              <span v-if="t.orderNo" class="mono small secondary">订单 {{ t.orderNo }}</span>
+            </div>
+          </td>
+          <td data-label="用户" class="col-user">
+            <div class="cell">
+              <span>{{ t.userName || t.userEmail }}</span>
+              <span class="small secondary">{{ t.userEmail }}</span>
+            </div>
+          </td>
+          <td data-label="分类 / 优先级" class="col-meta">
+            <div class="cell">
+              <span>{{ ticketCategories[t.category] ?? t.category }}</span>
+              <span class="small secondary">{{ ticketPriorities[t.priority] ?? t.priority }}</span>
+            </div>
+          </td>
+          <td data-label="状态">
+            <StatusBadge :status="ticketBadge(t.state)" :label="ticketStates[t.state] ?? t.state" />
+          </td>
+          <td data-label="处理人" class="col-assignee"><span>{{ t.assigneeName || '未分派' }}</span></td>
+          <td data-label="最近活动" class="col-activity">
+            <span class="small secondary">{{ localDate(t.lastMessageAt) }}</span>
+          </td>
+          <td data-label="操作">
+            <PillButton variant="secondary" icon="right" @click="openTicket(t)">进入处理</PillButton>
+          </td>
+        </tr>
+      </tbody>
+    </table>
   </div>
 
   <div v-if="offset || list?.length === 50" class="row spread">
@@ -270,7 +306,7 @@ onMounted(async () => {
       <p v-if="current.serviceNo" class="mono small secondary">关联实例 {{ current.serviceNo }} {{ current.serviceName ? '· ' + current.serviceName : '' }}</p>
       <p v-if="current.orderNo" class="mono small secondary">关联订单 {{ current.orderNo }}</p>
 
-      <div v-if="canManage" class="row spread detail">
+      <div v-if="canManage" class="row spread detail controls">
         <label class="stack grow">指派处理人
           <select v-model="assigneeId">
             <option value="">未分派</option>
@@ -282,8 +318,8 @@ onMounted(async () => {
         <PillButton v-else variant="secondary" :loading="busy" @click="changeState('reopen')">重开工单</PillButton>
       </div>
 
-      <div class="stack detail">
-        <article v-for="m in current.messages" :key="m.id" class="msg-box stack" :class="m.visibility">
+      <div class="stack detail conversation">
+        <article v-for="m in current.messages" :key="m.id" class="msg-box stack" :class="[m.visibility, m.authorStaff ? 'staff' : 'user']">
           <div class="row spread small">
             <div class="row">
               <strong>{{ m.authorName }}</strong>
@@ -328,12 +364,50 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.queue-filters { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-sm) }
+.spread { justify-content: space-between }
+.mono { font-family: var(--mono); overflow-wrap: anywhere }
+.queue-filters select, .controls select, .file-input { width: 100%; min-width: 0; max-width: 100% }
+.queue-filters { align-items: end }
 .queue-filters > :not(button) { flex: 1 1 160px; min-width: 0 }
+.filter { display: grid; gap: var(--space-xs); font: var(--label); min-width: 0 }
+.notice {
+  margin: 0;
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-control);
+  border: var(--line) solid color-mix(in srgb, var(--success) 24%, var(--border));
+  background: var(--success-soft);
+  color: var(--success);
+  font: var(--body-small);
+}
+.cell { display: grid; gap: 2px; min-width: 0 }
 .grow { flex: 1 1 200px; min-width: 0 }
-.msg-box { padding: var(--space-md); border-radius: var(--radius-control); background: var(--well); border: var(--line) solid var(--border) }
-.msg-box.internal { background: var(--warning-soft); border-color: var(--warning) }
+.controls { gap: var(--space-sm) }
+.conversation { gap: var(--space-sm) }
+.msg-box {
+  padding: var(--space-md) var(--space-lg);
+  border-radius: var(--radius-control);
+  background: var(--well);
+  border: var(--line) solid var(--border);
+  max-width: min(100%, 42rem);
+  align-self: start;
+}
+.msg-box.staff {
+  align-self: end;
+  background: var(--brand-soft);
+  border-color: color-mix(in srgb, var(--brand-primary) 24%, var(--border));
+}
+.msg-box.internal {
+  align-self: start;
+  background: var(--warning-soft);
+  border-color: color-mix(in srgb, var(--warning) 40%, var(--border));
+}
 .plain-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 }
 .file-input { padding: var(--space-sm); border-radius: var(--radius-control); background: var(--well); border: var(--line) solid var(--field-edge); max-width: 100% }
 .att-link { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: var(--radius-pill); background: var(--surface); border: var(--line) solid var(--border); text-decoration: none; max-width: 100%; overflow-wrap: anywhere }
+@container (min-width: 641px) and (max-width: 1019px) {
+  .col-user, .col-activity { display: none }
+}
+@container (min-width: 641px) and (max-width: 779px) {
+  .col-meta { display: none }
+}
 </style>

@@ -522,25 +522,42 @@ async function refreshSelected(pluginId: string) {
   }
 }
 
+function targetOf(p: PluginItem) {
+  return p.versions.find(v => v.version === (p.activeVersion || p.versions[0]?.version))
+}
+async function quickAction(p: PluginItem, action: 'enable' | 'disable' | 'upgrade' | 'uninstall') {
+  if (busy.value) return
+  await openPlugin(p)
+  if (!detailOpen.value || selected.value?.pluginId !== p.pluginId) return
+  if (action === 'upgrade') { openUpgrade(); return }
+  if (action === 'uninstall') { purgeData.value = false; error.value = ''; detailView.value = 'uninstall'; return }
+  await runLifecycle(action)
+}
+
 onMounted(load)
 </script>
 
 <template>
-  <div class="row spread">
-    <h1>插件宿主管理</h1>
-    <div class="row">
+  <div class="plugins-page stack">
+  <header class="page-header">
+    <div class="stack heading-copy">
+      <span class="eyebrow">EXTENSION RUNTIME</span>
+      <h1>插件宿主管理</h1>
+      <p class="secondary">Ed25519 签名信任、最小能力授权与隔离运行时生命周期控制</p>
+    </div>
+    <div class="action-row">
       <PillButton variant="ghost" icon="refresh" :disabled="busy" @click="marketRevision++; load()">刷新</PillButton>
       <PillButton icon="layers" @click="error = ''; importOpen = true">离线导入包</PillButton>
     </div>
-  </div>
+  </header>
   <Segments v-model="tab" class="tabs" label="插件管理视图" :options="[
-    { value: 'installed', label: '已安装 (' + plugins.length + ')' },
-    { value: 'market', label: '市场' },
-    { value: 'updates', label: '待处理更新' },
-    { value: 'trust', label: '信任根与端点' },
-    { value: 'events', label: '事件队列 (' + deliveries.filter(d => d.state === 'isolated').length + ' 隔离)' },
+    { value: 'installed', label: '已安装 (' + plugins.length + ')', icon: 'layers' },
+    { value: 'market', label: '市场', icon: 'shop' },
+    { value: 'updates', label: '待处理更新', icon: 'refresh' },
+    { value: 'trust', label: '信任根与端点', icon: 'shield' },
+    { value: 'events', label: '事件队列 (' + deliveries.filter(d => d.state === 'isolated').length + ' 隔离)', icon: 'activity' },
   ]" />
-  <p v-if="notice" role="status">{{ notice }}</p>
+  <p v-if="notice" role="status" class="notice-bar">{{ notice }}</p>
   <Card v-if="failure">
     <LoadState state="error" :title="failure" @retry="load" />
   </Card>
@@ -549,8 +566,8 @@ onMounted(load)
     :keys="trustKeys" :endpoints="endpoints" :kinds="kindLabels" @changed="load" @upgrade="reviewUpgrade" />
   <template v-else-if="tab === 'installed'">
     <PluginSlots v-if="!detailOpen" name="admin.plugin.settings" />
-    <form class="plugin-filters" @submit.prevent="load">
-      <label class="stack">插件类型
+    <form class="toolbar plugin-filters" @submit.prevent="load">
+      <label class="stack filter-item">插件类型
         <select v-model="kindFilter">
           <option value="">全部类型</option>
           <option v-for="(label, key) in kindLabels" :key="key" :value="key">{{ label }}</option>
@@ -560,42 +577,55 @@ onMounted(load)
     <Card v-if="!filteredPlugins.length">
       <LoadState state="empty" title="暂无已安装插件" description="先在「信任根与端点」登记签名公钥，再离线导入已签名插件包。未签名包与测试密钥在正式环境将被拒绝。" />
     </Card>
-    <div v-else class="pair">
-      <Card v-for="(p, i) in filteredPlugins" :key="p.pluginId" :entrance="i">
-        <template #title><Icon name="layers" module />{{ p.name }}</template>
+    <div v-else class="card-grid">
+      <Card v-for="(p, i) in filteredPlugins" :key="p.pluginId" :entrance="i" class="plugin-card">
+        <template #title>
+          <span class="icon-badge"><Icon :name="p.kind === 'theme' ? 'sliders' : p.kind === 'payment' ? 'wallet' : p.kind === 'upstream' ? 'upstream' : 'puzzle'" :size="18" /></span>
+          <span>{{ p.name }}</span>
+        </template>
         <template #action><StatusBadge :status="pluginBadge(p.state)" :label="stateLabels[p.state] ?? p.state" /></template>
-        <span class="mono small">{{ p.pluginId }}</span>
-        <div class="row spread small secondary">
-          <span>{{ kindLabels[p.kind] ?? p.kind }} · {{ p.publisher }}</span>
-          <span>许可 {{ p.license }}</span>
+        <div class="row spread">
+          <span class="mono plugin-id">{{ p.pluginId }}</span>
+          <span class="chip mono">{{ p.activeVersion || p.versions[0]?.version || '未启用' }}</span>
         </div>
-        <div class="row spread small">
-          <span class="secondary">活动版本</span>
-          <strong class="mono">{{ p.activeVersion || '未启用' }}（共 {{ p.versions.length }} 版）</strong>
-        </div>
-        <div class="row spread small secondary">
-          <span>最近耗时 {{ p.lastDurationMs }} ms</span>
-          <span>连续失败 {{ p.consecutiveFailures }} 次</span>
-        </div>
-        <div v-if="p.kind === 'theme'" class="row spread small">
-          <span class="secondary">当前应用范围</span>
-          <strong>{{ p.themeAreas?.map(a => a === 'admin' ? '管理后台' : '用户端').join('、') || '未应用' }}</strong>
-        </div>
-        <p v-for="v in p.versions.filter(x => x.revoked)" :key="v.version" role="alert" class="small">
+        <dl class="kv-list">
+          <div><dt>类型 / 发布者</dt><dd>{{ kindLabels[p.kind] ?? p.kind }} · {{ p.publisher }}</dd></div>
+          <div><dt>许可 / 版本</dt><dd>许可 {{ p.license }} · 共 {{ p.versions.length }} 版</dd></div>
+          <div>
+            <dt>签名核验</dt>
+            <dd><span class="sig-chip" :class="{ verified: (p.versions.find(v => v.version === p.activeVersion) ?? p.versions[0])?.signatureVerified }">
+              <Icon name="shield" :size="13" />{{ (p.versions.find(v => v.version === p.activeVersion) ?? p.versions[0])?.signatureVerified ? '签名已验签' : '未验签' }}
+            </span></dd>
+          </div>
+          <div><dt>运行指标</dt><dd class="mono">最近耗时 {{ p.lastDurationMs }} ms · 连续失败 {{ p.consecutiveFailures }} 次</dd></div>
+          <div v-if="p.kind === 'theme'"><dt>当前应用范围</dt><dd><strong>{{ p.themeAreas?.map(a => a === 'admin' ? '管理后台' : '用户端').join('、') || '未应用' }}</strong></dd></div>
+        </dl>
+        <p v-for="v in p.versions.filter(x => x.revoked)" :key="v.version" role="alert" class="alert-note">
           版本 {{ v.version }} 或签名密钥已撤销，请核查并停用或升级。
         </p>
-        <p v-if="p.circuitOpenUntil" role="alert" class="small">熔断中，截止 {{ localDate(p.circuitOpenUntil) }}</p>
-        <p v-if="p.lastError" class="small secondary">最近异常：{{ p.lastError }}</p>
+        <p v-if="p.circuitOpenUntil" role="alert" class="alert-note">熔断中，截止 {{ localDate(p.circuitOpenUntil) }}</p>
+        <p v-if="p.lastError" class="error-note mono">最近异常：{{ p.lastError }}</p>
         <template #footer>
           <PillButton variant="secondary" icon="sliders" @click="openPlugin(p)">详情与生命周期</PillButton>
+          <div class="row quick-actions">
+            <PillButton v-if="p.state !== 'enabled' && p.state !== 'draining'" variant="ghost" size="small" icon="power"
+              :disabled="busy || !session?.account.recent || targetOf(p)?.revoked" @click="quickAction(p, 'enable')">启用</PillButton>
+            <PillButton v-if="p.state === 'enabled'" variant="ghost" size="small" icon="pause"
+              :disabled="busy || !session?.account.recent" @click="quickAction(p, 'disable')">停用</PillButton>
+            <PillButton v-if="p.state === 'enabled' && p.versions.length > 1" variant="ghost" size="small" icon="refresh"
+              :disabled="busy" @click="quickAction(p, 'upgrade')">升级</PillButton>
+            <PillButton v-if="p.state !== 'enabled' && p.state !== 'draining'" variant="ghost" size="small" icon="trash"
+              :disabled="busy" @click="quickAction(p, 'uninstall')">卸载插件</PillButton>
+          </div>
         </template>
       </Card>
     </div>
   </template>
 
   <template v-else-if="tab === 'trust'">
-    <Card :entrance="0">
-      <template #title><Icon name="check" module />签名信任根（Ed25519）</template>
+    <div class="bento-grid">
+    <Card :entrance="0" class="span-6">
+      <template #title><Icon name="shield" module />签名信任根（Ed25519）</template>
       <template #action>
         <PillButton variant="secondary" @click="trustForm = 'key'; keyId = keyPublisher = keyPubBase64 = keyNote = ''; keyIsTest = false; error = ''; trustSheet = true">登记信任根</PillButton>
       </template>
@@ -612,7 +642,7 @@ onMounted(load)
           </div>
         </div>
         <span class="secondary">发布者 {{ k.publisher }} · 登记于 {{ localDate(k.createdAt) }}</span>
-        <span class="mono secondary">{{ k.publicKey }}</span>
+        <span class="mono secondary key-value">{{ k.publicKey }}</span>
         <div v-if="k.status === 'active'" class="row">
           <PillButton variant="outline" size="small" :disabled="busy || !session?.account.recent" @click="revokeKey(k)">撤销公钥</PillButton>
         </div>
@@ -620,7 +650,7 @@ onMounted(load)
       <Reauth v-if="trustKeys.some(k => k.status === 'active') && !session?.account.recent" />
     </Card>
 
-    <Card :entrance="1">
+    <Card :entrance="1" class="span-6">
       <template #title><Icon name="monitor" module />授权出站端点（HTTPS）</template>
       <template #action>
         <PillButton variant="secondary" @click="trustForm = 'endpoint'; epId = epName = epUrl = ''; error = ''; trustSheet = true">新增端点</PillButton>
@@ -635,11 +665,12 @@ onMounted(load)
         <StatusBadge :status="e.status === 'enabled' ? 'normal' : 'suspended'" :label="e.status === 'enabled' ? '已启用' : '已停用'" />
       </div>
     </Card>
+    </div>
   </template>
 
   <template v-else>
-    <form class="plugin-filters" @submit.prevent="load">
-      <label class="stack">投递状态
+    <form class="toolbar plugin-filters" @submit.prevent="load">
+      <label class="stack filter-item">投递状态
         <select v-model="eventStateFilter">
           <option value="">全部状态</option>
           <option v-for="(label, key) in deliveryLabels" :key="key" :value="key">{{ label }}</option>
@@ -650,23 +681,24 @@ onMounted(load)
     <Card v-if="!deliveries.length">
       <LoadState state="empty" title="暂无插件事件投递" description="启用并授权 events.subscribe 的插件将在业务提交后按聚合保序接收事件。" />
     </Card>
-    <div v-else class="pair">
+    <div v-else class="card-grid">
       <Card v-for="d in deliveries" :key="d.eventId + d.pluginId">
-        <template #title><Icon name="layers" module />{{ d.type }}</template>
+        <template #title><Icon name="activity" module />{{ d.type }}</template>
         <template #action><StatusBadge :status="deliveryBadge(d.state)" :label="deliveryLabels[d.state] ?? d.state" /></template>
         <span class="mono small">事件 {{ d.eventId }}</span>
         <div class="row spread small secondary">
           <span class="mono">{{ d.pluginId }} · {{ d.handler }}</span>
           <span>序号 #{{ d.sequence }} · {{ d.attempts }} 次尝试</span>
         </div>
-        <p class="mono small secondary">聚合 {{ d.aggregateId }}</p>
-        <p v-if="d.lastError" role="alert" class="small">最近失败：{{ d.lastError }}</p>
+        <p class="mono small secondary key-value">聚合 {{ d.aggregateId }}</p>
+        <p v-if="d.lastError" role="alert" class="alert-note">最近失败：{{ d.lastError }}</p>
         <template v-if="d.state === 'isolated' || d.state === 'queued'" #footer>
           <PillButton variant="secondary" icon="refresh" @click="replayTarget = d; error = ''; replayOpen = true">人工重放</PillButton>
         </template>
       </Card>
     </div>
   </template>
+  </div>
 
   <!-- Offline Import Sheet -->
   <Sheet v-model="importOpen" title="离线导入已签名插件包">
@@ -908,22 +940,66 @@ onMounted(load)
 </template>
 
 <style scoped>
-.group { padding-top: var(--space-md); border-top: 1px solid var(--divider) }
-.trade { overflow-wrap: anywhere }
-@media (max-width: 900px) {
-  .tabs { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(min(100%, 108px), 1fr)); border-radius: var(--radius-card) }
-  .tabs :deep(label) { border-radius: var(--radius-pill) }
+.plugins-page { gap: var(--space-lg) }
+.heading-copy { gap: var(--space-xs); flex: 1 1 260px }
+.heading-copy h1 { font-weight: 600 }
+.heading-copy p { margin: 0 }
+.notice-bar {
+  margin: 0; padding: 10px 16px; border-radius: var(--radius-control);
+  background: var(--brand-soft); color: var(--link); border: 1px solid var(--brand-primary);
+  font: var(--body-strong); overflow-wrap: anywhere;
 }
-.tabs :deep(label) { min-width: 0 }
+.tabs { width: 100%; max-width: 100%; border-radius: var(--radius-card); flex-wrap: wrap }
+.tabs :deep(label) { min-width: 0; border-radius: var(--radius-pill) }
+.tabs :deep(.option-label) { overflow-wrap: anywhere; line-height: 1.3 }
+@media (max-width: 1180px) {
+  .tabs { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr)); border-radius: var(--radius-card) }
+}
 
-.plugin-filters { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-sm) }
-.plugin-filters > :not(button) { flex: 1 1 200px; min-width: 0 }
+.plugin-filters { padding: var(--space-md); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface) }
+.filter-item { flex: 1 1 180px; min-width: 0; max-width: 100%; font: var(--label) }
+select {
+  width: 100%; min-width: 0; max-width: 100%; min-height: 42px; padding: 8px 12px;
+  border-radius: var(--radius-control); border: 1px solid var(--field-edge);
+  background: var(--well); color: var(--text-primary); font: var(--body);
+}
+.icon-badge {
+  display: inline-grid; place-items: center; width: 36px; height: 36px; flex: none;
+  border-radius: 12px; background: var(--brand-soft); color: var(--brand-primary);
+}
+.plugin-card { align-content: start }
+.quick-actions { gap: 6px }
+.plugin-id { font: var(--code); color: var(--text-secondary); min-width: 0; overflow-wrap: anywhere }
+.kv-list { margin: 0; display: grid; gap: 8px; font: var(--body-small) }
+.kv-list > div { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; padding-bottom: 8px; border-bottom: 1px solid var(--divider) }
+.kv-list > div:last-child { border-bottom: 0; padding-bottom: 0 }
+.kv-list dt { color: var(--text-secondary); flex: none }
+.kv-list dd { margin: 0; text-align: right; min-width: 0; overflow-wrap: anywhere }
+.sig-chip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: var(--radius-pill);
+  background: var(--neutral-soft); color: var(--text-secondary); font: var(--caption); font-weight: 600;
+}
+.sig-chip.verified { background: var(--success-soft); color: var(--success) }
+.detail {
+  padding: var(--space-md); border-radius: var(--radius-control);
+  background: var(--well); border: 1px solid var(--border);
+}
+.row.spread, .spread { justify-content: space-between }
+.mono { font-family: var(--mono); overflow-wrap: anywhere }
+.small { font-size: .85em }
+.key-value { font: var(--code); word-break: break-all }
+.alert-note { color: var(--danger); font: var(--body-small); overflow-wrap: anywhere }
+.error-note { color: var(--text-secondary); font: var(--code); margin: 0 }
+.group { padding-top: var(--space-md); border-top: 1px solid var(--divider); font: var(--section-title) }
+.trade { overflow-wrap: anywhere; min-width: 0 }
+.trade :deep(.field) { min-width: 0 }
 summary { min-height: var(--touch); cursor: pointer; font: var(--button); color: var(--link) }
+details.detail summary { margin: calc(-1 * var(--space-md)) 0; padding-block: var(--space-sm) }
 textarea {
-  width: 100%; min-height: 96px; padding: var(--space-md); background: var(--well);
-  border-radius: var(--radius-control); border: var(--line) solid var(--field-edge);
+  width: 100%; min-width: 0; min-height: 96px; padding: var(--space-md); background: var(--well);
+  border-radius: var(--radius-control); border: 1px solid var(--field-edge); color: var(--text-primary);
   font: var(--code); resize: vertical;
 }
-input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--brand-primary) }
-input[type=file] { width: 100%; min-height: var(--touch); padding-block: var(--space-sm) }
+input[type=checkbox] { width: 20px; height: 20px; flex: none; accent-color: var(--brand-primary) }
+input[type=file] { width: 100%; min-width: 0; max-width: 100%; min-height: var(--touch); padding-block: var(--space-sm) }
 </style>
