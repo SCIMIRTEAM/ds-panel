@@ -3,6 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <script>
+      // Resolve before the blocking stylesheet and the first paint.
+      (() => {
+        const root = document.documentElement
+        let mode
+        try { mode = localStorage.getItem('ds-panel.mode') } catch {}
+        root.dataset.mode = mode === 'light' || mode === 'dark' ? mode : 'system'
+        root.dataset.theme = root.dataset.mode === 'system'
+          ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+          : mode
+      })()
+    </script>
+    <link rel="stylesheet" href="/src/themes/base.css" />
     <title>DS-Panel · 视觉基线</title>
   </head>
   <body>
