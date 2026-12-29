@@ -1,10 +1,10 @@
-# 第 11 阶段 · 服务与内容（工单、私有附件、公告与管理概览）
+# 第 12 阶段 · 主题与市场
 
 每个站点需要独立的空数据库、数据卷和根密钥。先确定规范访问地址，再进行安装。演示与正式环境相互独立，环境在安装后固定。正常启动不会重新初始化或自动运行迁移。
 
-## 从第 03、04、05、06、07、08、09 或 10 阶段升级
+## 从第 03 至 11 阶段升级
 
-新站点在同一安装事务中顺序执行 001、002、003、004、005、006、007、008、009。已有站点需要停服备份，在原服务身份下用新版程序执行一次 `ds-panel migrate`。升级从原加密配置读取目标库、证书和运行账号，另行提供 `DS_DB_USER` 与 `DS_DB_PASSWORD_FILE` 指向原 schema 所有者及其私有凭据文件。原有数据路径、根密钥及双标记必须匹配。请勿重跑初始化。升级完成后卸载迁移凭据，再以运行账号启动。
+新站点在同一安装事务中顺序执行 001、002、003、004、005、006、007、008、009、010。已有站点需要停服备份，在原服务身份下用新版程序执行一次 `ds-panel migrate`。升级从原加密配置读取目标库、证书和运行账号，另行提供 `DS_DB_USER` 与 `DS_DB_PASSWORD_FILE` 指向原 schema 所有者及其私有凭据文件。原有数据路径、根密钥及双标记必须匹配。请勿重跑初始化。升级完成后卸载迁移凭据，再以运行账号启动。
 
 随包 Compose 在 `deploy/` 中执行以下命令。保留原项目名、端口、卷及规范地址。请先确认数据库进程健康。
 
@@ -402,3 +402,32 @@ GOOS=windows GOARCH=amd64 go build ./...
 cd web
 npm test
 ```
+
+## 第 12 阶段 · 主题、界面插槽和签名市场
+
+迁移 `010_themes_market.sql` 增加两条主题绑定、市场开关和本地目录记录，保留 `users.theme_mode` 的原有偏好。新站和升级站默认关闭市场，使用内置主题。源码部署需先在 `web/` 执行 `npm ci` 和 `npm run build`，再编译 Go 程序，确保嵌入当前页面。
+
+### 制作与启用主题
+
+1. 复制 [完整的主题样例](../extensions/samples/theme.json)。ZIP 根目录只放 `manifest.json` 和 `theme.json`。清单沿用插件 API v1，设 `kind` 为 `theme`、`entry` 为 `theme.json`。主题不能注册钩子、事件或设置，也不能申请除 `ui.slot` 以外的能力。用已登记的发布者私钥签署 ZIP，外部信封沿用本地插件导入格式。
+2. `light` 和 `dark` 使用[共享契约](../web/theme/contract.json)中全部令牌名，省去 CSS 的双连字符。可用 3、4、6、8 位十六进制、数值或百分比 RGB(A)、角度和百分比 HSL(A)。宿主将颜色转换为 8 位 sRGB 通道，忽略透明度检查禁色。保护主品牌、画布和危险色。按指定底面合成后，正文对比度至少 4.5，焦点和关键图形至少 3。拒绝任意 CSS、远端资源和缺失令牌。
+3. 可选的 `layout` 仅接受整数像素。卡片圆角 `radius-card` 为 18–30，控件圆角 `radius-control` 为 12–22，间距 `space-md` 为 8–16，`space-lg` 为 12–20。可选的 `mark` 只包含 `path`、`fill`、`stroke`。路径采用 24 × 24 坐标系，绝对指令 M、L、H、V、Q、C、Z 与参数之间用空格分隔。禁止直接提交 SVG 文件或 XML。
+4. 在「插件宿主 → 已安装 → 详情与生命周期」打开安全预览。预览在弹层样例内切换浅深模式，退出或按 Esc 即关闭。明确选择用户端、管理后台或两者后启用。同一范围仅绑定一个插件，升级跟随活动版本。停用、隔离、卸载或加载失败时使用内置外观。安装与维护页面始终使用内置外观。
+5. 游客外观模式保存在本机。登录后以当前账户的 `system`、`light` 或 `dark` 为准。系统模式随设备切换。切换模式不会更改站点主题。
+
+### 声明式界面插槽
+
+清单在 `capabilities` 中申请 `ui.slot` 并声明最多 12 条 `slots`。只有启用且获得该版本站点授权的插件才能显示，管理后台还检查当前账号权限。下例为服务摘要中的站内链接。
+
+```json
+{"slot":"portal.service.summary","view":"link","label":"查看工单","href":"/tickets"}
+```
+
+位置限 `portal.dashboard.cards`、`portal.service.summary`、`admin.order.sidebar` 和 `admin.plugin.settings`。每条都需要纯文本 `label`。徽章 `badge` 无附加字段，卡片 `card` 和指标 `metric` 使用纯文本 `value`。链接 `link` 的 `href` 限 `/home`、`/shop`、`/orders`、`/services`、`/tickets`、`/wallet` 和 `/account`。动作 `action` 只能声明 `action` 为 `scroll-top` 或 `refresh`。宿主不向插槽发送账号或业务数据。
+
+### 签名目录与分步升级
+
+- 管理员先在「信任根与端点」登记目录公钥和各发布者公钥。在「市场」选择本地签名 JSON 或受限代理拉取，指定目录密钥。远端仅从所选授权端点的基路径 GET `/catalog.json` 和 `/packages/<小写 SHA-256>.zip`，不转发用户凭据。站点不会定时联网。手动刷新失败保留上次成功核验的目录。
+- 目录是 UTF-8 JSON 对象，字段为 `keyId`、`entries` 和 `signature`，最大 1 MiB、256 个版本。每条记录包含 `id`、`version`、`packageDigest`、`size`、`keyId`、`publisher`、`signature`、RFC 3339 格式的 `publishedAt`、布尔值 `revoked`、`name`、`kind`、`license`、`api`、`core`、`capabilities`、`changelog`、`dataDestination` 和 `disableImpact`。即使未撤销或无权限也要显式填写 `false` 和 `[]`。
+- 条目签名由发布者对 `extensions.SigningPayload` 生成的消息做 Ed25519 签名。目录签名由管理员指定的目录密钥签署 `extensions.CatalogSigningPayload`，覆盖目录密钥编号及按原顺序编码的全部条目。公钥和签名均使用标准 Base64。签发示例见 [market.go](../extensions/samples/market.go)。演示站可在仓库根目录运行 `go run ./extensions/samples/cmd/mkbundle`，取同次输出的 `themeKey`、`catalog`、`themeV1` 和 `themeV2`。主题示例公钥编号为 `tide`，发布者取输出的 `publisher`，登记时勾选测试密钥。每次执行都会生成新的主题密钥。
+- 本地目录选择 JSON 文件，远端目录手动刷新。详情中的核验与下载仅把包保存在当前浏览器内存。确认安装时再次检查目录、包摘要、签名、清单、依赖及权限。需要另行授权和启用。已启用插件可在「待处理更新」审核权限差异并显式切换。已知撤销版本在市场关闭、断网或从目录移除后仍禁止安装、启用及升级，已安装版本显示警告。撤销告警不会强制中断已有业务，管理员可按影响选择排空停用或紧急隔离。
