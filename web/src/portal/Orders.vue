@@ -166,7 +166,7 @@ onMounted(async () => {
       </div>
     </header>
 
-    <form class="order-filters toolbar" @submit.prevent="load()">
+    <form class="order-filters toolbar" :class="{ 'admin-order-filters': admin }" @submit.prevent="load()">
       <Field v-if="admin" v-model="orderNo" label="订单号" />
       <Field v-if="admin && has('orders.read')" v-model="user" label="用户编号" />
       <Field v-if="admin && has('orders.read')" v-model="providerTxn" label="支付交易号" />
@@ -196,7 +196,7 @@ onMounted(async () => {
           </select>
         </label>
       </template>
-      <PillButton type="submit" variant="secondary" icon="sliders" :disabled="busy">筛选订单</PillButton>
+      <PillButton type="submit" variant="secondary" icon="sliders" class="order-filter-submit" :disabled="busy">筛选订单</PillButton>
     </form>
 
     <p v-if="notice" role="status" class="notice">{{ notice }}</p>
@@ -207,8 +207,8 @@ onMounted(async () => {
       <LoadState state="empty" title="暂无匹配订单" :description="admin ? '请检查筛选条件。' : '可以调整筛选条件，或前往商城选择商品。'" />
     </Card>
     <template v-else>
-      <div class="data-table-wrap">
-        <table class="data-table orders-table">
+      <div class="data-table-wrap" :class="{ 'admin-card-table': admin }">
+        <table class="data-table orders-table" :class="{ 'admin-orders-table': admin }">
           <thead>
             <tr>
               <th scope="col">商品 / 订单号</th>
@@ -229,7 +229,7 @@ onMounted(async () => {
                 </div>
               </td>
               <td v-if="admin" data-label="用户编号">
-                <div class="cell mono small">{{ o.userId || '—' }}</div>
+                <div class="cell mono small user-id-text">{{ o.userId || '—' }}</div>
               </td>
               <td data-label="订单状态">
                 <div class="cell"><StatusBadge :status="badge(o)" :label="states[o.payState]" /></div>
@@ -357,6 +357,8 @@ onMounted(async () => {
   </Sheet>
 </template>
 
+<style src="../ui/admin-layout.css"></style>
+
 <style scoped>
 .head-copy { display: grid; gap: var(--space-xs); min-width: 0 }
 .count-chip { background: var(--surface); color: var(--text-secondary); border: var(--line) solid var(--border) }
@@ -427,5 +429,37 @@ onMounted(async () => {
 }
 @media (min-width: 641px) {
   .orders-table th:nth-last-child(1) { text-align: right }
+}
+.order-filter-submit { width: 100%; align-self: end }
+.order-filters.admin-order-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 12px 16px;
+  padding: var(--space-md) var(--space-lg);
+}
+.admin-order-filters .filter-select { font: var(--label); white-space: nowrap }
+.admin-order-filters .filter-select select { white-space: normal }
+.admin-orders-table { table-layout: fixed }
+.admin-orders-table th { white-space: nowrap }
+.admin-orders-table :is(th, td) { padding-inline: 10px }
+.admin-orders-table th:nth-child(1) { width: 25% }
+.admin-orders-table th:nth-child(2) { width: 17% }
+.admin-orders-table th:nth-child(3) { width: 12% }
+.admin-orders-table th:nth-child(4) { width: 13% }
+.admin-orders-table th:nth-child(5) { width: 10% }
+.admin-orders-table th:nth-child(6) { width: 10% }
+.admin-orders-table th:nth-child(7) { width: 128px }
+.admin-orders-table .cell.amount { justify-items: start; text-align: left; white-space: nowrap }
+.admin-orders-table .user-id-text { font-size: .78rem }
+.admin-orders-table .time-text { white-space: normal }
+@container (max-width: 1060px) {
+  .admin-orders-table { table-layout: auto }
+}
+@media (max-width: 560px) {
+  .order-filters.admin-order-filters { gap: 10px 12px; padding: 14px }
+}
+@container (min-width: 900px) {
+  .order-filters.admin-order-filters { grid-template-columns: repeat(4, minmax(0, 1fr)) }
 }
 </style>

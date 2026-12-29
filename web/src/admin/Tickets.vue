@@ -189,7 +189,7 @@ onMounted(async () => {
   </div>
 
   <form class="toolbar queue-filters" @submit.prevent="load(0)">
-    <Field v-model="queryText" label="关键词（单号 / 主题 / 用户邮箱）" />
+    <div class="query-field"><Field v-model="queryText" label="关键词（单号 / 主题 / 邮箱）" /></div>
     <label class="filter">状态
       <select v-model="stateFilter">
         <option value="">全部状态</option>
@@ -230,7 +230,7 @@ onMounted(async () => {
         <option value="asc">升序</option>
       </select>
     </label>
-    <PillButton type="submit" variant="secondary" :disabled="busy">筛选队列</PillButton>
+    <PillButton type="submit" variant="primary" class="filter-submit" :disabled="busy">筛选队列</PillButton>
   </form>
 
   <p v-if="notice" role="status" class="notice">{{ notice }}</p>
@@ -240,8 +240,8 @@ onMounted(async () => {
   <Card v-else-if="!list.length">
     <LoadState state="empty" title="当前队列暂无匹配工单" description="可以调整状态、处理人或关键词筛选条件。" />
   </Card>
-  <div v-else class="data-table-wrap">
-    <table class="data-table">
+  <div v-else class="data-table-wrap admin-card-table">
+    <table class="data-table tickets-table">
       <thead>
         <tr>
           <th scope="col">工单</th>
@@ -278,9 +278,9 @@ onMounted(async () => {
           <td data-label="状态">
             <StatusBadge :status="ticketBadge(t.state)" :label="ticketStates[t.state] ?? t.state" />
           </td>
-          <td data-label="处理人" class="col-assignee"><span>{{ t.assigneeName || '未分派' }}</span></td>
+          <td data-label="处理人" class="col-assignee"><span class="assignee-text">{{ t.assigneeName || '未分派' }}</span></td>
           <td data-label="最近活动" class="col-activity">
-            <span class="small secondary">{{ localDate(t.lastMessageAt) }}</span>
+            <span class="small secondary time-text">{{ localDate(t.lastMessageAt) }}</span>
           </td>
           <td data-label="操作">
             <PillButton variant="secondary" icon="right" @click="openTicket(t)">进入处理</PillButton>
@@ -363,13 +363,44 @@ onMounted(async () => {
   </Sheet>
 </template>
 
+<style src="../ui/admin-layout.css"></style>
+
 <style scoped>
 .spread { justify-content: space-between }
 .mono { font-family: var(--mono); overflow-wrap: anywhere }
 .queue-filters select, .controls select, .file-input { width: 100%; min-width: 0; max-width: 100% }
-.queue-filters { align-items: end }
-.queue-filters > :not(button) { flex: 1 1 160px; min-width: 0 }
-.filter { display: grid; gap: var(--space-xs); font: var(--label); min-width: 0 }
+.queue-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 12px 16px;
+  padding: var(--space-md) var(--space-lg);
+  background: var(--surface);
+  border: var(--line) solid var(--border);
+  border-radius: var(--radius-card);
+}
+.query-field { grid-column: 1 / -1 }
+.filter-submit { width: 100%; align-self: end }
+.filter { display: grid; gap: 6px; font: var(--label); min-width: 0 }
+.filter > label, .filter { white-space: nowrap }
+.tickets-table { table-layout: fixed }
+.tickets-table th { white-space: nowrap }
+.tickets-table :is(th, td) { padding-inline: 10px }
+.tickets-table th:nth-child(1) { width: 22% }
+.tickets-table th:nth-child(2) { width: 17% }
+.tickets-table th:nth-child(3) { width: 11% }
+.tickets-table th:nth-child(4) { width: 12% }
+.tickets-table th:nth-child(5) { width: 14% }
+.tickets-table th:nth-child(6) { width: 11% }
+.tickets-table th:nth-child(7) { width: 128px }
+.col-meta span { white-space: nowrap }
+.assignee-text { font-size: .85rem; white-space: nowrap }
+.time-text { white-space: normal; overflow-wrap: normal }
+.query-field { display: grid; min-width: 0 }
+.cell strong { line-height: 1.4; text-wrap: pretty }
+@container (max-width: 1060px) {
+  .tickets-table { table-layout: auto }
+}
 .notice {
   margin: 0;
   padding: var(--space-sm) var(--space-md);
@@ -404,10 +435,12 @@ onMounted(async () => {
 .plain-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 }
 .file-input { padding: var(--space-sm); border-radius: var(--radius-control); background: var(--well); border: var(--line) solid var(--field-edge); max-width: 100% }
 .att-link { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: var(--radius-pill); background: var(--surface); border: var(--line) solid var(--border); text-decoration: none; max-width: 100%; overflow-wrap: anywhere }
-@container (min-width: 641px) and (max-width: 1019px) {
-  .col-user, .col-activity { display: none }
+@container (min-width: 900px) {
+  .queue-filters { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+  .query-field { grid-column: auto }
 }
-@container (min-width: 641px) and (max-width: 779px) {
-  .col-meta { display: none }
+@media (max-width: 560px) {
+  .queue-filters { gap: 10px 12px; padding: 14px }
+  .query-field, .filter-submit { grid-column: 1 / -1 }
 }
 </style>

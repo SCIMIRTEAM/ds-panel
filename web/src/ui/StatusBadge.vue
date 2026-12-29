@@ -40,5 +40,7 @@ defineProps<{ status: Status; prefix?: string; label?: string; icon?: IconName }
   border-radius: var(--radius-pill);
   width: fit-content;
   max-width: 100%;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 </style>

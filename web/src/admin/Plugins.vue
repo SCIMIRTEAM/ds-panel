@@ -543,7 +543,7 @@ onMounted(load)
     <div class="stack heading-copy">
       <span class="eyebrow">EXTENSION RUNTIME</span>
       <h1>插件宿主管理</h1>
-      <p class="secondary">Ed25519 签名信任、最小能力授权与隔离运行时生命周期控制</p>
+      <p class="secondary">Ed25519 签名信任、最小授权与隔离运行</p>
     </div>
     <div class="action-row">
       <PillButton variant="ghost" icon="refresh" :disabled="busy" @click="marketRevision++; load()">刷新</PillButton>
@@ -941,7 +941,11 @@ onMounted(load)
 
 <style scoped>
 .plugins-page { gap: var(--space-lg) }
-.heading-copy { gap: var(--space-xs); flex: 1 1 260px }
+.heading-copy { gap: var(--space-xs); flex: 1 1 auto; align-self: center }
+@media (max-width: 640px) {
+  .heading-copy { align-self: stretch }
+  .heading-copy p { text-wrap: balance }
+}
 .heading-copy h1 { font-weight: 600 }
 .heading-copy p { margin: 0 }
 .notice-bar {

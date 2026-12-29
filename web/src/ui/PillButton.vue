@@ -40,7 +40,8 @@ const running = useVisibleMotion(root)
   padding: 0 18px;
   font: var(--button);
   color: var(--on-primary);
-  background: var(--surface);
+  background: transparent;
+  white-space: nowrap;
   --fill: var(--primary);
 }
 .pill::before {
