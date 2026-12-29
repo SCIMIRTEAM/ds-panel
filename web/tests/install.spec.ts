@@ -24,10 +24,14 @@ test.afterAll(() => rmSync(root, { recursive: true, force: true }))
 
 async function site(page: Page, config: Record<string, string> = {}) {
   const cwd = mkdtempSync(join(root, 'site-'))
-  const child = spawn(binary, ['serve', '--listen', '127.0.0.1:0'], { cwd, env: { ...env, ...config } })
   let logs = ''
-  child.stdout.on('data', data => { logs += data })
-  child.stderr.on('data', data => { logs += data })
+  function start(address: string) {
+    const child = spawn(binary, ['serve', '--listen', address], { cwd, env: { ...env, ...config } })
+    child.stdout.on('data', data => { logs += data })
+    child.stderr.on('data', data => { logs += data })
+    return child
+  }
+  let child = start('127.0.0.1:0')
   try {
     await expect.poll(() => logs.includes('HTTP listening on')).toBe(true)
     const origin = 'http://' + logs.match(/127\.0\.0\.1:\d+/)![0]
@@ -42,7 +46,17 @@ async function site(page: Page, config: Record<string, string> = {}) {
         const stored = await page.evaluate(() => JSON.stringify([sessionStorage, localStorage]))
         return [logs, stored, ...requests].some(text => text.includes(value))
       },
+      async restart(offline: () => Promise<void>) {
+        const exit = once(child, 'exit')
+        child.kill('SIGKILL')
+        await exit
+        await offline()
+        const at = logs.length
+        child = start(new URL(origin).host)
+        await expect.poll(() => logs.slice(at).includes('HTTP listening on')).toBe(true)
+      },
       async stop() {
+        if (child.exitCode !== null || child.signalCode !== null) return
         const exit = once(child, 'exit')
         child.kill()
         await exit
@@ -165,7 +179,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
   })
 }
 
-for (const source of ['bundled', 'external', 'security', 'commerce']) {
+for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger']) {
   test(source === 'security' ? 'security · registration, challenge, administration and revocation'
     : source + ' · PostgreSQL install, concurrent confirmation, sign in and logout', async ({ page, browser }) => {
     test.skip(!process.env.DS_TEST_PG_DSN, 'Requires a disposable loopback PostgreSQL cluster')
@@ -179,6 +193,7 @@ for (const source of ['bundled', 'external', 'security', 'commerce']) {
       await expect.poll(() => output.includes('\n') || fixture.exitCode !== null, { timeout: 30000 }).toBe(true)
       const db: Record<string, string> = JSON.parse(output.split('\n')[0])
       const external = source === 'external'
+      if (source === 'ledger' || source === 'commerce') db.DS_DEMO_TOPUP = 'true'
       const app = await site(page, external ? {
         DS_EXTERNAL_DB_ADDR: db.DS_DB_ADDR, DS_EXTERNAL_DB_NAME: db.DS_DB_NAME,
       } : db)
@@ -296,7 +311,7 @@ for (const source of ['bundled', 'external', 'security', 'commerce']) {
         for (const value of [password, code, readFileSync(db.DS_DB_RUNTIME_PASSWORD_FILE, 'utf8')]) {
           expect(await app.leaked(value)).toBe(false)
         }
-        if (source === 'security' || source === 'commerce') {
+        if (source === 'security' || source === 'commerce' || source === 'ledger') {
           const visitor = await browser.newContext({ colorScheme: 'light', reducedMotion: 'reduce' })
           try {
             const user = await visitor.newPage()
@@ -304,7 +319,18 @@ for (const source of ['bundled', 'external', 'security', 'commerce']) {
             else await commerceJourney(page, user, app.origin, password, async () => {
               fixture.stdin.write('expire-quotes\n')
               await expect.poll(() => output.includes('expired')).toBe(true)
-            })
+            }, source === 'ledger' ? async () => {
+              fixture.stdin.write('hold-jobs\n')
+              await expect.poll(() => output.includes('held')).toBe(true)
+              await fundWallet(user)
+              await app.restart(async () => {
+                fixture.stdin.write('release-jobs\n')
+                await expect.poll(() => output.includes('released')).toBe(true)
+              })
+              await page.reload()
+              await user.reload()
+              await expect(user.locator('.paper .kpi')).toHaveText('CNY 100.00')
+            } : undefined)
           } finally {
             await visitor.close()
           }
@@ -473,7 +499,7 @@ async function securityJourney(admin: Page, visitor: Page, origin: string, owner
   await layout(admin)
 }
 
-async function commerceJourney(admin: Page, user: Page, origin: string, ownerPassword: string, expire: () => Promise<void>) {
+async function commerceJourney(admin: Page, user: Page, origin: string, ownerPassword: string, expire: () => Promise<void>, fund?: () => Promise<void>) {
   const { click, manage } = await registerMember(admin, user, origin, ownerPassword)
   const fill = (name: string, value: string) => admin.getByLabel(name, { exact: true }).fill(value)
   const dialog = user.getByRole('dialog')
@@ -517,6 +543,13 @@ async function commerceJourney(admin: Page, user: Page, origin: string, ownerPas
   await admin.setViewportSize({ width: 390, height: 880 })
   await expect(admin.getByRole('button', { name: '服务', exact: true })).toHaveAttribute('aria-current', 'page')
 
+  await expect(user.getByRole('link', { name: '账本与对账' })).toHaveCount(0)
+  if (fund) await fund()
+  else {
+    await user.getByRole('link', { name: '我的钱包' }).click()
+    await expect(user.locator('.paper .kpi')).toHaveText('CNY 0.00')
+    await expect(user.getByRole('button', { name: '演示充值' })).toHaveCount(0)
+  }
   await click('商城')
   await expect(user.getByText('通用计算')).toBeVisible()
   await layout(user)
@@ -549,6 +582,10 @@ async function commerceJourney(admin: Page, user: Page, origin: string, ownerPas
   await expect(user).toHaveURL(origin + '/orders')
   expect(sameOrder).toBe(true)
   await expect(dialog).toContainText('二区')
+  if (fund) {
+    await settleWallet(admin, user, click, manage)
+    return
+  }
   await click('发起付款')
   await expect(dialog.getByRole('alert')).toContainText('尚未启用支付渠道')
   await layout(user)
@@ -569,4 +606,57 @@ async function commerceJourney(admin: Page, user: Page, origin: string, ownerPas
   await expect(user.getByText('已取消', { exact: true }).filter({ visible: true })).toBeVisible()
   await manage('刷新订单')
   await expect(admin.getByText('已取消', { exact: true }).filter({ visible: true })).toBeVisible()
+}
+
+async function fundWallet(user: Page) {
+  await user.getByRole('link', { name: '我的钱包' }).click()
+  await expect(user.locator('.paper .kpi')).toHaveText('CNY 0.00')
+  await layout(user)
+  await user.getByRole('button', { name: '演示充值' }).click()
+  const input = user.getByLabel('充值金额（CNY）')
+  await input.fill('0.001')
+  await expect(user.getByRole('button', { name: '确认充值' })).toBeDisabled()
+  await input.fill('100.00')
+  await layout(user)
+  await user.getByRole('button', { name: '确认充值' }).click()
+  await expect(user.locator('.paper .kpi')).toHaveText('CNY 100.00')
+}
+
+async function settleWallet(admin: Page, user: Page, click: (name: string) => Promise<void>, manage: (name: string) => Promise<void>) {
+  await click('余额支付')
+  await expect(user.getByRole('dialog')).toContainText('CNY 100.00')
+  await layout(user)
+  await click('确认余额支付')
+  await expect(user.getByText('余额支付成功')).toBeVisible()
+  await user.getByRole('link', { name: '我的钱包' }).click()
+  await expect(user.locator('.paper .kpi')).toHaveText('CNY 73.00')
+  await expect(user.getByText('CNY −27.00')).toBeVisible()
+  await layout(user)
+  await admin.getByRole('link', { name: '订单管理' }).click()
+  await admin.locator('section').filter({ hasText: '通用计算' }).getByRole('button', { name: '查看详情' }).click()
+  await manage('整单冲正')
+  await expect(admin.getByRole('button', { name: '确认整单冲正' })).toBeDisabled()
+  await admin.getByRole('dialog').getByRole('combobox').selectOption('undelivered')
+  await layout(admin)
+  await manage('确认整单冲正')
+  await expect(admin.getByText('整单冲正已入账')).toBeVisible()
+  await click('刷新余额')
+  await expect(user.locator('.paper .kpi')).toHaveText('CNY 100.00')
+  await expect(user.getByText('整单冲正')).toBeVisible()
+  await admin.getByRole('link', { name: '账本与对账' }).click()
+  await manage('执行对账')
+  await expect(admin.getByText('本次对账未发现差异。')).toBeVisible()
+  await layout(admin)
+  await admin.getByLabel('任务队列', { exact: true }).check()
+  await expect(async () => {
+    await manage('刷新数据')
+    await expect(admin.getByText('已完成', { exact: true })).toHaveCount(6, { timeout: 1000 })
+  }).toPass({ timeout: 12000 })
+  await expect(admin.getByText('订单时间线 · 2 次尝试')).toBeVisible()
+  await layout(admin)
+  await admin.getByLabel('浅色', { exact: true }).check()
+  await expect(admin.locator('html')).toHaveAttribute('data-theme', 'light')
+  await layout(admin)
+  await admin.getByLabel('账本概览', { exact: true }).check()
+  await layout(admin)
 }
