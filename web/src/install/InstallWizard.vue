@@ -5,6 +5,7 @@ import Field from '../ui/Field.vue'
 import Icon from '../ui/Icon.vue'
 import LoadState from '../ui/LoadState.vue'
 import PillButton from '../ui/PillButton.vue'
+import SetupSteps from './SetupSteps.vue'
 import CheckList from './CheckList.vue'
 import * as api from './api'
 
@@ -16,6 +17,10 @@ const checks = ref<api.Check[]>([])
 const field = ref<InstanceType<typeof Field>>()
 const title = ref<HTMLElement>()
 let csrf = ''
+const step = ref(1)
+const external = ref(false)
+const origin = ref('')
+const labels = ['验证安装码', '环境检测', '数据库', '站点设置', '确认安装']
 
 const unavailable = {
   closed: ['安装入口未开启', '首次安装需由本机操作者确认数据目录为空，再执行 ds-panel init。'],
@@ -29,12 +34,16 @@ async function runChecks() {
   busy.value = true
   message.value = ''
   try {
-    checks.value = (await api.inspect(csrf)).checks
+    const result = await api.inspect(csrf)
+    checks.value = result.checks
+    external.value = result.external
+    origin.value = result.origin
   } catch (err) {
     if (err instanceof api.InstallError && err.message === 'session_required') {
       csrf = ''
       checks.value = []
       phase.value = 'consumed'
+      step.value = 1
     } else {
       message.value = '环境检测未完成，请检查服务连接后重试。'
     }
@@ -51,7 +60,10 @@ async function update(submit = false) {
   try {
     const state = await (submit ? api.claim(value) : api.status())
     phase.value = state.phase
-    if (state.phase === 'checking') csrf = state.csrf
+    if (state.phase === 'checking') {
+      csrf = state.csrf
+      step.value = 2
+    }
   } catch (err) {
     if (!submit) {
       phase.value = 'error'
@@ -84,11 +96,11 @@ onMounted(() => {
   <main class="wizard stack">
     <div class="heading row">
       <h1 ref="title" tabindex="-1">安装向导</h1>
-      <span class="step secondary">{{ phase === 'checking' ? '02' : '01' }} / 02</span>
+      <span class="step secondary">0{{ step }} / 05</span>
     </div>
     <ol aria-label="安装进度">
-      <li :aria-current="phase === 'checking' ? undefined : 'step'">验证安装码</li>
-      <li :aria-current="phase === 'checking' ? 'step' : undefined">环境检测</li>
+      <li v-for="(label, i) in labels" :key="label" :aria-current="step === i + 1 ? 'step' : undefined"
+        :class="{ done: step > i + 1 }">{{ label }}</li>
     </ol>
 
     <Card v-if="phase === 'waiting'"><LoadState state="loading" /></Card>
@@ -122,13 +134,20 @@ onMounted(() => {
       </div>
     </template>
     <template v-else-if="phase === 'checking'">
-      <div class="heading row">
-        <p class="secondary">仅检测当前环境，不写入业务数据。</p>
-        <PillButton icon="refresh" :loading="busy" @click="runChecks">重新检测</PillButton>
-      </div>
-      <p v-if="message" class="error" role="alert">{{ message }}</p>
-      <Card v-if="busy && !checks.length"><LoadState state="loading" /></Card>
-      <CheckList v-if="checks.length" :checks="checks" :aria-busy="busy" />
+      <SetupSteps v-if="step >= 3" v-model:step="step" :external="external" :origin="origin" :csrf="csrf" />
+      <template v-else>
+        <div class="heading row">
+          <p class="secondary">仅检测当前环境，不写入业务数据。</p>
+          <PillButton icon="refresh" :loading="busy" @click="runChecks">重新检测</PillButton>
+        </div>
+        <p v-if="message" class="error" role="alert">{{ message }}</p>
+        <Card v-if="busy && !checks.length"><LoadState state="loading" /></Card>
+        <CheckList v-if="checks.length" :checks="checks" :aria-busy="busy" />
+        <PillButton v-if="checks.length" size="large" icon="arrow"
+          :disabled="busy || !!message || checks.some(item => item.status === 'block')" @click="step = 3">
+          配置数据库
+        </PillButton>
+      </template>
     </template>
     <Card v-else>
       <template #title><Icon name="alert" module />{{ unavailable[phase][0] }}</template>
@@ -144,7 +163,7 @@ onMounted(() => {
 .step { font: var(--code) }
 ol {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--space-sm);
   padding: 0;
   list-style: none;
@@ -158,7 +177,7 @@ li {
 }
 li::before { content: ""; height: 4px; background: var(--border); border-radius: var(--radius-pill) }
 li[aria-current] { color: var(--link); font-weight: 600 }
-li[aria-current]::before { background: var(--brand-primary) }
+li.done::before, li[aria-current]::before { background: var(--brand-primary) }
 .intro { grid-template-columns: minmax(0, 1fr) auto; align-items: center }
 .intro h2 { font: var(--app-bar-title) }
 .intro p { color: var(--paper-secondary); max-width: 26em }
@@ -166,6 +185,7 @@ li[aria-current]::before { background: var(--brand-primary) }
 code { font: var(--code) }
 .error { color: var(--danger) }
 @media (max-width: 520px) {
+  li { font: var(--caption) }
   .intro { grid-template-columns: minmax(0, 1fr) }
   .intro svg { display: none }
 }

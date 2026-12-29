@@ -32,7 +32,23 @@ export const claim = (code: string) => request<Status>('claim', {
   body: new URLSearchParams({ code }),
 })
 
-export const inspect = (csrf: string) => request<{ checks: Check[] }>('checks', {
+export const inspect = (csrf: string) => request<{ checks: Check[]; origin: string; external: boolean }>('checks', {
   method: 'POST',
   headers: { 'X-CSRF-Token': csrf },
 })
+
+export type Settings = {
+  mode: string
+  name: string
+  origin: string
+  timezone: string
+  currency: string
+}
+export type Review = { requestId: string; settings: Settings }
+export function post<T>(endpoint: 'database' | 'site' | 'submit', csrf: string, data: object) {
+  return request<T>(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+    body: JSON.stringify(data),
+  })
+}
