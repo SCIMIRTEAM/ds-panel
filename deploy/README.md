@@ -1,10 +1,10 @@
-# 第 07 阶段 · 上游最小闭环与服务生命周期
+# 第 08 阶段 · 插件宿主、Wasm 沙箱与事件扩展
 
 每个站点需要独立的空数据库、数据卷和根密钥。先确定规范访问地址，再进行安装。演示与正式环境相互独立，环境在安装后固定。正常启动不会重新初始化或自动运行迁移。
 
-## 从第 03、04、05 或 06 阶段升级
+## 从第 03、04、05、06 或 07 阶段升级
 
-新站点在同一安装事务中顺序执行 001、002、003、004、005。已有站点需要停服备份，在原服务身份下用新版程序执行一次 `ds-panel migrate`。升级从原加密配置读取目标库、证书和运行账号，另行提供 `DS_DB_USER` 与 `DS_DB_PASSWORD_FILE` 指向原 schema 所有者及其私有凭据文件。原有数据路径、根密钥及双标记必须匹配。请勿重跑初始化。升级完成后卸载迁移凭据，再以运行账号启动。
+新站点在同一安装事务中顺序执行 001、002、003、004、005、006。已有站点需要停服备份，在原服务身份下用新版程序执行一次 `ds-panel migrate`。升级从原加密配置读取目标库、证书和运行账号，另行提供 `DS_DB_USER` 与 `DS_DB_PASSWORD_FILE` 指向原 schema 所有者及其私有凭据文件。原有数据路径、根密钥及双标记必须匹配。请勿重跑初始化。升级完成后卸载迁移凭据，再以运行账号启动。
 
 随包 Compose 在 `deploy/` 中执行以下命令。保留原项目名、端口、卷及规范地址。请先确认数据库进程健康。
 
@@ -237,6 +237,50 @@ CREATE SCHEMA ds_panel AUTHORIZATION ds_migration;
 | POST | `admin/services/terminate` | 运营/所有者执行上游终止（需 `service.terminate`、身份复核与二次确认） |
 | POST | `admin/operations/lookup`、`admin/operations/link` | 人工重新查询、核实后关联已有远端资源（含唯一性与存在性校验） |
 | POST | `admin/operations/retry`、`admin/operations/refund` | 确认未执行后按原键重试，或由财务/所有者触发整单退款 |
+
+## 插件宿主、信任根与 WebAssembly 沙箱
+
+升级至 006 会保留已有用户、商品、订单、账本、实例与操作数据，新增信任根（`trusted_keys`）、受控 HTTPS 端点（`authorized_endpoints`）、插件与版本表（`plugins`、`plugin_versions`）、按版本能力授权（`plugin_grants`）、追加式设置修订历史（`plugin_settings`）、按插件隔离的私有 KV（`plugin_kv`、`plugin_kv_backups`）、有序异步事件队列（`plugin_events`、`plugin_event_deliveries`）及调用观测表（`plugin_invocations`）。运行角色继续遵循最小权限，禁止篡改历史设置修订、事件原文与调用审计记录。
+
+### 信任根与离线包核验
+
+- 离线导入仅接受 `.zip` 插件包及对应的 Ed25519 外部签名信封（覆盖 `packageDigest`、`id`、`version`、`keyId`、`publisher`、`size`、`revoked`）。解包前严格拒绝绝对路径、目录穿越（`..`）、符号链接、重复路径及超限文件数或体积。
+- `manifest.json` 严格校验 UTF-8 无重复键、反域名插件 ID、SemVer 版本、`api` 与 `core` 兼容范围、能力声明、钩子/事件/插槽声明及依赖图（检测缺失、冲突与循环依赖并计算安装顺序）。
+- **正式站（`production`）强制签名与信任根边界**：不内置任何测试公钥，服务端与数据库约束同时拒绝未签名插件包和 `isTestKey=true` 测试密钥；仅演示环境（`demo`）允许管理员复核身份后临时登记标记为 `TEST-ONLY` 的演示公钥用于本地演练。
+
+### WebAssembly 沙箱与最小授权
+
+- 内置纯 Go `wazero` 运行时（无 CGO，Linux 与 Windows 原生跨平台构建一致），不挂载通用 WASI，插件无权直接读取文件系统、环境变量、数据库或任意原始套接字。
+- 每次调用独立实例化，默认执行线性内存上限 32 MiB、单次响应上限 256 KiB、单插件并发上限 2、超时强制中断（可可靠中止死循环模块）、单次宿主调用上限 32、私有 KV 配额限制与连续失败熔断。
+- 有效权限按「清单请求 ∩ 管理员按版本授予 ∩ 当前调用场景允许」取交集，拒绝优先；越权请求会被拦截并记录在调用观测与插件最近失败摘要中。
+
+### 设置 Schema、加密凭据与生命周期
+
+- 支持 JSON Schema 2020-12 受限子集（根对象、`additionalProperties: false`、`required`、`enum`、长度与整数范围、`default`、`if/then/else`、`dependentRequired`、本地 `$ref`、`x-ui` 与 `x-secret`，禁用远程 `$ref`）。服务端为权威校验，后台 `/admin/plugins` 按同一结构动态渲染。
+- 标记 `x-secret` 的凭据使用站点根密钥经 AES-256-GCM 独立封存至 `secrets` 表，接口仅返回是否已配置与轮换时间，绝不回传明文；保存携带修订号检测并发覆盖（HTTP 409 返回差异，敏感项仅标「已变更」），支持恢复上一修订与只读测试。
+- **生命周期、升级回退与卸载保护**：离线导入后仅隔离暂存，不执行任何插件代码；完成授权与配置并通过 `validateSettings`、`healthCheck`、`onEnable` 后才进入 `enabled`。普通停用经 `draining` 排空在途调用并执行 `onDisable`、撤销授权；紧急隔离立即阻断调用。升级先备份私有 KV 与设置，在副本验证 `migrateSettings`、权限增量审批与健康检查后原子切换活动版本，任一步失败自动回退保留旧版及原数据。存在关联活跃实例、未决上游操作或被其他插件依赖时禁止普通停用与卸载；卸载默认保留配置历史，仅显式勾选清除数据时清理私有 KV 与无引用凭据。
+
+### 同步钩子与有序异步事件
+
+- 同步钩子（`order.beforeCreate`、`payment.beforeStart`、`service.beforeTerminate`、`catalog.decorate`、`service.decorate`）按 `priority` 升序加 `pluginId` 执行，单插件预算 100ms、总预算 300ms、严格只读且禁止联网。校验型钩子拒绝或超时阻断新操作；展示型钩子失败自动降级，不影响核心浏览与下单。
+- 异步事件使用固定信封（`eventId`、`type`、`schemaVersion`、`occurredAt`、`aggregateId`、`sequence`、`traceId`、`data`），按 `(plugin_id, aggregate_id)` 严格保序投递，退避间隔依次为 `10s / 1m / 5m / 30m / 2h`，耗尽后隔离（`isolated`）并记审计，不阻塞核心订单与交付。管理员在 `/admin/plugins` 的「事件队列」可按原 `eventId` 人工重放。
+
+### 插件宿主接口
+
+以下路径位于 `/api/v1/` 下，均需管理员或所有者会话（含 `plugin.manage` 权限）、同源与 `X-CSRF-Token`；变更与高危动作要求近期身份复核。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `admin/plugins` | 插件列表、详情（`id`）、信任根、授权端点与最近调用观测 |
+| POST | `admin/plugins/keys`、`admin/plugins/keys/revoke` | 登记与撤销 Ed25519 信任根公钥（正式站拒绝 `isTestKey`） |
+| POST | `admin/plugins/endpoints` | 登记或启停插件可用的受控 HTTPS 端点 |
+| POST | `admin/plugins/import` | 离线校验 `.zip` 插件包、清单、依赖与 Ed25519 签名并暂存 |
+| POST | `admin/plugins/grants` | 按版本授予或收紧插件能力 |
+| POST | `admin/plugins/settings`、`admin/plugins/settings/restore`、`admin/plugins/settings/test` | 校验并加密保存设置（含修订冲突检查）、恢复历史修订、只读健康测试 |
+| POST | `admin/plugins/enable`、`admin/plugins/disable`、`admin/plugins/isolate` | 校验启用、排空在途调用停用、紧急隔离阻断 |
+| POST | `admin/plugins/upgrade`、`admin/plugins/uninstall` | 备份并验证升级（失败自动回退）、卸载保护与可选数据清理 |
+| GET | `admin/plugins/events` | 异步事件投递与隔离队列（支持 `pluginId`、`state`、`offset`） |
+| POST | `admin/plugins/events/replay` | 保留原 `eventId` 人工重放隔离或排队事件 |
 
 ## 本地验证
 
