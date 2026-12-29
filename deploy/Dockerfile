@@ -11,8 +11,10 @@ COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY cmd/ cmd/
 COPY internal/ internal/
+COPY sdk/v1/ sdk/v1/
 COPY db/migrations/ db/migrations/
 COPY web/embed.go web/
+COPY web/theme/ web/theme/
 COPY --from=frontend /src/web/dist web/dist
 RUN CGO_ENABLED=0 go build -trimpath -o /out/ds-panel ./cmd/ds-panel && \
     mkdir -p /out/licenses && cp /usr/local/go/LICENSE /out/licenses/go && \

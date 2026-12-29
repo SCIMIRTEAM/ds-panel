@@ -25,12 +25,12 @@ const (
 var (
 	wasmMagic = []byte{0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00}
 
-	ErrInvalidPackage     = errors.New("invalid plugin package")
-	ErrSignatureRequired  = errors.New("signed package required")
-	ErrInvalidSignature   = errors.New("invalid package signature")
-	ErrUntrustedKey       = errors.New("signing key is not trusted or revoked")
-	ErrTestKeyForbidden   = errors.New("test trust keys are forbidden in production")
-	ErrPublisherMismatch  = errors.New("signing key publisher does not match manifest")
+	ErrInvalidPackage    = errors.New("invalid plugin package")
+	ErrSignatureRequired = errors.New("signed package required")
+	ErrInvalidSignature  = errors.New("invalid package signature")
+	ErrUntrustedKey      = errors.New("signing key is not trusted or revoked")
+	ErrTestKeyForbidden  = errors.New("test trust keys are forbidden in production")
+	ErrPublisherMismatch = errors.New("signing key publisher does not match manifest")
 )
 
 type SignatureEnvelope struct {
@@ -42,7 +42,7 @@ type SignatureEnvelope struct {
 	Publisher     string `json:"publisher"`
 	Signature     string `json:"signature"`
 	PublishedAt   string `json:"publishedAt,omitempty"`
-	Revoked       bool   `json:"revoked,omitempty"`
+	Revoked       bool   `json:"revoked"`
 }
 
 type TrustedKey struct {
@@ -177,6 +177,14 @@ func InspectPackage(
 		return nil, fmt.Errorf("%w: entry %q is not a valid WebAssembly module", ErrInvalidPackage, manifest.Entry)
 	}
 
+	if manifest.Kind == "theme" {
+		if len(files) != 2 {
+			return nil, fmt.Errorf("%w: unexpected theme assets", ErrInvalidPackage)
+		}
+		if _, err := ValidateTheme(entryBytes); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidPackage, err)
+		}
+	}
 	var schemaRaw []byte
 	var schemaMap map[string]any
 	if manifest.Settings != nil {

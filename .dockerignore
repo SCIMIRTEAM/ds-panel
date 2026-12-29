@@ -4,8 +4,10 @@
 !go.sum
 !cmd/**
 !internal/**
+!sdk/v1/**
 !db/migrations/**
 !web/embed.go
+!web/theme/**
 !web/package*.json
 !web/index.html
 !web/vite.config.ts
