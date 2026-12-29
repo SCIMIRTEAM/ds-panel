@@ -207,7 +207,7 @@ onMounted(async () => {
       <LoadState state="empty" title="暂无匹配订单" :description="admin ? '请检查筛选条件。' : '可以调整筛选条件，或前往商城选择商品。'" />
     </Card>
     <template v-else>
-      <div class="data-table-wrap" :class="{ 'admin-card-table': admin }">
+      <div class="data-table-wrap admin-card-table">
         <table class="data-table orders-table" :class="{ 'admin-orders-table': admin }">
           <thead>
             <tr>
@@ -395,7 +395,10 @@ onMounted(async () => {
 .order-cell strong { color: var(--heading); font: var(--body-strong) }
 .order-no { font-size: .78rem }
 .time-text { white-space: normal }
-.amount-cell, .cell.amount { justify-items: end; text-align: right; max-width: 100% }
+.amount-cell, .cell.amount { justify-items: end; text-align: right; max-width: 100%; white-space: nowrap }
+.orders-table .cell.amount { white-space: nowrap; overflow-wrap: normal }
+.orders-table .row-action { min-width: 0; max-width: 100% }
+.orders-table .row-action :deep(.pill) { flex: 0 0 auto; white-space: nowrap }
 .row-action { display: flex; justify-content: flex-end; position: relative; grid-template-columns: none }
 .pager { margin-top: var(--space-xs) }
 .order-detail { min-width: 0 }
