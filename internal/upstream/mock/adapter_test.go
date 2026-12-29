@@ -35,6 +35,10 @@ func setupMockDB(t *testing.T, env string) (*sql.DB, string) {
 		migrations.Catalog,
 		migrations.Ledger,
 		migrations.Upstream,
+		migrations.Plugins,
+		migrations.Payments,
+		migrations.GenericRest,
+		migrations.SupportContent,
 	} {
 		if _, err := pg.DB.Exec(stmt); err != nil {
 			t.Fatalf("migration setup failed: %v", err)

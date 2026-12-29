@@ -149,7 +149,24 @@ func applyGenericRest(ctx context.Context, tx *sql.Tx, user string) error {
 	return err
 }
 
-const latestSchema = 8
+func applySupportContent(ctx context.Context, tx *sql.Tx, user string) error {
+	role := pq.QuoteIdentifier(user)
+	for _, stmt := range []string{
+		migrations.SupportContent,
+		"REVOKE ALL ON tickets,ticket_messages,attachments,announcements FROM PUBLIC, " + role,
+		"GRANT SELECT,INSERT ON tickets,ticket_messages,attachments,announcements TO " + role,
+		"GRANT UPDATE(assignee_id,category,priority,subject,state,closed_at,closed_by,last_message_at,last_public_message_at,version,updated_at) ON tickets TO " + role,
+		"GRANT UPDATE(title,body,audience,state,pinned,publish_at,expire_at,withdrawn_at,updated_by,version,updated_at) ON announcements TO " + role,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version,checksum) VALUES(9,$1)", digest([]byte(migrations.SupportContent)))
+	return err
+}
+
+const latestSchema = 9
 
 func schemaVersion(ctx context.Context, q queryer) int {
 	var count int
@@ -158,7 +175,7 @@ func schemaVersion(ctx context.Context, q queryer) int {
 	if err != nil || count > latestSchema || len(checksums) != count {
 		return 0
 	}
-	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream, migrations.Plugins, migrations.Payments, migrations.GenericRest}
+	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream, migrations.Plugins, migrations.Payments, migrations.GenericRest, migrations.SupportContent}
 	for i, sum := range checksums {
 		if sum != digest([]byte(sources[i])) {
 			return 0
@@ -256,7 +273,12 @@ func (s Store) Upgrade(ctx context.Context, user, file string) error {
 			if applyGenericRest(ctx, tx, c.Connection.User) != nil {
 				return ErrUpgrade
 			}
-			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','008','success',gen_random_uuid())`); err != nil {
+			fallthrough
+		case 8:
+			if applySupportContent(ctx, tx, c.Connection.User) != nil {
+				return ErrUpgrade
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','009','success',gen_random_uuid())`); err != nil {
 				return ErrUpgrade
 			}
 		default:

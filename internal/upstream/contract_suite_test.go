@@ -164,6 +164,7 @@ func newMockHarness(t *testing.T) *contractHarness {
 		migrations.Plugins,
 		migrations.Payments,
 		migrations.GenericRest,
+		migrations.SupportContent,
 	} {
 		if _, err := pg.DB.Exec(stmt); err != nil {
 			t.Fatalf("schema setup failed: %v", err)

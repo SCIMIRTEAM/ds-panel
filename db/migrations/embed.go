@@ -26,3 +26,6 @@ var Payments string
 
 //go:embed 008_generic_rest.sql
 var GenericRest string
+
+//go:embed 009_support_content.sql
+var SupportContent string
