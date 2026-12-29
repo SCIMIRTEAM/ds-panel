@@ -322,3 +322,74 @@ func TestFactors(t *testing.T) {
 	third.do("me", nil, 401)
 	user.another().login()
 }
+
+func TestAdministrativeHierarchy(t *testing.T) {
+	owner, db := installed(t)
+	member := owner.member("staff")
+	other := owner.member("operations")
+	assign := func(id, role string) { owner.do("admin/users/roles", data{"id": id, "roles": []string{role}}, 200) }
+	assign(member.id, "admin")
+	assign(other.id, "operations")
+	admin, ops := member.another(), other.another()
+	admin.login()
+	admin.fresh()
+	ops.login()
+	ops.do("admin/users", nil, 403)
+	ops.do("admin/audit", nil, 403)
+	ops.do("admin/ledger/adjust-check", data{"id": admin.id, "reason": "duplicate"}, 403)
+	admin.do("admin/users?id="+ops.id, nil, 200)
+	admin.do("admin/users/roles", data{"id": ops.id, "roles": []string{"owner"}}, 403)
+	admin.do("admin/users/roles", data{"id": admin.id, "roles": []string{"finance"}}, 403)
+	admin.do("admin/users/recover", data{"id": owner.id, "reason": "lost_access"}, 403)
+	admin.do("admin/ledger/adjust-check", data{"id": ops.id, "reason": "duplicate"}, 403)
+	admin.do("admin/users/revoke", data{"id": ops.id}, 200)
+	ops.do("me", nil, 401)
+	if _, err := db.Exec("UPDATE ds_panel.sessions SET reauthenticated_at=now()-interval '6 minutes' WHERE user_id=$1", admin.id); err != nil {
+		t.Fatal("expire recent verification")
+	}
+	admin.do("admin/registration", data{"enabled": false}, 403)
+	assign(member.id, "owner")
+	second := member.another()
+	second.login()
+	second.fresh()
+	// Racing two self-removals must not leave the site without an active owner.
+	results := make(chan int, 2)
+	for _, b := range []*browser{owner, second} {
+		go func() {
+			results <- b.send("POST", "admin/users/roles", data{"id": b.id, "roles": []string{"user"}}).Code
+		}()
+	}
+	first, last := <-results, <-results
+	if !(first == 200 && last == 409 || last == 200 && first == 409) {
+		t.Fatalf("expected one successful change, got %d, %d", first, last)
+	}
+	var count int
+	if db.QueryRow(`SELECT count(*) FROM ds_panel.user_roles ur JOIN ds_panel.roles r ON r.id=ur.role_id
+ JOIN ds_panel.users u ON u.id=ur.user_id WHERE r.code='owner' AND u.status='active'`).Scan(&count) != nil || count != 1 {
+		t.Fatal("lost owner")
+	}
+}
+
+func TestExpiredRecoveryAndRateLimits(t *testing.T) {
+	owner, db := installed(t)
+	member := owner.member("member")
+	anon := member.another()
+	anon.do("auth/session", nil, 200)
+	registration := data{"email": member.email, "password": member.password, "confirm": member.password}
+	duplicate := anon.do("auth/register", registration, 202)
+	if len(duplicate) != 0 {
+		t.Fatal("registration disclosed state")
+	}
+	grant := owner.do("admin/users/recover", data{"id": member.id, "reason": "security_incident"}, 200)["recoveryToken"]
+	if _, err := db.Exec("UPDATE ds_panel.password_recoveries SET expires_at=now()"); err != nil {
+		t.Fatal("expire recovery")
+	}
+	registration["code"] = grant
+	anon.do("auth/recover", registration, 401)
+	member.do("me", nil, 200)
+	for range 7 {
+		anon.do("auth/recover", registration, 401)
+	}
+	anon.do("auth/recover", registration, 429)
+	member.do("me", nil, 200)
+}
