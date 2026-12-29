@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import Activity from '../portal/Activity.vue'
 import Reauth from '../portal/Reauth.vue'
 import { api, date, message, refresh, roles, session, type User } from '../portal/api'
@@ -78,6 +78,7 @@ function apply() {
     note.value = '操作已完成，已记录审计事件。'
   })
 }
+watch(tab, () => { token.value = '' })
 onMounted(() => run(() => find(0)))
 </script>
 

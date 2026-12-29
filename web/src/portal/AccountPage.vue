@@ -44,6 +44,10 @@ watch([session, mode], ([state, theme]) => {
     saved = theme
   }).catch(() => { error.value = '外观偏好未能保存到账号。' })
 })
+// Never restore a privileged or one-time disclosure view from the back/forward cache.
+window.addEventListener('pageshow', event => {
+  if (event.persisted) location.reload()
+})
 onMounted(load)
 </script>
 

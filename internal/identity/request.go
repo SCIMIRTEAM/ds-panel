@@ -94,7 +94,7 @@ func (r *request) audit(event, outcome string) error {
 		return err
 	}
 	target := r.subject
-	if strings.HasPrefix(event, "admin.") && uuid.MatchString(r.in.ID) {
+	if strings.HasPrefix(event, "admin.") && event != "admin.registration" && uuid.MatchString(r.in.ID) {
 		// Resolve references server-side. Never copy an untrusted target into the audit trail.
 		if err := r.row("SELECT coalesce((SELECT id::text FROM users WHERE id=$1),'')", r.in.ID).Scan(&target); err != nil {
 			return err

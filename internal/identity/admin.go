@@ -225,6 +225,9 @@ type auditEntry struct {
 
 func (r *request) auditList() error {
 	own := r.event == "activity.read"
+	if own && r.in.Target != "" && r.in.Target != r.actor.ID {
+		return denied
+	}
 	rows, err := r.tx.QueryContext(r.ctx, `SELECT coalesce(actor::text,''),action,target,outcome,request_id,occurred_at,metadata
  FROM audit_logs WHERE (NOT $1 OR subject=$2 OR (subject IS NULL AND actor=$2 AND action IN ('session.login','session.logout')))
  AND ($3='' OR target=$3) AND ($4='' OR action=$4) AND ($5='' OR outcome=$5)

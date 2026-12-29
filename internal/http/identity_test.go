@@ -326,7 +326,20 @@ func TestFactors(t *testing.T) {
 	}
 	owner.do("admin/users/reset-mfa", data{"id": user.id, "reason": "lost_access"}, 200)
 	third.do("me", nil, 401)
-	user.another().login()
+	final := user.another()
+	final.login()
+	final.fresh()
+	setup = final.do("me/mfa/enroll", data{}, 200)
+	next := dynamic(setup["secret"].(string), time.Now().Unix()/30)
+	backup := final.do("me/mfa/activate", data{"code": next}, 200)["codes"].([]any)
+	final.do("me/mfa/disable", data{}, 403)
+	final.do("auth/reauth", data{"password": final.password, "code": backup[0]}, 200)
+	old := *final
+	final.do("me/mfa/disable", data{}, 200)
+	old.do("me", nil, 401)
+	if final.do("me", nil, 200)["account"].(data)["mfa"] != false {
+		t.Fatal("MFA still enabled")
+	}
 }
 
 func TestAdministrativeHierarchy(t *testing.T) {
