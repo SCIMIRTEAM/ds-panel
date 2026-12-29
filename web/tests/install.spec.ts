@@ -165,7 +165,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
   })
 }
 
-for (const source of ['bundled', 'external', 'security']) {
+for (const source of ['bundled', 'external', 'security', 'commerce']) {
   test(source === 'security' ? 'security · registration, challenge, administration and revocation'
     : source + ' · PostgreSQL install, concurrent confirmation, sign in and logout', async ({ page, browser }) => {
     test.skip(!process.env.DS_TEST_PG_DSN, 'Requires a disposable loopback PostgreSQL cluster')
@@ -223,7 +223,7 @@ for (const source of ['bundled', 'external', 'security']) {
         await button('验证并继续').click()
         await field('站点名称').fill('星空站点')
         await expect(field('规范站点地址')).toHaveValue(app.origin)
-        if (external) await field('正式').check()
+        if (external || source === 'commerce') await field('正式').check()
         await field('管理员邮箱').fill(email)
         await field('管理员密码').fill(password)
         await field('确认密码').fill(randomBytes(8).toString('hex'))
@@ -281,7 +281,7 @@ for (const source of ['bundled', 'external', 'security']) {
         await field('密码').fill(password)
         await button('登录').click()
         await expect(page).toHaveURL(app.origin + '/home')
-        for (const text of ['已安装', '支付未配置', '上游未配置', '绑定多因素认证', external ? '正式环境' : '演示环境']) {
+        for (const text of ['已安装', '支付未配置', '上游未配置', '绑定多因素认证', external || source === 'commerce' ? '正式环境' : '演示环境']) {
           await expect(page.getByText(text).first()).toBeVisible()
         }
         const preference = external ? 'dark' : 'light'
@@ -296,10 +296,15 @@ for (const source of ['bundled', 'external', 'security']) {
         for (const value of [password, code, readFileSync(db.DS_DB_RUNTIME_PASSWORD_FILE, 'utf8')]) {
           expect(await app.leaked(value)).toBe(false)
         }
-        if (source === 'security') {
+        if (source === 'security' || source === 'commerce') {
           const visitor = await browser.newContext({ colorScheme: 'light', reducedMotion: 'reduce' })
           try {
-            await securityJourney(page, await visitor.newPage(), app.origin, password)
+            const user = await visitor.newPage()
+            if (source === 'security') await securityJourney(page, user, app.origin, password)
+            else await commerceJourney(page, user, app.origin, password, async () => {
+              fixture.stdin.write('expire-quotes\n')
+              await expect.poll(() => output.includes('expired')).toBe(true)
+            })
           } finally {
             await visitor.close()
           }
@@ -350,12 +355,12 @@ async function layout(page: Page) {
   await checkColors(page)
 }
 
-async function securityJourney(admin: Page, visitor: Page, origin: string, ownerPassword: string) {
+async function registerMember(admin: Page, visitor: Page, origin: string, ownerPassword: string) {
   const field = (label: string) => visitor.getByLabel(label, { exact: true })
   const click = (name: string) => visitor.getByRole('button', { name, exact: true }).click()
   const manage = (name: string) => admin.getByRole('button', { name, exact: true }).click()
   const email = 'member@example.invalid'
-  let password = randomBytes(18).toString('hex') + '1aZ!'
+  const password = randomBytes(18).toString('hex') + '1aZ!'
   const login = async () => {
     await field('邮箱').fill(email)
     await field('密码').fill(password)
@@ -382,6 +387,18 @@ async function securityJourney(admin: Page, visitor: Page, origin: string, owner
   await expect(visitor).toHaveURL(origin + '/home')
   await expect(visitor.getByRole('link', { name: '管理后台' })).toHaveCount(0)
   expect((await visitor.request.get(origin + '/admin')).status()).toBe(403)
+  return { field, click, manage, email, password }
+}
+
+async function securityJourney(admin: Page, visitor: Page, origin: string, ownerPassword: string) {
+  const member = await registerMember(admin, visitor, origin, ownerPassword)
+  const { field, click, manage, email } = member
+  let password = member.password
+  const login = async () => {
+    await field('邮箱').fill(email)
+    await field('密码').fill(password)
+    await click('登录')
+  }
   await visitor.getByRole('link', { name: '个人中心' }).click()
   await field('显示名称').fill('星空用户')
   await click('保存资料')
@@ -453,4 +470,93 @@ async function securityJourney(admin: Page, visitor: Page, origin: string, owner
   await manage('查询审计日志')
   await expect(admin.getByRole('heading', { name: '重设密码', exact: true })).toBeVisible()
   await layout(admin)
+}
+
+async function commerceJourney(admin: Page, user: Page, origin: string, ownerPassword: string, expire: () => Promise<void>) {
+  const { click, manage } = await registerMember(admin, user, origin, ownerPassword)
+  const fill = (name: string, value: string) => admin.getByLabel(name, { exact: true }).fill(value)
+  const dialog = user.getByRole('dialog')
+  const save = async () => {
+    await manage('保存')
+    await expect(admin.getByRole('dialog')).toHaveCount(0)
+  }
+  const addPrice = async (amount: string) => {
+    await manage('追加价格')
+    await fill('新购金额', amount)
+    await fill('续费金额', '3500')
+    await save()
+  }
+  await expect(user.getByRole('link', { name: '商品管理' })).toHaveCount(0)
+  expect((await user.request.get(origin + '/admin/products')).status()).toBe(403)
+  await admin.getByRole('link', { name: '商品管理' }).click()
+  await manage('新增账号')
+  await fill('账号名称', '通用资源池')
+  await save()
+  await manage('新增商品')
+  await fill('商品名称', '通用计算')
+  await fill('商品编码 SKU', 'COMPUTE-1')
+  await manage('添加选项')
+  await fill('配置名称', '区域')
+  await fill('可选值（逗号分隔）', '一区，二区')
+  await layout(admin)
+  await save()
+  await addPrice('2300')
+  await manage('追加映射')
+  await fill('远端 SKU', 'GENERAL')
+  await fill('区域的远端字段', 'region')
+  await save()
+  await manage('上架')
+  await manage('确认上架')
+  await expect(admin.getByText('已上架', { exact: true })).toBeVisible()
+  await layout(admin)
+
+  await click('商城')
+  await expect(user.getByText('通用计算')).toBeVisible()
+  await layout(user)
+  await user.getByLabel('深色', { exact: true }).check()
+  await expect(user.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await click('选择配置')
+  await dialog.getByRole('combobox').selectOption({ label: '二区' })
+  await click('获取报价')
+  await expect(dialog).toContainText('CNY 23.00')
+  await layout(user)
+  await addPrice('2700')
+  await click('确认下单')
+  await expect(dialog.getByRole('alert')).toContainText('已变更')
+  await click('重新获取报价')
+  await expect(dialog).toContainText('CNY 27.00')
+  await expire()
+  await click('确认下单')
+  await expect(dialog.getByRole('alert')).toContainText('已过期')
+  await click('重新获取报价')
+  await expect(dialog.getByRole('alert')).toHaveCount(0)
+
+  let sameOrder = false
+  await user.route('**/api/v1/orders', async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    const [a, b] = await Promise.all([route.fetch(), route.fetch()])
+    sameOrder = a.ok() && b.ok() && !!(await a.json()).order.id && (await a.json()).order.id === (await b.json()).order.id
+    await route.fulfill({ response: a })
+  })
+  await click('确认下单')
+  await expect(user).toHaveURL(origin + '/orders')
+  expect(sameOrder).toBe(true)
+  await expect(dialog).toContainText('二区')
+  await click('发起付款')
+  await expect(dialog.getByRole('alert')).toContainText('尚未启用支付渠道')
+  await layout(user)
+  await click('关闭弹层')
+  await expect(user.getByRole('button', { name: '查看详情' })).toHaveCount(1)
+  await layout(user)
+  await addPrice('2900')
+  await admin.getByRole('link', { name: '订单管理' }).click()
+  await expect(admin.getByText('CNY 27.00')).toBeVisible()
+  await expect(admin.getByRole('button', { name: /已支付|发起付款/ })).toHaveCount(0)
+  await layout(admin)
+  await click('查看详情')
+  await click('取消未付订单')
+  await click('确认取消')
+  await expect(user.getByText('已取消', { exact: true }).filter({ visible: true })).toBeVisible()
+  await manage('刷新订单')
+  await expect(admin.getByText('已取消', { exact: true }).filter({ visible: true })).toBeVisible()
 }

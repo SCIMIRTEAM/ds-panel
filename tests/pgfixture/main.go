@@ -3,9 +3,9 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 
@@ -36,7 +36,15 @@ func main() {
 	json.NewEncoder(os.Stdout).Encode(map[string]string{
 		"DS_DB_ADDR": f.Address, "DS_DB_NAME": f.Name, "DS_DB_USER": f.Migration, "DS_DB_RUNTIME_USER": f.Runtime,
 		"DS_DB_PASSWORD_FILE": filepath.Join(os.Args[1], "migrate"), "DS_DB_RUNTIME_PASSWORD_FILE": filepath.Join(os.Args[1], "run")})
-	io.Copy(io.Discard, os.Stdin)
+	commands := bufio.NewScanner(os.Stdin)
+	for commands.Scan() {
+		if commands.Text() == "expire-quotes" {
+			if _, err := f.DB.Exec("UPDATE ds_panel.quotes SET expires_at=now()"); err != nil {
+				panic("quote fixture")
+			}
+			fmt.Println("expired")
+		}
+	}
 	var owners int
 	if f.DB.QueryRow("SELECT count(*) FROM ds_panel.users u JOIN ds_panel.user_roles ur ON ur.user_id=u.id JOIN ds_panel.roles r ON r.id=ur.role_id WHERE r.code='owner'").Scan(&owners) == nil {
 		fmt.Println(owners)
