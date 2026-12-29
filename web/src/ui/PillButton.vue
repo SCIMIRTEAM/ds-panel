@@ -84,7 +84,7 @@ const running = useVisibleMotion(root)
 .running { animation: spin 1s linear infinite }
 @keyframes spin { to { transform: rotate(1turn) } }
 @media (hover: hover) and (pointer: fine) {
-  .pill:enabled:hover::before { opacity: .9 }
+  .pill:enabled:hover:not(:active)::before { opacity: .94 }
   .secondary:enabled:hover, .ghost:enabled:hover { --fill: var(--brand-soft) }
   .outline:enabled:hover { --fill: var(--danger-soft) }
 }

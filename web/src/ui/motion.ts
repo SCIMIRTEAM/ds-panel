@@ -75,13 +75,19 @@ export function installPressFeedback() {
   }
   document.addEventListener('pointerdown', event => {
     if (!event.isPrimary || event.button !== 0 || reduced.matches) return
-    const el = (event.target as Element).closest<HTMLElement>('button, [data-press]')
+    const target = event.target as Element
+    const el = target.closest<HTMLElement>('[data-press=card]')
+      ?? target.closest<HTMLElement>('button, [data-press]')
     if (!el || el.matches(':disabled, [aria-disabled="true"]')) return
     release()
     pressed = active.get(el) ?? spring(0, depth => {
       el.style.scale = depth ? String(1 - depth * (el.dataset.press === 'card' ? .015 : .03)) : ''
       // Keep text fully opaque on solid fills. Only the feedback layer dims.
-      el.style.setProperty('--press-opacity', String(1 - depth * .12))
+      if (el.classList.contains('pill')) {
+        el.style.setProperty('--press-opacity', String(1 - depth * .12))
+      } else {
+        el.style.opacity = depth ? String(1 - depth * .12) : ''
+      }
     })
     active.set(el, pressed)
     pressed.move(1, 'press')

@@ -5,7 +5,6 @@ export const paths = {
   ticket: 'M3 10V6q0-2 2-2h14q2 0 2 2v4a2 2 0 0 0 0 4v4q0 2-2 2H5q-2 0-2-2v-4a2 2 0 0 0 0-4ZM15 7v1m0 3.5v1m0 3.5v1',
   user: 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21v-1c0-8 16-8 16 0v1',
   order: 'M7 4H5v17l3-2 4 2 4-2 3 2V4h-2M9 3h6v3H9ZM9 10h6M9 14h4',
-  wallet: 'M20 10V8q0-2-2-2H5a2 2 0 0 1 0-4h11M3 4v14q0 2 2 2h13q2 0 2-2v-2M21 10h-5a3 3 0 0 0 0 6h5ZM16.5 13h.2',
   monitor: 'M5 4h14q2 0 2 2v9q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM12 17v3m-4 0h8',
   sun: 'M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5',
   moon: 'M21 14a9.2 9.2 0 1 1-11-11 8.5 8.5 0 0 0 11 11Z',
@@ -18,13 +17,11 @@ export const paths = {
   close: 'M6 6l12 12M6 18 18 6',
   right: 'm9 5 7 7-7 7',
   arrow: 'M4 12h16m-6-6 6 6-6 6',
-  plus: 'M4 12h16M12 4v16',
   alert: 'M10 4q2-3 4 0l8 14q1 2-2 2H4q-3 0-2-2ZM12 9v4m0 3v.25',
   inbox: 'M3 13l4-9h10l4 9v5q0 2-2 2H5q-2 0-2-2ZM3 13h5l2 3h4l2-3h5',
   power: 'M7 5a9 9 0 1 0 10 0M12 2v10',
   sliders: 'M3 7h3m5 0h10M3 17h10m5 0h3M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0ZM18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Z',
   layers: 'm2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5',
-  copy: 'M10 8h9q2 0 2 2v9q0 2-2 2h-9q-2 0-2-2v-9q0-2 2-2ZM4 15H3V5q0-2 2-2h10v1',
 } as const
 
 export type IconName = keyof typeof paths
