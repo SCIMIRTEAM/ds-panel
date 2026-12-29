@@ -109,12 +109,12 @@ async function save() {
       : res.announcement.state === 'published'
         ? '公告已发布生效。'
         : '公告草稿已保存。'
-    await load(offset.value)
   } catch (err) {
     error.value = message(err)
   } finally {
     busy.value = false
   }
+  if (!error.value) await load(offset.value)
 }
 
 async function publishNow(item: Announcement) {
@@ -125,12 +125,12 @@ async function publishNow(item: Announcement) {
   try {
     await api('admin/announcements/publish', { id: item.id, version: item.version })
     notice.value = '公告已立即发布。'
-    await load(offset.value)
   } catch (err) {
     failure.value = message(err)
   } finally {
     busy.value = false
   }
+  if (!failure.value) await load(offset.value)
 }
 
 async function withdraw(item: Announcement) {
@@ -141,12 +141,12 @@ async function withdraw(item: Announcement) {
   try {
     await api('admin/announcements/withdraw', { id: item.id, version: item.version })
     notice.value = '公告已立即撤回下线。'
-    await load(offset.value)
   } catch (err) {
     failure.value = message(err)
   } finally {
     busy.value = false
   }
+  if (!failure.value) await load(offset.value)
 }
 
 onMounted(load)

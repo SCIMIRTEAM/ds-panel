@@ -99,6 +99,7 @@ async function submitTicket() {
   busy.value = true
   error.value = ''
   notice.value = ''
+  let created: Ticket | undefined
   try {
     const res = await api<{ ticket: Ticket; message: TicketMessage }>('tickets', {
       subject: subject.value.trim(),
@@ -113,12 +114,15 @@ async function submitTicket() {
     }
     createOpen.value = false
     notice.value = '工单已提交：' + res.ticket.ticketNo
-    await load(0)
-    await openDetail(res.ticket)
+    created = res.ticket
   } catch (err) {
     error.value = message(err)
   } finally {
     busy.value = false
+  }
+  if (created) {
+    await load(0)
+    await openDetail(created)
   }
 }
 
@@ -154,12 +158,12 @@ async function submitReply() {
     replyFiles.value = []
     current.value = (await api<{ ticket: Ticket }>('tickets?id=' + t.id)).ticket
     notice.value = '公开回复已发送。'
-    await load(offset.value)
   } catch (err) {
     error.value = message(err)
   } finally {
     busy.value = false
   }
+  if (!error.value) await load(offset.value)
 }
 
 async function closeTicket() {
@@ -176,12 +180,12 @@ async function closeTicket() {
     })).ticket
     confirmClose.value = false
     notice.value = '工单已关闭。'
-    await load(offset.value)
   } catch (err) {
     error.value = message(err)
   } finally {
     busy.value = false
   }
+  if (!error.value) await load(offset.value)
 }
 
 onMounted(async () => {

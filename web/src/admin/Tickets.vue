@@ -108,12 +108,12 @@ async function saveAssign() {
       assigneeId: assigneeId.value,
     })).ticket
     notice.value = '工单处理人分派已更新。'
-    await load(offset.value)
   } catch (err) {
     error.value = message(err)
   } finally {
     busy.value = false
   }
+  if (!error.value) await load(offset.value)
 }
 
 async function submitReply() {
@@ -136,12 +136,12 @@ async function submitReply() {
     current.value = (await api<{ ticket: Ticket }>('admin/tickets?id=' + t.id)).ticket
     assigneeId.value = current.value.assigneeId ?? ''
     notice.value = visibility.value === 'internal' ? '内部备注已记录（不对用户展示）。' : '公开回复已发送给用户。'
-    await load(offset.value)
   } catch (err) {
     error.value = message(err)
   } finally {
     busy.value = false
   }
+  if (!error.value) await load(offset.value)
 }
 
 async function changeState(action: 'close' | 'reopen') {
@@ -157,12 +157,12 @@ async function changeState(action: 'close' | 'reopen') {
       action,
     })).ticket
     notice.value = action === 'close' ? '工单已关闭。' : '工单已重新打开。'
-    await load(offset.value)
   } catch (err) {
     error.value = message(err)
   } finally {
     busy.value = false
   }
+  if (!error.value) await load(offset.value)
 }
 
 onMounted(async () => {
