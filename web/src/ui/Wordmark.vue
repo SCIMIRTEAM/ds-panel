@@ -1,0 +1,31 @@
+<script setup lang="ts">
+// Each row is a five-bit mask, read from left to right.
+const glyphs = {
+  D: [30, 17, 17, 17, 17, 17, 30],
+  S: [15, 16, 16, 14, 1, 1, 30],
+  '-': [0, 0, 0, 31, 0, 0, 0],
+  P: [30, 17, 17, 30, 16, 16, 16],
+  a: [0, 0, 14, 1, 15, 17, 15],
+  n: [0, 0, 22, 25, 17, 17, 17],
+  e: [0, 0, 14, 17, 31, 16, 15],
+  l: [12, 4, 4, 4, 4, 4, 14],
+}
+const name = 'DS-Panel'
+const dots = Array.from(name).flatMap((letter, i) =>
+  glyphs[letter as keyof typeof glyphs].flatMap((row, y) =>
+    [0, 1, 2, 3, 4].filter(x => row & (16 >> x)).map(x => ({
+      x: 2 + (i * 6 + x) * 4, y: 2 + y * 4,
+    }))))
+const width = name.length * 24 + 10
+</script>
+
+<template>
+  <svg role="img" :aria-label="name" :viewBox="'0 0 ' + width + ' 28'" width="164" fill="currentColor">
+    <circle v-for="(dot, i) in dots" :key="i" :cx="dot.x" :cy="dot.y" r="1.625" />
+    <circle :cx="width - 4" cy="23" r="4" fill="var(--brand-primary)" />
+  </svg>
+</template>
+
+<style scoped>
+svg { color: var(--heading); max-width: 100%; height: auto }
+</style>
