@@ -79,3 +79,15 @@ func syncDir(string) error { return nil } // MoveFileEx requests write-through.
 func lock(f *os.File) error {
 	return windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &windows.Overlapped{})
 }
+
+func diskFree(dir string) (uint64, error) {
+	p, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return 0, err
+	}
+	var free uint64
+	err = windows.GetDiskFreeSpaceEx(p, &free, nil, nil)
+	return free, err
+}
+func writableMode(string) bool { return true }  // Check actual access by creating the probe.
+func clockSynced() bool        { return false } // No external time source. Ask the operator to verify.

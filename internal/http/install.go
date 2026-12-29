@@ -15,8 +15,9 @@ const (
 )
 
 type Config struct {
-	Gate   *install.Gate
-	Access Access
+	Database install.Database
+	Gate     *install.Gate
+	Access   Access
 }
 
 func respond(w http.ResponseWriter, status int, value any) {
@@ -81,4 +82,20 @@ func (c Config) register(mux *http.ServeMux) {
 		respond(w, 200, response)
 	})
 	mux.HandleFunc("POST "+prefix+"claim", c.claim)
+	inspector := install.Inspector{Store: c.Gate.Store, Database: c.Database, Origin: c.Access.origin, BehindProxy: c.Access.proxy.IsValid()}
+	busy := make(chan struct{}, 1)
+	mux.HandleFunc("POST "+prefix+"checks", c.protected(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength != 0 {
+			reject(w, 400, "unexpected_input")
+			return
+		}
+		select {
+		case busy <- struct{}{}:
+			defer func() { <-busy }()
+		default:
+			reject(w, 429, "busy")
+			return
+		}
+		respond(w, 200, map[string]any{"checks": inspector.Run(r.Context())})
+	}))
 }

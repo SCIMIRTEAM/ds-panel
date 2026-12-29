@@ -147,3 +147,34 @@ func TestExplicitClaim(t *testing.T) {
 		}
 	}
 }
+
+func TestProtectedChecksCannotChooseTarget(t *testing.T) {
+	c := config(t)
+	code, err := c.Gate.Store.Init(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, csrf, err := c.Gate.Claim(code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := New(c)
+	for _, item := range []struct {
+		body     string
+		token    string
+		expected int
+	}{
+		{"", "", 403}, {"", rand.Text(), 403}, {"host=example.invalid", csrf, 400}, {"", csrf, 200},
+	} {
+		r := local("POST", prefix+"checks", item.body)
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: session})
+		r.Header.Set("X-CSRF-Token", item.token)
+		w := call(handler, r)
+		if w.Code != item.expected {
+			t.Errorf("unexpected response: %d", w.Code)
+		}
+		if w.Code == 200 && !strings.Contains(w.Body.String(), `"status":"block"`) {
+			t.Fatal("missing database block")
+		}
+	}
+}

@@ -22,3 +22,18 @@ func syncDir(path string) error {
 	return f.Sync()
 }
 func lock(f *os.File) error { return unix.Flock(int(f.Fd()), unix.LOCK_EX) }
+
+func diskFree(dir string) (uint64, error) {
+	var stat unix.Statfs_t
+	err := unix.Statfs(dir, &stat)
+	return stat.Bavail * uint64(stat.Bsize), err
+}
+func writableMode(dir string) bool {
+	info, err := os.Stat(dir)
+	return err == nil && info.Mode().Perm()&0222 != 0 && info.Mode().Perm()&0444 != 0
+}
+func clockSynced() bool {
+	var tx unix.Timex // zero modes queries only
+	state, err := unix.Adjtimex(&tx)
+	return err == nil && state != unix.TIME_ERROR && tx.Status&unix.STA_UNSYNC == 0
+}

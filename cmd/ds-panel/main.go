@@ -85,7 +85,11 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return serve(ctx, *listen, httpapi.New(httpapi.Config{Gate: install.NewGate(store), Access: access}))
+		db := install.Database{
+			Address: env("DB_ADDR", ""), Name: env("DB_NAME", ""), User: env("DB_USER", ""),
+			PasswordFile: env("DB_PASSWORD_FILE", ""), TLSName: env("DB_TLS_NAME", ""), CAFile: env("DB_CA_FILE", ""),
+		}
+		return serve(ctx, *listen, httpapi.New(httpapi.Config{Gate: install.NewGate(store), Access: access, Database: db}))
 	default:
 		return errors.New("usage: ds-panel init|reissue-code|serve|health [--data dir] [--key-file path] [--listen host:port]")
 	}
