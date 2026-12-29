@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"ds-panel/internal/extensions"
 	"ds-panel/internal/identity"
 	"ds-panel/internal/install"
 	"ds-panel/internal/platform"
@@ -20,13 +21,14 @@ import (
 func New(c Config) http.Handler {
 	mux := http.NewServeMux()
 	c.register(mux)
-	accounts := auth{demoTopUp: c.DemoTopUp, key: []byte(identity.Token())}
+	sandbox := extensions.NewSandbox(extensions.DefaultSandboxLimits())
+	accounts := auth{demoTopUp: c.DemoTopUp, key: []byte(identity.Token()), sandbox: sandbox}
 	deployment := &install.Deployment{Store: c.Gate.Store, Origin: c.Access.origin}
 	if _, err := deployment.Current(context.Background()); err != nil {
 		log.Print(err)
 	}
 	if c.WorkerContext != nil {
-		go consume(c.WorkerContext, deployment)
+		go consume(c.WorkerContext, deployment, sandbox)
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -103,9 +105,10 @@ func New(c Config) http.Handler {
 
 // Recheck installation markers on each batch, including after an in-process
 // installation. A site in maintenance mode cannot run background effects.
-func consume(ctx context.Context, d *install.Deployment) {
+func consume(ctx context.Context, d *install.Deployment, sandbox *extensions.Sandbox) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	defer sandbox.Close(context.Background())
 	var svcWorker *services.Worker
 	var boundDB any
 	for {
@@ -129,6 +132,13 @@ func consume(ctx context.Context, d *install.Deployment) {
 				}
 				if err = svcWorker.Drain(batch); err != nil && ctx.Err() == nil {
 					log.Print("DS-J102: upstream worker interrupted")
+				}
+				pluginHost := &extensions.Host{
+					DB: run.DB, Vault: run.Vault, Sandbox: sandbox,
+					SiteID: run.SiteID, DataDir: run.DataDir, Environment: run.Settings.Mode,
+				}
+				if err = pluginHost.DrainEvents(batch); err != nil && ctx.Err() == nil {
+					log.Print("DS-J103: plugin event delivery interrupted")
 				}
 			}
 			cancel()

@@ -89,6 +89,13 @@ func (a *auth) services(w http.ResponseWriter, r *http.Request, run *install.Run
 	if form != nil && !decode(w, r, form, 16<<10) {
 		return true
 	}
+	if route == "POST services/terminate-request" || route == "POST admin/services/terminate" {
+		if !a.runSyncHook(w, r, run, token, "service.beforeTerminate", permission, map[string]any{
+			"serviceId": termIn.ServiceID, "reason": termIn.Reason, "admin": route == "POST admin/services/terminate",
+		}) {
+			return true
+		}
+	}
 	key := ""
 	if headers := r.Header.Values("Idempotency-Key"); len(headers) == 1 {
 		key = headers[0]
@@ -197,6 +204,11 @@ func (a *auth) services(w http.ResponseWriter, r *http.Request, run *install.Run
 	if err != nil {
 		reject(w, 503, "unavailable")
 		return true
+	}
+	if route == "GET services" && out.Status == 200 {
+		if tags := a.pluginHost(run).RunDecorationHook(ctx, "service.decorate", map[string]any{"surface": "portal"}); len(tags) > 0 {
+			out.Body["decorations"] = tags
+		}
 	}
 	respond(w, out.Status, out.Body)
 	return true

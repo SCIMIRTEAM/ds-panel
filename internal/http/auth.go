@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"ds-panel/internal/extensions"
 	"ds-panel/internal/identity"
 	"ds-panel/internal/install"
 )
@@ -23,6 +24,7 @@ const authPrefix = "/api/v1/auth/"
 type auth struct {
 	demoTopUp bool
 	key       []byte
+	sandbox   *extensions.Sandbox
 	mu        sync.Mutex
 	until     time.Time
 	attempts  map[string]int
@@ -125,7 +127,7 @@ func (a *auth) serve(w http.ResponseWriter, r *http.Request, run *install.Runtim
 	path := r.URL.Path
 	if r.Method == "GET" {
 		switch path {
-		case "/", "/login", "/register", "/recover", "/home", "/account", "/admin", "/shop", "/orders", "/services", "/admin/products", "/admin/orders", "/admin/services", "/admin/upstreams", "/wallet", "/admin/ledger", authPrefix + "session":
+		case "/", "/login", "/register", "/recover", "/home", "/account", "/admin", "/shop", "/orders", "/services", "/admin/products", "/admin/orders", "/admin/services", "/admin/upstreams", "/admin/plugins", "/wallet", "/admin/ledger", authPrefix + "session":
 			a.page(w, r, run, index, token)
 			return
 		}
@@ -133,7 +135,7 @@ func (a *auth) serve(w http.ResponseWriter, r *http.Request, run *install.Runtim
 		reject(w, 403, "session_required")
 		return
 	}
-	if strings.HasPrefix(path, "/api/v1/") && (a.services(w, r, run, token) || a.money(w, r, run, token) || commerce(w, r, run, token)) {
+	if strings.HasPrefix(path, "/api/v1/") && (a.plugins(w, r, run, token) || a.services(w, r, run, token) || a.money(w, r, run, token) || a.commerce(w, r, run, token)) {
 		return
 	}
 	event, ok := routes[r.Method+" "+strings.TrimPrefix(path, "/api/v1/")]
@@ -227,6 +229,7 @@ func (a *auth) page(w http.ResponseWriter, r *http.Request, run *install.Runtime
 		"/wallet": "shop.use", "/services": "service.use", "/shop": "shop.use", "/orders": "shop.use",
 		"/admin/ledger": "ledger.reconcile", "/admin/products": "catalog.manage",
 		"/admin/upstreams": "catalog.manage", "/admin/orders": "order.summary",
+		"/admin/plugins": "extensions.manage",
 	}
 	if path == "/admin/services" && !account.Has("delivery.read") && !account.Has("refund.review") {
 		reject(w, 403, "forbidden")

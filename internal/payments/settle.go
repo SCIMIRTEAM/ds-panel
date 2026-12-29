@@ -14,6 +14,7 @@ import (
 
 	"ds-panel/internal/access"
 	"ds-panel/internal/catalog"
+	"ds-panel/internal/extensions"
 	"ds-panel/internal/ledger"
 	"ds-panel/internal/orders"
 )
@@ -272,5 +273,24 @@ func (s Store) complete(ctx context.Context, a attempt, o order, txn, event, sta
  RETURNING event_id,subscriber)
  INSERT INTO jobs(kind,dedupe_key,event_id,subscriber)
  SELECT 'outbox',event_id::text||'/'||subscriber,event_id,subscriber FROM fanout`, event, o.id, o.version, txn, strconv.FormatInt(o.amount, 10), s.Currency)
-	return Result{OrderID: o.id, State: state}, err
+	if err != nil {
+		return Result{}, err
+	}
+	pluginEvent := ""
+	switch event {
+	case "order.paid":
+		pluginEvent = "order.paid"
+	case "order.refunded":
+		pluginEvent = "refund.succeeded"
+	case "wallet.credited":
+		pluginEvent = "balance.changed"
+	}
+	if pluginEvent != "" {
+		if _, err = extensions.EmitEvent(ctx, s.Tx, pluginEvent, o.id, o.version, s.RequestID, map[string]any{
+			"orderId": o.id, "kind": o.kind, "amountMinor": strconv.FormatInt(o.amount, 10), "currency": s.Currency,
+		}); err != nil {
+			return Result{}, err
+		}
+	}
+	return Result{OrderID: o.id, State: state}, nil
 }

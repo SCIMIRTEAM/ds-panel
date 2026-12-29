@@ -54,6 +54,13 @@ func (a *auth) money(w http.ResponseWriter, r *http.Request, run *install.Runtim
 	if form != nil && !decode(w, r, form, 4096) {
 		return true
 	}
+	if event == "order.balance" {
+		if !a.runSyncHook(w, r, run, token, "payment.beforeStart", "shop.use", map[string]any{
+			"orderId": purchase.ID, "version": purchase.Version, "channel": "balance",
+		}) {
+			return true
+		}
+	}
 	key := ""
 	if headers := r.Header.Values("Idempotency-Key"); len(headers) == 1 {
 		key = headers[0]

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"ds-panel/internal/extensions"
 	"ds-panel/internal/upstream"
 )
 
@@ -451,6 +452,20 @@ func applyNormalizedToTx(
 			"service."+c.action, c.serviceID, c.id, res.RemoteID); err != nil {
 			return err
 		}
+		evMap := map[string]string{
+			"provision": "service.provisioned", "renew": "service.renewed",
+			"suspend": "service.suspended", "resume": "service.resumed", "terminate": "service.terminated",
+		}
+		if evType := evMap[c.action]; evType != "" {
+			var seq int64
+			_ = tx.QueryRowContext(ctx, "SELECT version FROM services WHERE id=$1", c.serviceID).Scan(&seq)
+			if seq < 1 {
+				seq = 1
+			}
+			_, _ = extensions.EmitEvent(ctx, tx, evType, c.serviceID, seq, "", map[string]any{
+				"serviceId": c.serviceID, "operationId": c.id, "remoteId": res.RemoteID, "observedAt": eff.Format(time.RFC3339),
+			})
+		}
 
 		// After a confirmed renewal, only an overdue-suspended instance may auto-resume;
 		// risk_control / admin_hold / user_request suspended instances NEVER auto-unseal.
@@ -561,10 +576,20 @@ func escalateOperation(ctx context.Context, tx *sql.Tx, c claimedOp, res upstrea
  VALUES($1,$2,'escalated','unknown',$3,$4)`, c.id, c.serviceID, string(res.ErrorCode), msg); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id,metadata)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id,metadata)
  VALUES('service.operation_manual',$1,'failure',gen_random_uuid(),jsonb_build_object('operationId',$2::text,'action',$3::text,'error',$4::text))`,
-		c.serviceID, c.id, c.action, string(res.ErrorCode))
-	return err
+		c.serviceID, c.id, c.action, string(res.ErrorCode)); err != nil {
+		return err
+	}
+	var seq int64
+	_ = tx.QueryRowContext(ctx, "SELECT version FROM services WHERE id=$1", c.serviceID).Scan(&seq)
+	if seq < 1 {
+		seq = 1
+	}
+	_, _ = extensions.EmitEvent(ctx, tx, "operation.uncertain", c.serviceID, seq, "", map[string]any{
+		"serviceId": c.serviceID, "operationId": c.id, "action": c.action, "errorCode": string(res.ErrorCode),
+	})
+	return nil
 }
 
 // EnqueueDueSyncs schedules periodic batch syncs for active, suspended and unknown instances.

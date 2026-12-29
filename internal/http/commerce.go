@@ -53,7 +53,7 @@ func commerceRoute(route string, r *http.Request, run *install.Runtime) (commerc
 	}
 	return orderRoute(route, r, run.Settings.Mode == "production")
 }
-func commerce(w http.ResponseWriter, r *http.Request, run *install.Runtime, token string) bool {
+func (a *auth) commerce(w http.ResponseWriter, r *http.Request, run *install.Runtime, token string) bool {
 	route := r.Method + " " + strings.TrimPrefix(r.URL.Path, "/api/v1/")
 	op, ok := commerceRoute(route, r, run)
 	if !ok {
@@ -63,12 +63,30 @@ func commerce(w http.ResponseWriter, r *http.Request, run *install.Runtime, toke
 		return true
 	}
 	ctx := r.Context()
+	if route == "POST orders" {
+		if in, ok := op.input.(*orders.Purchase); ok && catalog.ValidID(in.QuoteID) {
+			var sku, cycle, currency string
+			var amt int64
+			_ = run.DB.QueryRowContext(ctx, `SELECT p.sku,q.snapshot->>'cycle',q.currency,q.amount_minor
+ FROM quotes q JOIN products p ON p.id=q.product_id WHERE q.id=$1`, in.QuoteID).Scan(&sku, &cycle, &currency, &amt)
+			if !a.runSyncHook(w, r, run, token, "order.beforeCreate", "shop.use", map[string]any{
+				"quoteId": in.QuoteID, "sku": sku, "cycle": cycle, "currency": currency, "amountMinor": amt,
+			}) {
+				return true
+			}
+		}
+	}
 	result, err := identity.Authorized(ctx, run.DB, token, op.event, op.permission, func(tx *sql.Tx, actor access.Account) (payload, string, error) {
 		return op.perform(ctx, catalog.Store{Tx: tx, Currency: run.Settings.Currency, Environment: run.Settings.Mode}, actor)
 	})
 	if err != nil {
 		reject(w, 503, "unavailable")
 	} else {
+		if route == "GET products" && result.Status == 200 {
+			if tags := a.pluginHost(run).RunDecorationHook(ctx, "catalog.decorate", map[string]any{"surface": "shop"}); len(tags) > 0 {
+				result.Body["decorations"] = tags
+			}
+		}
 		switch result.Body["error"] {
 		case "payment_unconfigured":
 			result.Body["message"] = "正式站尚未启用支付渠道，请联系站点管理员配置收款。"

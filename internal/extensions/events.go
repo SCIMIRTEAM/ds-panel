@@ -227,8 +227,12 @@ func EmitEvent(ctx context.Context, tx *sql.Tx, eventType, aggregateID string, s
 	var eventID string
 	err = tx.QueryRowContext(ctx, `INSERT INTO plugin_events(type,schema_version,aggregate_id,sequence,trace_id,data)
  VALUES($1,1,$2,$3,$4,$5::jsonb)
- ON CONFLICT(aggregate_id,type,sequence) DO UPDATE SET type=plugin_events.type
+ ON CONFLICT(aggregate_id,type,sequence) DO NOTHING
  RETURNING event_id::text`, eventType, aggregateID, sequence, traceID, string(raw)).Scan(&eventID)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = tx.QueryRowContext(ctx, `SELECT event_id::text FROM plugin_events
+ WHERE aggregate_id=$1 AND type=$2 AND sequence=$3`, aggregateID, eventType, sequence).Scan(&eventID)
+	}
 	if err != nil {
 		return "", err
 	}
