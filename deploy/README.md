@@ -1,10 +1,10 @@
-# 第 10 阶段 · 通用 REST 上游与受限出站代理
+# 第 11 阶段 · 服务与内容（工单、私有附件、公告与管理概览）
 
 每个站点需要独立的空数据库、数据卷和根密钥。先确定规范访问地址，再进行安装。演示与正式环境相互独立，环境在安装后固定。正常启动不会重新初始化或自动运行迁移。
 
-## 从第 03、04、05、06、07、08 或 09 阶段升级
+## 从第 03、04、05、06、07、08、09 或 10 阶段升级
 
-新站点在同一安装事务中顺序执行 001、002、003、004、005、006、007、008。已有站点需要停服备份，在原服务身份下用新版程序执行一次 `ds-panel migrate`。升级从原加密配置读取目标库、证书和运行账号，另行提供 `DS_DB_USER` 与 `DS_DB_PASSWORD_FILE` 指向原 schema 所有者及其私有凭据文件。原有数据路径、根密钥及双标记必须匹配。请勿重跑初始化。升级完成后卸载迁移凭据，再以运行账号启动。
+新站点在同一安装事务中顺序执行 001、002、003、004、005、006、007、008、009。已有站点需要停服备份，在原服务身份下用新版程序执行一次 `ds-panel migrate`。升级从原加密配置读取目标库、证书和运行账号，另行提供 `DS_DB_USER` 与 `DS_DB_PASSWORD_FILE` 指向原 schema 所有者及其私有凭据文件。原有数据路径、根密钥及双标记必须匹配。请勿重跑初始化。升级完成后卸载迁移凭据，再以运行账号启动。
 
 随包 Compose 在 `deploy/` 中执行以下命令。保留原项目名、端口、卷及规范地址。请先确认数据库进程健康。
 
@@ -355,6 +355,41 @@ CREATE SCHEMA ds_panel AUTHORIZATION ds_migration;
 | POST | `admin/upstreams/endpoints` | 管理员（`extensions.manage` + 身份复核）登记或启停已授权出站端点（正式站阻断本地/HTTP 端点） |
 | POST | `admin/upstreams` | 新增或编辑上游账号（支持 `generic-rest`、端点绑定、Vault 凭据轮换与严格白名单配置） |
 | POST | `admin/operations/close` | 管理员（`service.manage` + 身份复核）执行受审计人工结案（`verified_succeeded` / `confirmed_unexecuted`） |
+
+## 工单、私有附件、公告受众与管理概览
+
+升级至 009 会保留已有用户、商品、订单、账本、实例、插件与支付数据，新增工单表（`tickets`）、不可变工单消息表（`ticket_messages`）、私有附件元数据表（`attachments`）与公告表（`announcements`，约束 `expire_at > publish_at` 及受众/定时窗口索引），并新增权限 `ticket.use`、`ticket.manage`、`content.manage` 与 `overview.read`。运行角色继续遵循最小权限原则，禁止删除工单、消息、附件与公告记录。
+
+### 工单与客服队列边界
+
+- 用户可在 `/tickets` 或直接从本人实例（`/services`）与本人订单（`/orders`）发起工单。服务端与 PostgreSQL 触发器双重校验目标实例和订单归属，禁止关联他人资源。
+- 客服、管理员与所有者在 `/admin/tickets` 按白名单条件（状态、处理人、分类、优先级、关键词及安全排序字段）筛选队列，支持分派处理人、公开回复、添加 `internal` 内部备注、关闭与重开，所有变更均写入 `audit_logs`。
+- **内部备注彻底隔离**：`visibility='internal'` 的备注及其附件绝不会进入用户侧 API、页面或对外通知；普通用户无法查看或下载内部备注附件。
+
+### 私有附件目录与安全下载
+
+- 附件正文保存在数据根目录下的独立私有目录 `<data>/attachments/`（Linux 自动设置目录 `0700`、文件 `0600`，Windows 由服务账号私有 ACL 保护），以 64 位随机十六进制 `storage_key` 寻址，不以用户文件名落盘，且**绝不通过 Web 静态资源路径暴露**。日常备份需将 `<data>/attachments/` 与数据库保持一致备份。
+- 上传校验单文件上限 5 MiB、单条消息最多 5 个、单工单最多 20 个，仅接受通过真实字节内容嗅探的白名单类型（`image/png`、`image/jpeg`、`image/webp`、`application/pdf`、安全纯文本 `text/plain`），严格拒绝 HTML、SVG、XML、脚本及可执行文件。
+- 下载统一经受鉴权的 `GET /api/v1/tickets/attachments/{id}` 接口，每次下载均重新核验工单归属与消息可见性（跨用户及普通用户访问内部备注附件均返回 HTTP 403），固定下发 `Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; sandbox` 与 `Cache-Control: no-store`。
+
+### 公告受众、定时发布与管理概览
+
+- 运营、管理员与所有者可在 `/admin/announcements` 管理草稿、立即发布、定时发布（`publish_at`）、自动到期（`expire_at > publish_at`）、置顶与立即撤回，全部写入审计日志。后台调度器定期同步定时上线（触发 `announcement.published`）与到期状态，同时读取接口按实时时间窗口精确生效。
+- `GET /api/v1/announcements` 按受众隔离：未登录访客（如 `/login` 公开公告区）仅可见 `audience='public'` 有效公告，已登录用户（`/home`）可见 `public` 与 `authenticated` 有效公告，置顶优先。工单、内部备注与公告正文一律按纯文本存储与安全渲染，严禁未清洗 HTML 或脚本执行。
+- `/admin/overview`（`GET /api/v1/admin/overview`，需 `overview.read`）实时聚合展示待处理订单、账本与挂账差错、任务与发件箱积压、未决上游操作、待处理/未分派工单及有效/定时公告数，支持一键跳转对应运营队列筛选；所有后台列表筛选与排序字段均采用后端严格白名单与参数化 SQL。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET / POST | `tickets` | 本人工单列表/详情（仅公开消息与附件）及创建工单（严格校验本人实例/订单归属） |
+| POST | `tickets/reply`、`tickets/state` | 本人公开回复与关闭工单（禁止写入内部备注或跨用户操作） |
+| POST | `tickets/attachments`、`admin/tickets/attachments` | `multipart/form-data` 上传附件（需同源、会话与 CSRF，继承消息可见性） |
+| GET | `tickets/attachments/{id}` | 受鉴权下载附件（重检归属与可见性，强制 `attachment` + `nosniff` + 沙箱 CSP） |
+| GET | `admin/tickets` | 客服工单队列（状态/处理人/分类/优先级/关键词/白名单排序）及工单完整详情（含内部备注） |
+| POST | `admin/tickets/reply`、`admin/tickets/assign`、`admin/tickets/state` | 公开回复或内部备注、分派处理人、关闭或重开工单 |
+| GET | `announcements` | 有效公告列表（未登录仅 `public`，已登录含 `authenticated`，置顶优先） |
+| GET / POST | `admin/announcements` | 公告白名单筛选列表、创建或编辑草稿/发布/定时公告（`content.manage`） |
+| POST | `admin/announcements/publish`、`admin/announcements/withdraw` | 立即发布/排期与立即撤回下线（均记审计） |
+| GET | `admin/overview` | 管理后台实时聚合概览指标（需 `overview.read`，普通用户拒绝访问） |
 
 ## 本地验证
 
