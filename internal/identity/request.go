@@ -57,6 +57,7 @@ type request struct {
 	in        Input
 	out       Result
 	subject   string
+	target    string
 	metadata  map[string]any
 	event     string
 	requestID string
@@ -94,6 +95,9 @@ func (r *request) audit(event, outcome string) error {
 		return err
 	}
 	target := r.subject
+	if r.target != "" {
+		target = r.target
+	}
 	if strings.HasPrefix(event, "admin.") && event != "admin.registration" && uuid.MatchString(r.in.ID) {
 		// Resolve references server-side. Never copy an untrusted target into the audit trail.
 		if err := r.row("SELECT coalesce((SELECT id::text FROM users WHERE id=$1),'')", r.in.ID).Scan(&target); err != nil {
@@ -146,6 +150,27 @@ func Run(ctx context.Context, db *sql.DB, vault Vault, token, event string, in I
 	if !ok {
 		return Result{Status: 404, Body: map[string]any{"error": "not_found"}}, nil
 	}
+	return run(ctx, db, vault, token, event, in, allow, op)
+}
+
+// Authorized serializes each actor's requests, revalidates membership and
+// commits the domain mutation, session touch and audit record together.
+// The callback returns a server-resolved audit target, never raw input.
+func Authorized(ctx context.Context, db *sql.DB, token, event, permission string, handler func(*sql.Tx, access.Account) (map[string]any, string, error)) (Result, error) {
+	op := operation{permission: permission, handler: func(r *request) error {
+		body, target, err := handler(r.tx, r.actor)
+		r.target = target
+		var p access.Problem
+		if errors.As(err, &p) {
+			return problem{p.Status, p.Code}
+		}
+		r.out.Body = body
+		return err
+	}}
+	return run(ctx, db, nil, token, event, Input{}, nil, op)
+}
+
+func run(ctx context.Context, db *sql.DB, vault Vault, token, event string, in Input, allow func(string) bool, op operation) (Result, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return Result{}, err

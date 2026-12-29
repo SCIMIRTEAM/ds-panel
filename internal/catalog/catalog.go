@@ -1,0 +1,318 @@
+// Package catalog resolves product revisions within the caller's transaction.
+package catalog
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"ds-panel/internal/access"
+	"github.com/lib/pq"
+)
+
+type Store struct {
+	Tx       *sql.Tx
+	Currency string
+}
+type Schema map[string][]string
+type ProductInput struct {
+	ID      string `json:"id"`
+	Version int64  `json:"version"`
+	SKU     string `json:"sku"`
+	Name    string `json:"name"`
+	Options Schema `json:"optionsSchema"`
+	Limit   int    `json:"purchaseLimit"`
+}
+type Product struct {
+	ProductInput
+	Status   string    `json:"status"`
+	Prices   []Price   `json:"prices"`
+	Mappings []Mapping `json:"mappings,omitempty"`
+}
+type Price struct {
+	Cycle     string    `json:"cycle"`
+	Currency  string    `json:"currency"`
+	Amount    int64     `json:"amountMinor,string"`
+	Renew     int64     `json:"renewMinor,string"`
+	Revision  int       `json:"revision"`
+	ValidFrom time.Time `json:"validFrom"`
+}
+type PriceInput struct {
+	ProductID string     `json:"productId"`
+	Cycle     string     `json:"cycle"`
+	Amount    string     `json:"amountMinor"`
+	Renew     string     `json:"renewMinor"`
+	Currency  string     `json:"currency"`
+	ValidFrom *time.Time `json:"validFrom"`
+}
+type MappingInput struct {
+	ProductID string            `json:"productId"`
+	AccountID string            `json:"accountId"`
+	RemoteSKU string            `json:"remoteSku"`
+	OptionMap map[string]string `json:"optionMap"`
+}
+type Mapping struct {
+	MappingInput
+	Revision int `json:"revision"`
+}
+type Account struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Status  string `json:"status"`
+	Version int64  `json:"version"`
+}
+type Transition struct {
+	ID      string `json:"id"`
+	Version int64  `json:"version"`
+	Status  string `json:"status"`
+}
+
+var (
+	ValidID     = regexp.MustCompile("^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$").MatchString
+	sku         = regexp.MustCompile("^[A-Z0-9][A-Z0-9._-]{0,47}$")
+	invalid     = access.Problem{Status: 422, Code: "invalid_catalog"}
+	conflict    = access.Problem{Status: 409, Code: "catalog_conflict"}
+	Unavailable = access.Problem{Status: 409, Code: "product_unavailable"}
+)
+
+func text(s string, n int) bool {
+	return s != "" && strings.TrimSpace(s) == s && utf8.RuneCountInString(s) <= n && strings.IndexFunc(s, unicode.IsControl) == -1
+}
+func label(s string) bool {
+	return text(s, 40) && s != "__proto__" && s != "constructor" && s != "prototype"
+}
+func (s Schema) valid() bool {
+	if s == nil || len(s) > 12 {
+		return false
+	}
+	for k, options := range s {
+		if !label(k) || len(options) == 0 || len(options) > 24 {
+			return false
+		}
+		for i, v := range options {
+			if !text(v, 64) || slices.Contains(options[:i], v) {
+				return false
+			}
+		}
+	}
+	return true
+}
+func (s Schema) allows(selected map[string]string) bool {
+	if selected == nil || len(selected) != len(s) {
+		return false
+	}
+	for k, options := range s {
+		if !slices.Contains(options, selected[k]) {
+			return false
+		}
+	}
+	return true
+}
+
+// An omitted key is passed through unchanged. Two local keys cannot
+// resolve to the same upstream option.
+func (s Schema) compatible(m map[string]string) bool {
+	if m == nil {
+		return false
+	}
+	for key, value := range m {
+		if s[key] == nil || !label(value) {
+			return false
+		}
+	}
+	seen := map[string]bool{}
+	for k := range s {
+		v := m[k]
+		if v == "" {
+			v = k
+		}
+		if seen[v] {
+			return false
+		}
+		seen[v] = true
+	}
+	return true
+}
+func cycle(s string) bool { return s == "month" || s == "quarter" || s == "year" }
+func minor(s string) (int64, bool) {
+	n, err := strconv.ParseInt(s, 10, 64)
+	return n, err == nil && n >= 0 && strconv.FormatInt(n, 10) == s
+}
+func mutationError(err error) error {
+	var p *pq.Error
+	if errors.Is(err, sql.ErrNoRows) || errors.As(err, &p) && p.Code == "23505" {
+		return conflict
+	}
+	return err
+}
+func (s Store) Save(ctx context.Context, in ProductInput) (string, error) {
+	in.Name = strings.TrimSpace(in.Name)
+	in.SKU = strings.TrimSpace(strings.ToUpper(in.SKU))
+	if !sku.MatchString(in.SKU) || !text(in.Name, 96) || in.Limit < 0 || in.Limit > 1000000 || !in.Options.valid() {
+		return "", invalid
+	}
+	raw, err := json.Marshal(in.Options)
+	if err != nil {
+		return "", err
+	}
+	var id string
+	switch {
+	case in.ID == "" && in.Version == 0:
+		err = s.Tx.QueryRowContext(ctx, `INSERT INTO products(sku,name,options_schema,purchase_limit) VALUES($1,$2,$3,$4) RETURNING id`, in.SKU, in.Name, string(raw), in.Limit).Scan(&id)
+	case ValidID(in.ID) && in.Version > 0:
+		// Changes to the option contract require a fresh publication check.
+		err = s.Tx.QueryRowContext(ctx, `UPDATE products SET sku=$1,name=$2,options_schema=$3,purchase_limit=$4,version=version+1,
+ status=CASE WHEN status='published' AND options_schema<>$3::jsonb THEN 'offline' ELSE status END
+ WHERE id=$5 AND version=$6 AND status<>'archived' RETURNING id`, in.SKU, in.Name, string(raw), in.Limit, in.ID, in.Version).Scan(&id)
+	default:
+		return "", invalid
+	}
+	return id, mutationError(err)
+}
+func (s Store) SaveAccount(ctx context.Context, in Account) (string, error) {
+	if !text(in.Name, 64) || (in.Status != "enabled" && in.Status != "disabled") {
+		return "", invalid
+	}
+	var id string
+	var err error
+	switch {
+	case in.ID == "" && in.Version == 0:
+		err = s.Tx.QueryRowContext(ctx, "INSERT INTO upstream_accounts(name,status) VALUES($1,$2) RETURNING id", in.Name, in.Status).Scan(&id)
+	case ValidID(in.ID) && in.Version > 0:
+		err = s.Tx.QueryRowContext(ctx, `UPDATE upstream_accounts SET name=$1,status=$2,version=version+1 WHERE id=$3 AND version=$4 RETURNING id`, in.Name, in.Status, in.ID, in.Version).Scan(&id)
+	default:
+		return "", invalid
+	}
+	return id, mutationError(err)
+}
+
+type row interface{ Scan(...any) error }
+
+func readProduct(r row) (Product, error) {
+	var p Product
+	var raw []byte
+	err := r.Scan(&p.ID, &p.SKU, &p.Name, &raw, &p.Limit, &p.Version, &p.Status)
+	if err == nil {
+		err = json.Unmarshal(raw, &p.Options)
+	}
+	p.Prices = []Price{}
+	return p, err
+}
+
+const fields = "id,sku,name,options_schema,purchase_limit,version,status"
+
+func (s Store) lock(ctx context.Context, id string, write bool) (Product, error) {
+	if !ValidID(id) {
+		return Product{}, invalid
+	}
+	lock := " FOR SHARE"
+	if write {
+		lock = " FOR UPDATE"
+	}
+	p, err := readProduct(s.Tx.QueryRowContext(ctx, "SELECT "+fields+" FROM products WHERE id=$1"+lock, id))
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (p.Status == "archived" || !write && p.Status != "published") {
+		return Product{}, Unavailable
+	}
+	return p, err
+}
+func (s Store) Transition(ctx context.Context, in Transition) (string, error) {
+	p, err := s.lock(ctx, in.ID, true)
+	if err != nil {
+		return "", err
+	}
+	if p.Version != in.Version {
+		return p.ID, conflict
+	}
+	switch in.Status {
+	case "published":
+		var priced bool
+		err = s.Tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM product_prices WHERE product_id=$1 AND currency=$2 AND valid_from<=clock_timestamp())", p.ID, s.Currency).Scan(&priced)
+		if err != nil {
+			return p.ID, err
+		}
+		if !priced {
+			return p.ID, access.Problem{Status: 409, Code: "price_required"}
+		}
+		if _, _, err = s.mapping(ctx, p); err != nil {
+			return p.ID, err
+		}
+	case "offline":
+		if p.Status != "published" {
+			return p.ID, conflict
+		}
+	case "archived":
+	default:
+		return p.ID, invalid
+	}
+	if p.Status == in.Status {
+		return p.ID, conflict
+	}
+	_, err = s.Tx.ExecContext(ctx, "UPDATE products SET status=$1,version=version+1 WHERE id=$2", in.Status, p.ID)
+	return p.ID, err
+}
+func (s Store) AddPrice(ctx context.Context, in PriceInput) (string, error) {
+	amount, ok := minor(in.Amount)
+	renew, ok2 := minor(in.Renew)
+	if !ok || !ok2 || !cycle(in.Cycle) || in.Currency != s.Currency {
+		return "", invalid
+	}
+	p, err := s.lock(ctx, in.ProductID, true)
+	if err != nil {
+		return "", err
+	}
+	_, err = s.Tx.ExecContext(ctx, `INSERT INTO product_prices(product_id,cycle,currency,amount_minor,renew_minor,valid_from,revision)
+ SELECT $1,$2,$3,$4,$5,coalesce($6::timestamptz,clock_timestamp()),coalesce(max(revision),0)+1
+ FROM product_prices WHERE product_id=$1 AND cycle=$2 AND currency=$3`, p.ID, in.Cycle, s.Currency, amount, renew, in.ValidFrom)
+	return p.ID, err
+}
+func (s Store) AddMapping(ctx context.Context, in MappingInput) (string, error) {
+	if !ValidID(in.AccountID) || !text(in.RemoteSKU, 96) {
+		return "", invalid
+	}
+	p, err := s.lock(ctx, in.ProductID, true)
+	if err != nil {
+		return "", err
+	}
+	if !p.Options.compatible(in.OptionMap) {
+		return p.ID, invalid
+	}
+	raw, err := json.Marshal(in.OptionMap)
+	if err != nil {
+		return p.ID, err
+	}
+	var enabled bool
+	err = s.Tx.QueryRowContext(ctx, "SELECT status='enabled' FROM upstream_accounts WHERE id=$1 FOR SHARE", in.AccountID).Scan(&enabled)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !enabled {
+		return p.ID, Unavailable
+	}
+	if err != nil {
+		return p.ID, err
+	}
+	_, err = s.Tx.ExecContext(ctx, `INSERT INTO product_mappings(product_id,account_id,remote_sku,option_map,revision)
+ SELECT $1,$2,$3,$4,coalesce(max(revision),0)+1 FROM product_mappings WHERE product_id=$1`, p.ID, in.AccountID, in.RemoteSKU, string(raw))
+	return p.ID, err
+}
+func (s Store) mapping(ctx context.Context, p Product) (string, int, error) {
+	var id string
+	var rev int
+	var enabled bool
+	var raw []byte
+	err := s.Tx.QueryRowContext(ctx, `SELECT m.id,m.revision,m.option_map,a.status='enabled' FROM product_mappings m
+ JOIN upstream_accounts a ON a.id=m.account_id WHERE m.product_id=$1 ORDER BY m.revision DESC LIMIT 1 FOR SHARE OF a`, p.ID).Scan(&id, &rev, &raw, &enabled)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (!enabled || !mappingFits(p.Options, raw)) {
+		return "", 0, access.Problem{Status: 409, Code: "mapping_required"}
+	}
+	return id, rev, err
+}
+func mappingFits(options Schema, raw []byte) bool {
+	var m map[string]string
+	return json.Unmarshal(raw, &m) == nil && options.compatible(m)
+}
