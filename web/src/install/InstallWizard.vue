@@ -58,8 +58,9 @@ async function update(submit = false) {
   code.value = message.value = ''
   busy.value = true
   try {
-    const state = await (submit ? api.claim(value) : api.status())
+    const state = await (submit ? api.claim(value, csrf) : api.status())
     phase.value = state.phase
+    if (state.phase === 'ready') csrf = state.claimCsrf
     if (state.phase === 'checking') {
       csrf = state.csrf
       step.value = 2

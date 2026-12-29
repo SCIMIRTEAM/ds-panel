@@ -7,7 +7,8 @@ export type Check = {
 }
 
 export type Status =
-  | { phase: 'closed' | 'ready' | 'expired' | 'consumed' }
+  | { phase: 'closed' | 'expired' | 'consumed' }
+  | { phase: 'ready'; claimCsrf: string }
   | { phase: 'checking'; csrf: string }
 
 export class InstallError extends Error {}
@@ -27,8 +28,9 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
 
 export const status = () => request<Status>('status')
 
-export const claim = (code: string) => request<Status>('claim', {
+export const claim = (code: string, csrf: string) => request<Status>('claim', {
   method: 'POST',
+  headers: { 'X-CSRF-Token': csrf },
   body: new URLSearchParams({ code }),
 })
 

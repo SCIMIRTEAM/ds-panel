@@ -85,7 +85,7 @@ func TestTransportAndOrigin(t *testing.T) {
 func TestExplicitClaim(t *testing.T) {
 	c := config(t)
 	h := New(c)
-	if w := call(h, local("POST", prefix+"claim", "code="+rand.Text())); w.Code != 401 {
+	if w := call(h, local("POST", prefix+"claim", "code="+rand.Text())); w.Code != 403 {
 		t.Fatal("open before init")
 	}
 	code, err := c.Gate.Store.Init(time.Now())
@@ -96,13 +96,27 @@ func TestExplicitClaim(t *testing.T) {
 		t.Fatal("no wizard")
 	}
 	form := url.Values{"code": {code}}.Encode()
-	for _, r := range []*http.Request{local("GET", prefix+"claim?"+form, ""), local("POST", prefix+"claim", ""), local("POST", prefix+"claim", form+"&extra=1")} {
+	if w := call(h, local("POST", prefix+"claim", form)); w.Code != 403 {
+		t.Fatal("claim without CSRF")
+	}
+	ready := call(h, local("GET", prefix+"status", ""))
+	var state map[string]string
+	if json.Unmarshal(ready.Body.Bytes(), &state) != nil || state["claimCsrf"] == "" {
+		t.Fatal("no claim CSRF")
+	}
+	claim := func(body string) *http.Request {
+		r := local("POST", prefix+"claim", body)
+		r.AddCookie(ready.Result().Cookies()[0])
+		r.Header.Set("X-CSRF-Token", state["claimCsrf"])
+		return r
+	}
+	for _, r := range []*http.Request{local("GET", prefix+"claim?"+form, ""), claim(""), claim(form + "&extra=1")} {
 		w := call(h, r)
 		if w.Code < 400 || strings.Contains(w.Body.String(), code) {
 			t.Fatal("accepted or disclosed unexpected input")
 		}
 	}
-	w := call(h, local("POST", prefix+"claim", form))
+	w := call(h, claim(form))
 	if w.Code != 200 || strings.Contains(w.Body.String(), code) {
 		t.Fatal("claim failed or echoed code")
 	}
@@ -118,7 +132,7 @@ func TestExplicitClaim(t *testing.T) {
 	if json.Unmarshal(w.Body.Bytes(), &body) != nil || body["csrf"] == "" || strings.Contains(w.Body.String(), cookie.Value) {
 		t.Fatal("invalid response")
 	}
-	if w := call(h, local("POST", prefix+"claim", form)); w.Code != 401 {
+	if w := call(h, claim(form)); w.Code != 401 {
 		t.Fatal("accepted replay")
 	}
 	r := local("GET", prefix+"status", "")

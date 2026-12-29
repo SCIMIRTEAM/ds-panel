@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 
+	"ds-panel/internal/identity"
 	"ds-panel/internal/install"
 )
 
@@ -75,15 +76,27 @@ func (c Config) protected(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (c Config) register(mux *http.ServeMux) {
+	pre := auth{key: []byte(identity.Token())}
 	mux.HandleFunc("GET "+prefix+"status", func(w http.ResponseWriter, r *http.Request) {
 		phase, csrf := c.Gate.Status(session(r))
 		response := map[string]string{"phase": phase}
+		if phase == install.Ready {
+			anonymous := identity.Token()
+			http.SetCookie(w, &http.Cookie{Name: cookieName, Value: anonymous, Path: prefix, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: 900})
+			response["claimCsrf"] = pre.csrf(anonymous)
+		}
 		if csrf != "" {
 			response["csrf"] = csrf
 		}
 		respond(w, 200, response)
 	})
-	mux.HandleFunc("POST "+prefix+"claim", c.claim)
+	mux.HandleFunc("POST "+prefix+"claim", func(w http.ResponseWriter, r *http.Request) {
+		if !pre.validCSRF(r, session(r)) {
+			reject(w, 403, "session_required")
+			return
+		}
+		c.claim(w, r)
+	})
 	inspector := install.Inspector{Store: c.Gate.Store, Database: c.Database, Origin: c.Access.origin, BehindProxy: c.Access.proxy.IsValid()}
 	busy := make(chan struct{}, 1)
 	mux.HandleFunc("POST "+prefix+"checks", c.protected(func(w http.ResponseWriter, r *http.Request) {
