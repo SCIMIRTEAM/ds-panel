@@ -102,6 +102,8 @@ func runUpgrade(ctx context.Context, args []string, stdout io.Writer) error {
 		cfg.ServerPID = meta.PID
 		cfg.ServerBootID = meta.BootID
 		cfg.ServerArgs = meta.Args
+		cfg.ServerLaunchArgs = meta.LaunchArgs
+		cfg.ServerWorkDir = meta.WorkDir
 		cfg.ReadyzURL = meta.ReadyzURL
 		if cfg.DeployModeOverride == "" && meta.DeployMode != "" {
 			cfg.DeployModeOverride = meta.DeployMode
@@ -246,6 +248,8 @@ func runRollback(ctx context.Context, args []string, stdout io.Writer) error {
 		cfg.ServerPID = meta.PID
 		cfg.ServerBootID = meta.BootID
 		cfg.ServerArgs = meta.Args
+		cfg.ServerLaunchArgs = meta.LaunchArgs
+		cfg.ServerWorkDir = meta.WorkDir
 		cfg.ReadyzURL = meta.ReadyzURL
 		if cfg.DeployModeOverride == "" && meta.DeployMode != "" {
 			cfg.DeployModeOverride = meta.DeployMode

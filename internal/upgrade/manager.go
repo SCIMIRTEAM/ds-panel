@@ -57,6 +57,8 @@ type Config struct {
 	ServerPID               int
 	ServerBootID            string
 	ServerArgs              []string
+	ServerLaunchArgs        []string
+	ServerWorkDir           string
 	CacheTTL                time.Duration
 	MinCheckInterval        time.Duration
 	PauseWait               time.Duration
@@ -186,14 +188,26 @@ func (m *Manager) RecordServerMeta() {
 		return
 	}
 	bootID := ""
-	if prev, ok := ReadServerMeta(m.cfg.DataDir); ok && prev.PID == os.Getpid() {
-		bootID = prev.BootID
+	launchArgs := m.cfg.ServerLaunchArgs
+	workDir := m.cfg.ServerWorkDir
+	if prev, ok := ReadServerMeta(m.cfg.DataDir); ok {
+		if prev.PID == os.Getpid() {
+			bootID = prev.BootID
+		}
+		if len(launchArgs) == 0 {
+			launchArgs = prev.LaunchArgs
+		}
+		if workDir == "" {
+			workDir = prev.WorkDir
+		}
 	}
 	_ = WriteServerMeta(m.cfg.DataDir, ServerMeta{
 		PID:        os.Getpid(),
 		BootID:     bootID,
 		BinaryPath: m.binaryPath(),
 		Args:       m.cfg.ServerArgs,
+		LaunchArgs: launchArgs,
+		WorkDir:    workDir,
 		ReadyzURL:  m.cfg.ReadyzURL,
 		DeployMode: m.DetectDeployMode(),
 	})
@@ -579,15 +593,25 @@ func (m *Manager) StartAsync(ctx context.Context, req ApplyRequest) (*JobStatus,
 	serverPID := m.cfg.ServerPID
 	serverBootID := m.cfg.ServerBootID
 	serverArgs := m.cfg.ServerArgs
+	launchArgs := m.cfg.ServerLaunchArgs
+	workDir := m.cfg.ServerWorkDir
 	readyzURL := m.cfg.ReadyzURL
-	if meta, ok := ReadServerMeta(m.cfg.DataDir); ok && processAlive(meta.PID) {
-		serverPID = meta.PID
-		serverBootID = meta.BootID
-		if len(meta.Args) > 0 {
-			serverArgs = meta.Args
+	if meta, ok := ReadServerMeta(m.cfg.DataDir); ok {
+		if processAlive(meta.PID) {
+			serverPID = meta.PID
+			serverBootID = meta.BootID
+			if len(meta.Args) > 0 {
+				serverArgs = meta.Args
+			}
+			if meta.ReadyzURL != "" {
+				readyzURL = meta.ReadyzURL
+			}
 		}
-		if meta.ReadyzURL != "" {
-			readyzURL = meta.ReadyzURL
+		if len(meta.LaunchArgs) > 0 {
+			launchArgs = meta.LaunchArgs
+		}
+		if meta.WorkDir != "" {
+			workDir = meta.WorkDir
 		}
 	}
 
@@ -609,6 +633,8 @@ func (m *Manager) StartAsync(ctx context.Context, req ApplyRequest) (*JobStatus,
 		ServerPID:            serverPID,
 		ServerBootID:         serverBootID,
 		ServerArgs:           serverArgs,
+		ServerLaunchArgs:     launchArgs,
+		ServerWorkDir:        workDir,
 		ReadyzURL:            readyzURL,
 		ActorID:              req.ActorID,
 		ActorEmail:           req.ActorEmail,
@@ -727,15 +753,25 @@ func (m *Manager) StartRollbackAsync(_ context.Context, req RollbackRequest) (*J
 	serverPID := m.cfg.ServerPID
 	serverBootID := m.cfg.ServerBootID
 	serverArgs := m.cfg.ServerArgs
+	launchArgs := m.cfg.ServerLaunchArgs
+	workDir := m.cfg.ServerWorkDir
 	readyzURL := m.cfg.ReadyzURL
-	if meta, ok := ReadServerMeta(m.cfg.DataDir); ok && processAlive(meta.PID) {
-		serverPID = meta.PID
-		serverBootID = meta.BootID
-		if len(meta.Args) > 0 {
-			serverArgs = meta.Args
+	if meta, ok := ReadServerMeta(m.cfg.DataDir); ok {
+		if processAlive(meta.PID) {
+			serverPID = meta.PID
+			serverBootID = meta.BootID
+			if len(meta.Args) > 0 {
+				serverArgs = meta.Args
+			}
+			if meta.ReadyzURL != "" {
+				readyzURL = meta.ReadyzURL
+			}
 		}
-		if meta.ReadyzURL != "" {
-			readyzURL = meta.ReadyzURL
+		if len(meta.LaunchArgs) > 0 {
+			launchArgs = meta.LaunchArgs
+		}
+		if meta.WorkDir != "" {
+			workDir = meta.WorkDir
 		}
 	}
 
@@ -755,6 +791,8 @@ func (m *Manager) StartRollbackAsync(_ context.Context, req RollbackRequest) (*J
 		ServerPID:        serverPID,
 		ServerBootID:     serverBootID,
 		ServerArgs:       serverArgs,
+		ServerLaunchArgs: launchArgs,
+		ServerWorkDir:    workDir,
 		ReadyzURL:        readyzURL,
 		ActorID:          req.ActorID,
 		ActorEmail:       req.ActorEmail,
@@ -855,6 +893,8 @@ func ManagerFromJobSpec(spec JobSpec, jobFilePath string) *Manager {
 		ServerPID:               spec.ServerPID,
 		ServerBootID:            spec.ServerBootID,
 		ServerArgs:              spec.ServerArgs,
+		ServerLaunchArgs:        spec.ServerLaunchArgs,
+		ServerWorkDir:           spec.ServerWorkDir,
 		HelperBinaryPath:        spec.HelperBinaryPath,
 		JobFilePath:             jobFilePath,
 	})
@@ -1287,7 +1327,11 @@ func (m *Manager) Apply(ctx context.Context, req ApplyRequest) (*JobStatus, erro
 	if hs.Reason != "" {
 		failReason = "健康检查失败：" + hs.Reason
 	} else if hcErr != nil {
-		failReason = "健康检查失败：" + hcErr.Error()
+		if strings.Contains(hcErr.Error(), "connection refused") {
+			failReason = "健康检查失败：服务未响应（连接被拒绝）"
+		} else {
+			failReason = "健康检查失败：服务未响应或请求超时"
+		}
 	}
 	m.setStep(status, "healthcheck", "failed", failReason)
 	m.appendLog(status, "error", "healthcheck", failReason+"，正在自动回滚至 "+status.FromVersion)
@@ -1781,19 +1825,56 @@ func (m *Manager) restartService(ctx context.Context, binPath string, isRollback
 		}
 	}
 
-	// Standalone fallback: launch the binary directly detached with original args.
-	args := m.cfg.ServerArgs
-	if len(args) == 0 {
-		args = []string{"serve", "--data", m.cfg.DataDir, "--key-file", m.cfg.KeyFile}
-	}
+	// Standalone fallback: launch the binary directly detached. Prefer the explicit
+	// non-sensitive launch arguments recorded at service startup so env-only settings
+	// (data dir, key file, listen address, origin, TLS) are preserved even when the
+	// helper or CLI process has a different environment.
+	args, workDir := m.fallbackLaunchParams()
 	cmd := exec.Command(binPath, args...)
 	cmd.Env = os.Environ()
+	if workDir != "" {
+		if st, err := os.Stat(workDir); err == nil && st.IsDir() {
+			cmd.Dir = workDir
+		}
+	}
 	detachCmd(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	_ = cmd.Process.Release()
 	return nil
+}
+
+func (m *Manager) fallbackLaunchParams() (args []string, workDir string) {
+	if meta, ok := ReadServerMeta(m.cfg.DataDir); ok {
+		if meta.ReadyzURL != "" {
+			m.cfg.ReadyzURL = meta.ReadyzURL
+		}
+		if len(meta.LaunchArgs) > 0 {
+			return append([]string(nil), meta.LaunchArgs...), meta.WorkDir
+		}
+	}
+	if len(m.cfg.ServerLaunchArgs) > 0 {
+		return append([]string(nil), m.cfg.ServerLaunchArgs...), m.cfg.ServerWorkDir
+	}
+
+	absOrClean := func(p string) string {
+		if abs, err := filepath.Abs(p); err == nil {
+			return abs
+		}
+		return p
+	}
+	dataDir := absOrClean(m.cfg.DataDir)
+	keyFile := absOrClean(m.cfg.KeyFile)
+	if base := m.cfg.ServerArgs; len(base) > 0 {
+		args = append([]string(nil), base...)
+		if args[0] != "serve" {
+			args = append([]string{"serve"}, args...)
+		}
+		args = append(args, "--data", dataDir, "--key-file", keyFile)
+		return args, m.cfg.ServerWorkDir
+	}
+	return []string{"serve", "--data", dataDir, "--key-file", keyFile}, m.cfg.ServerWorkDir
 }
 
 func waitExit(pid int, timeout time.Duration) {

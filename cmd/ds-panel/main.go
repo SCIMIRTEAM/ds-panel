@@ -183,17 +183,27 @@ func runServe(ctx context.Context, store install.Store, initialBin, mode, listen
 		}
 	}()
 
+	workDir, _ := os.Getwd()
+	launchArgs := buildServeLaunchArgs(store, listenAddr{listen, httpListen, httpsListen}, tlsLaunchOpts{
+		Mode: mode, Origin: origin, Proxy: proxy, Email: acmeEmail,
+		Staging: acmeStaging, Directory: acmeDirectory, PublicIP: publicIP,
+	})
+
 	recordServerMeta := func(readyzURL string) *upgrade.Manager {
 		upgCfg := upgrade.ConfigFromEnv(store, readyzURL, os.Args[1:])
 		if initialBin != "" {
 			upgCfg.BinaryPath = initialBin
 		}
+		upgCfg.ServerLaunchArgs = launchArgs
+		upgCfg.ServerWorkDir = workDir
 		mgr := upgrade.NewManager(upgCfg)
 		if store.Installed() {
 			_ = upgrade.WriteServerMeta(store.Data, upgrade.ServerMeta{
 				PID:        os.Getpid(),
 				BinaryPath: upgCfg.BinaryPath,
 				Args:       os.Args[1:],
+				LaunchArgs: launchArgs,
+				WorkDir:    workDir,
 				ReadyzURL:  readyzURL,
 				DeployMode: mgr.DetectDeployMode(),
 			})
@@ -296,6 +306,62 @@ func runServe(ctx context.Context, store install.Store, initialBin, mode, listen
 		upgrade.RemoveServerMeta(store.Data, os.Getpid())
 	}
 	return err
+}
+
+type listenAddr struct {
+	Listen      string
+	HTTPListen  string
+	HTTPSListen string
+}
+
+type tlsLaunchOpts struct {
+	Mode      string
+	Origin    string
+	Proxy     string
+	Email     string
+	Staging   bool
+	Directory string
+	PublicIP  string
+}
+
+// buildServeLaunchArgs builds explicit, non-sensitive serve arguments so a helper
+// process can relaunch the service even when its configuration came from env vars
+// and the helper has a different environment. Database credentials are never included.
+func buildServeLaunchArgs(store install.Store, ln listenAddr, tlsOpts tlsLaunchOpts) []string {
+	absOrClean := func(p string) string {
+		if abs, err := filepath.Abs(p); err == nil {
+			return abs
+		}
+		return p
+	}
+	args := []string{
+		"serve",
+		"--data", absOrClean(store.Data),
+		"--key-file", absOrClean(store.KeyFile),
+		"--listen", ln.Listen,
+		"--tls-mode", tlsOpts.Mode,
+		"--http-listen", ln.HTTPListen,
+		"--https-listen", ln.HTTPSListen,
+	}
+	if tlsOpts.Origin != "" {
+		args = append(args, "--origin", tlsOpts.Origin)
+	}
+	if tlsOpts.Proxy != "" {
+		args = append(args, "--trusted-proxy", tlsOpts.Proxy)
+	}
+	if tlsOpts.Email != "" {
+		args = append(args, "--acme-email", tlsOpts.Email)
+	}
+	if tlsOpts.Staging {
+		args = append(args, "--acme-staging")
+	}
+	if tlsOpts.Directory != "" {
+		args = append(args, "--acme-directory", tlsOpts.Directory)
+	}
+	if tlsOpts.PublicIP != "" {
+		args = append(args, "--public-ip", tlsOpts.PublicIP)
+	}
+	return args
 }
 
 func isPermissionError(err error) bool {

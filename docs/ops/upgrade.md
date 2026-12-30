@@ -100,7 +100,7 @@ openssl genpkey -algorithm ED25519 | openssl pkcs8 -topk8 -inform PEM -outform D
 
 - **Docker**：容器根文件系统只读且版本由镜像决定，后台检测到 `/.dockerenv`（或 `DS_DEPLOY_MODE=docker`）时禁止容器内替换二进制，并显示 `docker compose stop app`、`docker compose pull`（或 `build`）、迁移与 `up -d` 指引。升级 Docker 站点请先备份再按上文「Docker Compose」流程操作。
 - **程序目录不可写**：禁止在线替换并给出 SSH 手动升级指引。
-- **systemd / 普通进程**：服务启动时记录运行元数据到数据目录 `upgrade/server.json`（PID、二进制路径、启动参数、`/readyz` 地址、随机 BootID）。升级由复制到数据目录的独立辅助进程（`ds-panel upgrade --apply --job-file ...`）执行，替换通过同目录临时文件 + `rename` 原子完成，旧二进制保留为 `<二进制路径>.prev`。重启通过向服务进程发送 `SIGUSR2` 触发优雅关闭监听器后原地 `exec` 新二进制（保持 PID 不变，兼容 systemd 监督），失败时再按 `Restart=` 等待、`systemctl restart` 或直接拉起兜底。
+- **systemd / 普通进程**：服务启动时记录运行元数据到数据目录 `upgrade/server.json`（0600，含 PID、二进制路径、启动参数、用于兜底拉起的非敏感显式启动参数 `launchArgs` 与工作目录、`/readyz` 地址、随机 BootID；`launchArgs` 含数据目录与根密钥文件的绝对路径、监听地址、origin、TLS 模式与监听等，不记录任何口令或密钥内容）。升级由复制到数据目录的独立辅助进程（`ds-panel upgrade --apply --job-file ...`）执行，替换通过同目录临时文件 + `rename` 原子完成，旧二进制保留为 `<二进制路径>.prev`。重启通过向服务进程发送 `SIGUSR2` 触发优雅关闭监听器后原地 `exec` 新二进制（保持 PID 不变，兼容 systemd 监督），失败时再按 `Restart=` 等待、`systemctl restart` 或直接拉起兜底（兜底拉起使用 `launchArgs` 显式传入 `--data` / `--key-file` / `--listen` / `--origin` / TLS 参数，因此服务仅通过环境变量配置时也能在自动回滚、手动回滚后正确恢复）。
 - **数据库迁移凭据**：`ds-panel migrate` 要求独立的 `DS_DB_USER` / `DS_DB_PASSWORD_FILE` 且迁移账号不能等于运行账号。配置了独立迁移凭据时，辅助进程用新二进制执行 `migrate`（凭据仅通过环境变量/文件路径传递，不写入日志、状态文件或前端响应）；未配置时跳过迁移。若新版本需要更高 schema，重启后服务按现有机制进入维护模式，`/readyz` 返回 `migration_required`，升级结果标记为「待执行迁移」并给出在主机执行 `ds-panel migrate` 的命令；完成迁移后服务自动恢复正常。
 
 ### 回滚与备份恢复

@@ -63,21 +63,21 @@ type CachedRelease struct {
 }
 
 type ReleaseInfo struct {
-	Tag         string      `json:"tag"`
-	Version     string      `json:"version"`
-	Name        string      `json:"name"`
-	Body        string      `json:"body"`
-	Blocks      []NoteBlock `json:"blocks,omitempty"`
-	Prerelease  bool        `json:"prerelease"`
-	PublishedAt time.Time   `json:"publishedAt"`
-	HTMLURL     string      `json:"htmlUrl,omitempty"`
-	HasAsset    bool        `json:"hasAsset"`
-	AssetName   string      `json:"assetName,omitempty"`
-	AssetSize   int64       `json:"assetSize,omitempty"`
-	HasChecksums bool       `json:"hasChecksums"`
-	HasSignature bool       `json:"hasSignature"`
-	IsCurrent   bool        `json:"isCurrent"`
-	IsDowngrade bool        `json:"isDowngrade"`
+	Tag          string      `json:"tag"`
+	Version      string      `json:"version"`
+	Name         string      `json:"name"`
+	Body         string      `json:"body"`
+	Blocks       []NoteBlock `json:"blocks,omitempty"`
+	Prerelease   bool        `json:"prerelease"`
+	PublishedAt  time.Time   `json:"publishedAt"`
+	HTMLURL      string      `json:"htmlUrl,omitempty"`
+	HasAsset     bool        `json:"hasAsset"`
+	AssetName    string      `json:"assetName,omitempty"`
+	AssetSize    int64       `json:"assetSize,omitempty"`
+	HasChecksums bool        `json:"hasChecksums"`
+	HasSignature bool        `json:"hasSignature"`
+	IsCurrent    bool        `json:"isCurrent"`
+	IsDowngrade  bool        `json:"isDowngrade"`
 }
 
 type Cache struct {
@@ -162,10 +162,14 @@ type RollbackInfo struct {
 }
 
 type ServerMeta struct {
-	PID        int       `json:"pid"`
-	BootID     string    `json:"bootId"`
-	BinaryPath string    `json:"binaryPath"`
-	Args       []string  `json:"args"`
+	PID        int      `json:"pid"`
+	BootID     string   `json:"bootId"`
+	BinaryPath string   `json:"binaryPath"`
+	Args       []string `json:"args"`
+	// LaunchArgs holds non-sensitive explicit CLI arguments (serve --data ... --listen ...)
+	// used to relaunch the service when env-only configuration is unavailable to the helper.
+	LaunchArgs []string  `json:"launchArgs,omitempty"`
+	WorkDir    string    `json:"workDir,omitempty"`
 	ReadyzURL  string    `json:"readyzUrl"`
 	DeployMode string    `json:"deployMode"`
 	StartedAt  time.Time `json:"startedAt"`
@@ -190,6 +194,8 @@ type JobSpec struct {
 	ServerPID            int      `json:"serverPid,omitempty"`
 	ServerBootID         string   `json:"serverBootId,omitempty"`
 	ServerArgs           []string `json:"serverArgs,omitempty"`
+	ServerLaunchArgs     []string `json:"serverLaunchArgs,omitempty"`
+	ServerWorkDir        string   `json:"serverWorkDir,omitempty"`
 	ReadyzURL            string   `json:"readyzUrl,omitempty"`
 	ActorID              string   `json:"actorId,omitempty"`
 	ActorEmail           string   `json:"actorEmail,omitempty"`
@@ -369,12 +375,18 @@ func writePrivateAtomic(path string, data []byte) error {
 	return nil
 }
 
-func (m *Manager) settingsPath() string { return filepath.Join(upgradeDir(m.cfg.DataDir), "settings.json") }
-func (m *Manager) cachePath() string    { return filepath.Join(upgradeDir(m.cfg.DataDir), "cache.json") }
-func (m *Manager) statusPath() string   { return filepath.Join(upgradeDir(m.cfg.DataDir), "status.json") }
-func (m *Manager) historyPath() string  { return filepath.Join(upgradeDir(m.cfg.DataDir), "history.json") }
-func (m *Manager) rollbackPath() string { return filepath.Join(upgradeDir(m.cfg.DataDir), "rollback.json") }
-func (m *Manager) lockPath() string     { return filepath.Join(upgradeDir(m.cfg.DataDir), "upgrade.lock") }
+func (m *Manager) settingsPath() string {
+	return filepath.Join(upgradeDir(m.cfg.DataDir), "settings.json")
+}
+func (m *Manager) cachePath() string  { return filepath.Join(upgradeDir(m.cfg.DataDir), "cache.json") }
+func (m *Manager) statusPath() string { return filepath.Join(upgradeDir(m.cfg.DataDir), "status.json") }
+func (m *Manager) historyPath() string {
+	return filepath.Join(upgradeDir(m.cfg.DataDir), "history.json")
+}
+func (m *Manager) rollbackPath() string {
+	return filepath.Join(upgradeDir(m.cfg.DataDir), "rollback.json")
+}
+func (m *Manager) lockPath() string { return filepath.Join(upgradeDir(m.cfg.DataDir), "upgrade.lock") }
 func (m *Manager) startLockPath() string {
 	return filepath.Join(upgradeDir(m.cfg.DataDir), "start.lock")
 }
