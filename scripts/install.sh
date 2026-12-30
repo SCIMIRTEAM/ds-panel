@@ -1177,13 +1177,15 @@ is_gnu_wget() {
 
 install_base_deps() {
   step "检查并安装基础依赖"
-  local need_curl="false" need_tar="false" need_openssl="false"
+  local need_curl="false" need_tar="false" need_openssl="false" need_find="false"
   # BusyBox wget 缺少部分参数支持，仅在已有 curl 或 GNU wget 时跳过安装 curl
   if ! command -v curl >/dev/null 2>&1 && ! is_gnu_wget; then
     need_curl="true"
   fi
   command -v tar >/dev/null 2>&1 || need_tar="true"
   command -v openssl >/dev/null 2>&1 || need_openssl="true"
+  # 最小化镜像（如 rockylinux:8）可能不含 findutils，而源码包/二进制查找依赖 find
+  command -v find >/dev/null 2>&1 || need_find="true"
 
   case "$PKG_MGR" in
     apt)
@@ -1192,6 +1194,7 @@ install_base_deps() {
       [ "$need_curl" = "true" ] && pkgs="$pkgs curl"
       [ "$need_tar" = "true" ] && pkgs="$pkgs tar"
       [ "$need_openssl" = "true" ] && pkgs="$pkgs openssl"
+      [ "$need_find" = "true" ] && pkgs="$pkgs findutils"
       if [ -n "$pkgs" ]; then
         apt_update_once
         # shellcheck disable=SC2086
@@ -1205,6 +1208,7 @@ install_base_deps() {
       [ "$need_curl" = "true" ] && pkgs="$pkgs curl"
       [ "$need_tar" = "true" ] && pkgs="$pkgs tar"
       [ "$need_openssl" = "true" ] && pkgs="$pkgs openssl"
+      [ "$need_find" = "true" ] && pkgs="$pkgs findutils"
       command -v useradd >/dev/null 2>&1 || pkgs="$pkgs shadow-utils"
       if [ -n "$pkgs" ]; then
         # shellcheck disable=SC2086
@@ -1217,6 +1221,7 @@ install_base_deps() {
       [ "$need_curl" = "true" ] && pkgs="$pkgs curl"
       [ "$need_tar" = "true" ] && pkgs="$pkgs tar"
       [ "$need_openssl" = "true" ] && pkgs="$pkgs openssl"
+      [ "$need_find" = "true" ] && pkgs="$pkgs findutils"
       command -v useradd >/dev/null 2>&1 || pkgs="$pkgs shadow"
       if [ -n "$pkgs" ]; then
         run_root zypper --non-interactive --quiet --gpg-auto-import-keys refresh || true
@@ -1230,6 +1235,7 @@ install_base_deps() {
       [ "$need_curl" = "true" ] && pkgs="$pkgs curl"
       [ "$need_tar" = "true" ] && pkgs="$pkgs tar"
       [ "$need_openssl" = "true" ] && pkgs="$pkgs openssl"
+      [ "$need_find" = "true" ] && pkgs="$pkgs findutils"
       if [ -n "$pkgs" ]; then
         # shellcheck disable=SC2086
         run_root pacman -Sy --noconfirm --needed $pkgs
@@ -1241,6 +1247,7 @@ install_base_deps() {
       [ "$need_curl" = "true" ] && pkgs="$pkgs curl"
       [ "$need_tar" = "true" ] && pkgs="$pkgs tar"
       [ "$need_openssl" = "true" ] && pkgs="$pkgs openssl"
+      [ "$need_find" = "true" ] && pkgs="$pkgs findutils"
       command -v su-exec >/dev/null 2>&1 || pkgs="$pkgs su-exec"
       if [ -n "$pkgs" ]; then
         # shellcheck disable=SC2086
@@ -2473,13 +2480,26 @@ ensure_node_toolchain() {
     log "Alpine/musl 优先通过发行版软件源安装 nodejs 与 npm（官方 glibc Node 二进制在 musl 上无法直接运行）。"
     if run_root apk add --no-cache nodejs npm; then
       if find_usable_node; then
-        log "Alpine 软件源 Node.js 可用：$(node -v)。"
+        log "Alpine 软件源 Node.js 可用：$("${NODE_BIN_DIR}/node" -v)。"
         return 0
       fi
       warn "Alpine 软件源的 Node.js 版本不满足前端构建要求，尝试 musl 专用构建包。"
+    else
+      run_root apk add --no-cache libstdc++ libgcc >/dev/null 2>&1 || true
     fi
 
-    local musl_base="https://unofficial-builds.nodejs.org/download/release/latest-v24.x"
+    # unofficial-builds 只提供具体版本目录（无 latest-v24.x 别名），通过 index.tab 解析最新 v24 musl 构建
+    local musl_index="${TMP_DIR}/node-musl-index.tab"
+    local musl_ver musl_base
+    http_download "https://unofficial-builds.nodejs.org/download/release/index.tab" "$musl_index" \
+      || die "获取 musl Node.js 版本索引失败：https://unofficial-builds.nodejs.org/download/release/index.tab"
+    musl_ver="$(awk -F'\t' -v arch="$node_arch" '
+      $1 ~ /^v24\.[0-9]+\.[0-9]+$/ && index("," $3 ",", ",linux-" arch "-musl,") > 0 { print $1; exit }
+    ' "$musl_index")"
+    [ -n "$musl_ver" ] || die "未在 musl Node.js 索引中找到 linux-${node_arch}-musl 的 Node 24 构建。"
+
+    musl_base="https://unofficial-builds.nodejs.org/download/release/${musl_ver}"
+    step "下载独立 musl Node.js 工具链 ${musl_ver}（linux/${node_arch}-musl）"
     local sums_file="${TMP_DIR}/node-musl-shasums.txt"
     http_download "${musl_base}/SHASUMS256.txt" "$sums_file" \
       || die "获取 musl Node.js 校验清单失败：${musl_base}/SHASUMS256.txt"
@@ -2499,6 +2519,7 @@ ensure_node_toolchain() {
       rm -f "$tarball"
       die "musl Node.js SHA256 校验失败，已删除安装包并中止。"
     fi
+    ok "musl Node.js 工具链 SHA256 校验通过。"
     extract_toolchain_archive "$tarball" "${TOOLCHAIN_DIR}/node" "1" \
       || die "解压 musl Node.js 工具链失败。"
     rm -f "$tarball"
@@ -2535,8 +2556,7 @@ ensure_node_toolchain() {
 }
 
 has_frontend_dist() {
-  [ -f "$1/web/dist/index.html" ] || return 1
-  [ -n "$(find "$1/web/dist" -type f 2>/dev/null | head -n 1)" ]
+  [ -f "$1/web/dist/index.html" ]
 }
 
 acquire_binary_from_source() {
