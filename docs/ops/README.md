@@ -1,33 +1,33 @@
-# Operations
+# 运维
 
-- [Upgrades](upgrade.md)
-- [Backup and restore](backup-restore.md)
-- [Installation and configuration](../../deploy/README.md)
+- [升级](upgrade.md)
+- [备份与恢复](backup-restore.md)
+- [安装与配置](../../deploy/README.md)
 
-## Commands
+## 命令
 
-| Command | Description |
+| 命令 | 说明 |
 | --- | --- |
-| `ds-panel serve` | Start the server and background workers (default command) |
-| `ds-panel init` | Initialize a new data directory and print a one-time installation code |
-| `ds-panel reissue-code` | Issue a new installation code before installation completes |
-| `ds-panel recover` | Recover an interrupted initial installation |
-| `ds-panel migrate` | Apply pending database migrations |
-| `ds-panel health` | Check local `/healthz` |
-| `ds-panel backup` | Create an encrypted backup |
-| `ds-panel restore` | Restore a backup into an isolated environment |
+| `ds-panel serve` | 启动服务和后台任务（默认命令） |
+| `ds-panel init` | 初始化新的数据目录，输出一次性安装码 |
+| `ds-panel reissue-code` | 在安装完成前重新签发安装码 |
+| `ds-panel recover` | 恢复中断的首次安装 |
+| `ds-panel migrate` | 执行尚未应用的数据库迁移 |
+| `ds-panel health` | 检查本机 `/healthz` |
+| `ds-panel backup` | 创建加密备份 |
+| `ds-panel restore` | 将备份恢复到隔离环境 |
 
-Run maintenance commands as the service user with the same data and key paths as the server. See [Server configuration](../../deploy/README.md#server-configuration) for flags.
+以服务用户运行维护命令，并使用与服务相同的数据和密钥路径。参数见[服务配置](../../deploy/README.md#服务配置)。
 
-Daily operation consists of checking readiness, backup age, queues and payment discrepancies. Back up regularly and always before an upgrade.
+日常检查包括服务就绪状态、备份时间、任务队列和款项差异。请定期备份，并在每次升级前备份。
 
-## Monitoring
+## 监控
 
-| Endpoint | Description |
+| 接口 | 说明 |
 | --- | --- |
-| `GET /healthz` | Liveness only |
-| `GET /readyz` | Returns 200 when the site is installed, the database is available and the site is not paused after restore; otherwise 503 |
-| `GET /metrics` | Prometheus metrics |
+| `GET /healthz` | 仅检查进程是否存活 |
+| `GET /readyz` | 站点已安装、数据库可用且未处于恢复后的暂停状态时返回 200，否则返回 503 |
+| `GET /metrics` | Prometheus 指标 |
 
 ```sh
 ./bin/ds-panel health --listen 127.0.0.1:8080
@@ -38,38 +38,38 @@ docker compose ps
 docker compose exec app ds-panel health
 ```
 
-A 503 from `/readyz` reports one of these reasons:
+`/readyz` 返回 503 时会给出以下原因之一：
 
-| Reason | Action |
+| 原因 | 处理方式 |
 | --- | --- |
-| `not_installed` | Complete the installation wizard |
-| `database_unavailable` | Check the database and installation state |
-| `restore_paused` | Finish [restoring the backup](backup-restore.md#resume-the-restored-site) |
+| `not_installed` | 完成安装向导 |
+| `database_unavailable` | 检查数据库和安装状态 |
+| `restore_paused` | 完成[恢复后的步骤](backup-restore.md#恢复站点运行) |
 
-Scrape `/metrics` with `Authorization: Bearer <token>`, where the token is the server's `METRICS_TOKEN`, or with a session that has `users.manage` or `owner.manage`. The default Compose file does not pass `METRICS_TOKEN`; add it to the `app` service environment if needed.
+采集 `/metrics` 时使用 `Authorization: Bearer <token>`，令牌为服务端的 `METRICS_TOKEN`；也可以使用具有 `users.manage` 或 `owner.manage` 权限的登录会话。默认 Compose 文件不传递 `METRICS_TOKEN`，需要时将其添加到 `app` 服务的环境变量中。
 
-Main metrics:
+主要指标：
 
-| Metric | Meaning |
+| 指标 | 含义 |
 | --- | --- |
-| `ds_panel_ready`, `ds_panel_db_up`, `ds_panel_restore_paused` | Service and database state |
-| `ds_panel_outbox_backlog_count` | Queued or running background jobs |
-| `ds_panel_upstream_pending_operations_count` | Pending upstream operations |
-| `ds_panel_payment_suspense_count` | Payments awaiting reconciliation |
-| `ds_panel_ledger_frozen` | Ledger frozen after a reconciliation mismatch |
-| `ds_panel_last_backup_age_seconds` | Seconds since the last recorded backup |
+| `ds_panel_ready`、`ds_panel_db_up`、`ds_panel_restore_paused` | 服务和数据库状态 |
+| `ds_panel_outbox_backlog_count` | 排队或运行中的后台任务 |
+| `ds_panel_upstream_pending_operations_count` | 待完成的上游操作 |
+| `ds_panel_payment_suspense_count` | 待核对的款项 |
+| `ds_panel_ledger_frozen` | 账本因对账差异而冻结 |
+| `ds_panel_last_backup_age_seconds` | 距最近一次记录的备份的秒数 |
 
-See [internal/monitor/monitor.go](../../internal/monitor/monitor.go) for the full list. The admin overview at `/admin/overview` also shows pending orders, unresolved upstream operations and support tickets.
+完整列表见 [internal/monitor/monitor.go](../../internal/monitor/monitor.go)。管理后台 `/admin/overview` 还会显示待处理订单、未决上游操作和工单。
 
-Do not log request bodies, authorization headers, installation codes or sensitive URLs, including on reverse proxies.
+不要记录请求体、认证请求头、安装码或敏感 URL，反向代理也一样。
 
-## Troubleshooting
+## 故障排查
 
-Back up before making changes to an existing site. Do not delete installation markers, volumes or root keys to fix an error.
+修改已有站点前先备份。不要通过删除安装标记、数据卷或根密钥来修复错误。
 
-### Installation code expired or lost
+### 安装码过期或丢失
 
-Installation codes and installation sessions expire after 15 minutes. Reissue the code and reload the wizard:
+安装码和安装会话在 15 分钟后过期。重新签发安装码并刷新向导：
 
 ```sh
 # Native
@@ -79,11 +79,11 @@ Installation codes and installation sessions expire after 15 minutes. Reissue th
 docker compose run --rm --no-deps setup reissue-code
 ```
 
-Before `init`, the root page shows a component demo and `/install` does not accept codes. After installation, the installer is permanently disabled.
+执行 `init` 之前，根页面显示组件演示，`/install` 不接受安装码。安装完成后，安装程序会永久关闭。
 
-### Interrupted installation
+### 安装中断
 
-`recover` needs access to the database. Use the same user and paths as the original installation.
+`recover` 需要连接数据库。使用与原安装相同的用户和路径。
 
 ```sh
 ./bin/ds-panel recover
@@ -92,46 +92,46 @@ Before `init`, the root page shows a component demo and `/install` does not acce
 docker compose exec app ds-panel recover
 ```
 
-### Database connection fails
+### 无法连接数据库
 
-- Check that the database address is an IP and port, and that the database name, roles and schema match the authorized target.
-- Check PostgreSQL version (15+), UTF-8 encoding and connection limits.
-- Check implicit permissions granted to `PUBLIC`. The runtime role must not have `CREATE` or `TEMP` privileges.
-- For non-loopback databases, check the TLS certificate and CA.
-- For Compose, check `docker compose ps` and `DS_PG_PORT`. Initial installation requires the `install.yml` overlay.
+- 检查数据库地址是否为 IP 和端口，以及数据库名、角色和 schema 是否与授权目标一致。
+- 检查 PostgreSQL 版本（15+）、UTF-8 编码和连接数限制。
+- 检查隐式授予 `PUBLIC` 的权限。运行账号不能有 `CREATE` 或 `TEMP` 权限。
+- 非回环数据库需检查 TLS 证书和 CA。
+- 使用 Compose 时，检查 `docker compose ps` 和 `DS_PG_PORT`。首次安装需要 `install.yml` 覆盖文件。
 
-Installation errors do not expose database error details; check the PostgreSQL logs.
+安装错误不会显示数据库错误详情，请查看 PostgreSQL 日志。
 
-### Data directory is read-only or disk is full
+### 数据目录只读或磁盘已满
 
-Restore write access to the data directory, including `state/`. In Compose, the application root filesystem is read-only, `data` must be writable, and `keys` is read-only. Free disk space if less than 64 MiB remains.
+恢复数据目录（包括 `state/`）的写权限。在 Compose 中，应用根文件系统只读，`data` 必须可写，`keys` 为只读。剩余空间低于 64 MiB 时请释放磁盘空间。
 
-### Port in use
+### 端口被占用
 
-Find the listening process with `ss -ltn`. To use different ports, set `DS_LISTEN` and `DS_PG_PORT` in `deploy/.env`, or change `--listen` for a native server. If DS-Panel is already installed, start the existing site instead of reinstalling it.
+使用 `ss -ltn` 查看监听端口。如需更换端口，在 `deploy/.env` 中设置 `DS_LISTEN` 和 `DS_PG_PORT`；原生部署可修改 `--listen`。如果 DS-Panel 已经安装，请启动已有站点，不要重新安装。
 
-### Image build fails
+### 镜像构建失败
 
-Check Docker Engine, Compose v2, available disk space and access to package registries. `deploy/Dockerfile` builds from the repository root. To reuse an existing image, run `bash scripts/install.sh --skip-build`.
+检查 Docker Engine、Compose v2、磁盘空间和软件包仓库的连接情况。`deploy/Dockerfile` 以仓库根目录为构建上下文。如需复用已有镜像，运行 `bash scripts/install.sh --skip-build`。
 
-### Windows error 1053
+### Windows 错误 1053
 
-Stop and disable the existing service, then register the same executable with the same data paths using scheduled-task mode:
+停止并禁用现有服务，然后使用计划任务模式，以相同的数据路径注册同一个程序：
 
 ```powershell
 .\scripts\install.ps1 -ServiceMode Task -Source .\ds-panel.exe
 ```
 
-Also check the data and key directory ACLs and the machine-level database environment variables.
+同时检查数据目录和密钥目录的 ACL，以及机器级数据库环境变量。
 
-### Diagnostic codes
+### 诊断编号
 
-| Code | Action |
+| 编号 | 处理方式 |
 | --- | --- |
-| `DS-I301` | Check the root key, file permissions, canonical site URL, database connection and installation markers |
-| `DS-I302` | An installation is pending; run `ds-panel recover` |
-| `DS-I303` | The installation transaction rolled back; run `ds-panel reissue-code` |
-| `DS-I304` | The installation completed; no reinstallation is needed |
-| `DS-I305` | The target contains unknown data; authorize a separate empty database and reissue the code |
+| `DS-I301` | 检查根密钥、文件权限、规范站点地址、数据库连接和安装标记 |
+| `DS-I302` | 存在未完成的安装；运行 `ds-panel recover` |
+| `DS-I303` | 安装事务已回滚；运行 `ds-panel reissue-code` |
+| `DS-I304` | 安装已完成；无需重新安装 |
+| `DS-I305` | 目标数据库含有来源不明的数据；授权另一个空数据库并重新签发安装码 |
 
-If installation markers do not match, [restore a consistent backup](backup-restore.md).
+如果安装标记不匹配，请[恢复一致的备份](backup-restore.md)。

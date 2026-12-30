@@ -1,19 +1,19 @@
-# Upstream providers and payments
+# 上游与支付
 
-DS-Panel separates payment settlement from service provisioning. The core writes ledger entries and manages orders; adapters only communicate with external providers.
+DS-Panel 将支付结算与服务开通分开处理。核心负责写入账本和管理订单；适配器只与外部提供方通信。
 
-Upstream adapters and payment providers are compiled into the server. To connect a provider without changing the server, implement the [generic REST protocol](#generic-rest). WASM plugins are described in [Plugins and themes](PLUGINS.md).
+上游适配器和支付提供方会编译进服务端。如果不想修改服务端，可以让提供方实现[通用 REST 协议](#通用-rest)。WASM 插件见[插件与主题](PLUGINS.md)。
 
-## Upstream adapters
+## 上游适配器
 
-| Adapter | Use |
+| 适配器 | 用途 |
 | --- | --- |
-| `generic-rest` | Provisions services through the generic REST protocol |
-| `mock` | Simulates provisioning on `demo` sites; production sites reject it |
+| `generic-rest` | 通过通用 REST 协议开通服务 |
+| `mock` | 在 `demo` 站点模拟开通；正式站点会拒绝使用 |
 
-The mock adapter stores its state in PostgreSQL. At `/admin/upstreams`, you can switch it between `immediate`, `delayed`, `quota_exceeded`, `disconnect` and `out_of_order`.
+模拟适配器将状态保存在 PostgreSQL 中。在 `/admin/upstreams` 可以切换为 `immediate`、`delayed`、`quota_exceeded`、`disconnect` 或 `out_of_order`。
 
-A custom adapter implements `upstream.Adapter` in [internal/upstream/contract.go](../internal/upstream/contract.go):
+自定义适配器需要实现 [internal/upstream/contract.go](../internal/upstream/contract.go) 中的 `upstream.Adapter`：
 
 ```go
 type Adapter interface {
@@ -29,32 +29,32 @@ type Adapter interface {
 }
 ```
 
-Register adapters in `upstreamRegistry` in [internal/http/services.go](../internal/http/services.go). The database currently restricts upstream accounts to `placeholder`, `mock` and `generic-rest` ([008_generic_rest.sql](../db/migrations/008_generic_rest.sql)); a new adapter type needs a migration and support for account configuration in [internal/catalog](../internal/catalog/catalog.go).
+在 [internal/http/services.go](../internal/http/services.go) 的 `upstreamRegistry` 中注册适配器。数据库目前将上游账号限制为 `placeholder`、`mock` 和 `generic-rest`（见 [008_generic_rest.sql](../db/migrations/008_generic_rest.sql)）；新增适配器类型需要编写迁移，并在 [internal/catalog](../internal/catalog/catalog.go) 中增加账号配置支持。
 
-## Generic REST
+## 通用 REST
 
-1. Open `/admin/upstreams`.
-2. Authorize and enable the provider's endpoint.
-3. Create a `generic-rest` account bound to that endpoint, and store its credentials.
-4. Create a product at `/admin/products`, add prices, map the product to the account and publish it.
+1. 打开 `/admin/upstreams`。
+2. 授权并启用提供方的端点。
+3. 创建绑定到该端点的 `generic-rest` 账号，并保存凭据。
+4. 在 `/admin/products` 创建商品，添加价格，将商品映射到该账号后上架。
 
-### Endpoints
+### 接口
 
-Paths are relative to the authorized endpoint's base URL.
+以下路径相对于所授权端点的基础 URL。
 
-| Method | Path | Operation |
+| 方法 | 路径 | 操作 |
 | --- | --- | --- |
-| POST | `/instances` | Provision |
-| POST | `/instances/{id}/renewals` | Renew |
-| POST | `/instances/{id}/suspend` | Suspend |
-| POST | `/instances/{id}/resume` | Resume |
-| POST | `/instances/{id}/termination` | Terminate |
-| GET | `/instances/{id}` | Read instance status |
-| GET | `/operations/{key}` | Look up an operation by its idempotency key |
+| POST | `/instances` | 开通 |
+| POST | `/instances/{id}/renewals` | 续费 |
+| POST | `/instances/{id}/suspend` | 暂停 |
+| POST | `/instances/{id}/resume` | 恢复 |
+| POST | `/instances/{id}/termination` | 终止 |
+| GET | `/instances/{id}` | 读取实例状态 |
+| GET | `/operations/{key}` | 按幂等键查询操作 |
 
-Mutations send `Idempotency-Key`, `X-DS-Operation-Id` and, when greater than zero, `X-DS-Expected-Version`. Retries reuse the original key and payload. The provider must treat repeated requests with the same key as the same operation.
+变更请求会发送 `Idempotency-Key` 和 `X-DS-Operation-Id`；预期版本大于零时还会发送 `X-DS-Expected-Version`。重试会复用原有的键和请求内容。提供方必须将使用相同键的重复请求视为同一次操作。
 
-Provisioning request:
+开通请求：
 
 ```json
 {
@@ -69,23 +69,23 @@ Provisioning request:
 }
 ```
 
-Other request bodies are defined in [internal/upstream/rest/adapter.go](../internal/upstream/rest/adapter.go). Authentication uses either `Authorization: Bearer ...` or a custom header containing the credential.
+其他请求体定义见 [internal/upstream/rest/adapter.go](../internal/upstream/rest/adapter.go)。认证方式为 `Authorization: Bearer ...`，或通过自定义请求头传递凭据。
 
-### Responses
+### 响应
 
-Operation responses and lookups return JSON fields including `outcome` (`succeeded`, `pending`, `rejected` or `unknown`), `remoteId`, `remoteTaskId`, `effectiveAt`, `expiresAt`, `revision` and `errorCode`. Timestamps use RFC 3339.
+操作响应和操作查询返回的 JSON 字段包括 `outcome`（`succeeded`、`pending`、`rejected` 或 `unknown`）、`remoteId`、`remoteTaskId`、`effectiveAt`、`expiresAt`、`revision` 和 `errorCode`。时间戳使用 RFC 3339。
 
-| HTTP status | Interpretation |
+| HTTP 状态 | 含义 |
 | --- | --- |
-| 200, 201 | Reads the returned result. Provisioning requires `remoteId`; renewal requires `expiresAt` later than the previous expiry. Otherwise the result is `unknown`. |
-| 202 | Asynchronous operation; requires `remoteTaskId` |
-| 429 | Rate limited; respects `Retry-After` |
-| 400, 401, 402, 403, 422, 501 | Rejected |
-| Timeout or connection loss | Unknown; the server looks up the operation |
+| 200、201 | 读取返回结果。开通必须包含 `remoteId`；续费的 `expiresAt` 必须晚于原到期时间。否则结果为 `unknown`。 |
+| 202 | 异步操作；必须包含 `remoteTaskId` |
+| 429 | 请求受限；遵守 `Retry-After` |
+| 400、401、402、403、422、501 | 已拒绝 |
+| 超时或连接中断 | 未知；服务端会查询该操作 |
 
-Status responses from `GET /instances/{id}` contain `remoteId`, `status`, `suspendReason`, `expiresAt`, `revision` and `observedAt`.
+`GET /instances/{id}` 返回 `remoteId`、`status`、`suspendReason`、`expiresAt`、`revision` 和 `observedAt`。
 
-### Mapping configuration
+### 映射配置
 
 ```json
 {
@@ -100,36 +100,36 @@ Status responses from `GET /instances/{id}` contain `remoteId`, `status`, `suspe
 }
 ```
 
-| Field | Description |
+| 字段 | 说明 |
 | --- | --- |
-| `timeoutSeconds` | 2–15 seconds, default 8 |
-| `authScheme` | `bearer` (default) or `header` |
-| `authHeader` | Custom header for `header` authentication; default `X-API-Key` |
-| `supportsResume`, `supportsLookup` | Whether the provider supports resuming and operation lookup |
-| `regionMode`, `regionCode` | `mapped` uses option mapping; `fixed` sets `region` to `regionCode` |
-| `allowedOptionFields` | Allowed option names, up to 24 |
-| `cycleMap` | Maps `month`, `quarter` and `year` to provider values |
-| `statusMap` | Maps provider statuses to DS-Panel statuses |
+| `timeoutSeconds` | 2–15 秒，默认 8 |
+| `authScheme` | `bearer`（默认）或 `header` |
+| `authHeader` | `header` 认证使用的自定义请求头；默认 `X-API-Key` |
+| `supportsResume`、`supportsLookup` | 提供方是否支持恢复服务和查询操作 |
+| `regionMode`、`regionCode` | `mapped` 使用选项映射；`fixed` 将 `region` 设为 `regionCode` |
+| `allowedOptionFields` | 允许的选项名称，最多 24 个 |
+| `cycleMap` | 将 `month`、`quarter` 和 `year` 映射为提供方的值 |
+| `statusMap` | 将提供方状态映射为 DS-Panel 状态 |
 
-No scripts or templates are executed. See [internal/upstream/rest/config.go](../internal/upstream/rest/config.go) for defaults and validation.
+配置不会执行脚本或模板。默认值和校验规则见 [internal/upstream/rest/config.go](../internal/upstream/rest/config.go)。
 
-### Network restrictions
+### 网络限制
 
-Only administrator-authorized endpoints can be reached. Production requires HTTPS and blocks loopback, private, link-local and cloud metadata addresses. Demo sites may authorize explicitly marked loopback endpoints.
+只能访问管理员授权的端点。正式环境要求 HTTPS，并阻止回环、私有、链路本地和云元数据地址。演示站点可以授权明确标记的回环端点。
 
-The proxy validates all resolved IP addresses and connects to a validated address. It does not follow redirects. Default limits are 64 KiB per request, 256 KiB per response and 8 concurrent requests per endpoint; see [internal/platform/outbound.go](../internal/platform/outbound.go).
+代理会校验所有解析出的 IP 地址，并连接到其中一个通过校验的地址。代理不跟随重定向。默认限制为请求 64 KiB、响应 256 KiB，每个端点最多 8 个并发请求；见 [internal/platform/outbound.go](../internal/platform/outbound.go)。
 
-## Uncertain operations
+## 结果不确定的操作
 
-The server persists each operation before calling the provider. Only one mutation can be pending for an instance.
+服务端在调用提供方之前会先保存操作记录。每个实例同时只能有一个未完成的变更操作。
 
-If the result is unknown, the server calls `LookupOperation` with backoff of 5 seconds, 30 seconds, 2 minutes and 10 minutes, plus jitter. After 30 minutes, or if lookup is unsupported, the operation requires manual action.
+结果未知时，服务端会调用 `LookupOperation`，等待间隔依次为 5 秒、30 秒、2 分钟和 10 分钟，并加入随机抖动。超过 30 分钟或不支持查询时，需要人工处理。
 
-At `/admin/services`, an administrator can query again, link a verified existing instance, or confirm that the operation did not run and then retry with the original key or request a refund. These actions are audited.
+在 `/admin/services` 中，管理员可以重新查询、关联已核实的现有实例，或在确认操作未执行后使用原键重试、申请退款。这些操作都会记录审计日志。
 
-## Payments
+## 支付
 
-Payment providers implement `payments.Provider` in [internal/payments/contract.go](../internal/payments/contract.go):
+支付提供方需要实现 [internal/payments/contract.go](../internal/payments/contract.go) 中的 `payments.Provider`：
 
 ```go
 type Provider interface {
@@ -142,27 +142,27 @@ type Provider interface {
 }
 ```
 
-Register a provider in `paymentEngine` in [internal/http/payments.go](../internal/http/payments.go), keyed by its plugin ID. The built-in `demo-checkout` provider is available only on demo sites. The site owner configures channels at `/admin/payments`; channel secrets are encrypted with the site root key.
+在 [internal/http/payments.go](../internal/http/payments.go) 的 `paymentEngine` 中，以插件 ID 为键注册支付提供方。内置的 `demo-checkout` 仅在演示站点可用。站点所有者在 `/admin/payments` 配置支付渠道；渠道密钥使用站点根密钥加密。
 
-Balance payments are handled by the core ledger and cannot be replaced by a provider.
+余额支付由核心账本处理，不能由支付提供方替代。
 
-### Callbacks
+### 回调
 
-Providers send JSON to:
+支付提供方向以下地址发送 JSON：
 
 ```text
 POST /api/v1/payments/callback/{channelId}
 ```
 
-The body limit is 64 KiB. This endpoint does not use CSRF tokens and rejects browser session cookies. The checkout page never marks an order as paid; settlement requires a verified callback or a provider query.
+请求体最大 64 KiB。该接口不使用 CSRF 令牌，并拒绝浏览器会话 Cookie。收银页面不会将订单标记为已支付；只有经过验证的回调或向提供方查询的结果才能完成结算。
 
-The forwarded headers include `X-DS-Timestamp` and `X-DS-Signature`. Each provider implements its own `VerifyCallback`. The demo provider signs `<timestamp>.<raw body>` with HMAC-SHA256 and sends `X-DS-Signature: v1=<hex digest>`; `X-DS-Timestamp` is a Unix timestamp that must be within 5 minutes. See [internal/payments/demo.go](../internal/payments/demo.go).
+转发给支付提供方的请求头包括 `X-DS-Timestamp` 和 `X-DS-Signature`。每个支付提供方自行实现 `VerifyCallback`。演示提供方使用 HMAC-SHA256 对 `<timestamp>.<raw body>` 签名，并发送 `X-DS-Signature: v1=<hex digest>`；`X-DS-Timestamp` 是 Unix 时间戳，与当前时间的偏差不能超过 5 分钟。见 [internal/payments/demo.go](../internal/payments/demo.go)。
 
-### Settlement and refunds
+### 结算与退款
 
-- Duplicate callbacks and duplicate provider transactions do not credit or deliver an order twice. Reusing an event ID with a different payload returns 409.
-- Mismatched, late and additional payments do not deliver the order. Received funds in the site currency go to a suspense account.
-- Finance users can query pending payments and refunds at `/admin/payments`.
-- Refunds require the `refund.review` permission, recent reauthentication and an `Idempotency-Key`. Terminal refund states do not change.
+- 重复回调和重复的提供方交易不会重复入账或重复交付。使用相同事件 ID 但内容不同的回调会返回 409。
+- 金额不符、逾期到达或重复支付的款项不会触发交付。收到的站点币种资金记入待核对账户。
+- 财务人员可在 `/admin/payments` 查询待处理的支付和退款。
+- 退款需要 `refund.review` 权限、近期重新验证身份以及 `Idempotency-Key`。退款进入终态后不再改变。
 
-Transactions lock resources in this order: order, payment, accounts (sorted), service instance.
+事务按以下顺序加锁：订单、支付记录、账户（排序后）、服务实例。

@@ -1,22 +1,30 @@
 # DS-Panel
 
-[English](README.md) · [简体中文](README.zh-CN.md)
+中文 | [English](README.en.md)
 
-DS-Panel is a self-hosted panel for selling and managing cloud servers. It includes a customer portal, an administration interface, billing, service provisioning and support.
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-344563)](LICENSE) [![Go 1.27](https://img.shields.io/badge/Go-1.27-007D9C?logo=go&logoColor=white)](go.mod) [![Vue 3](https://img.shields.io/badge/Vue-3-237A58?logo=vuedotjs&logoColor=white)](web/package.json) [![PostgreSQL 15+](https://img.shields.io/badge/PostgreSQL-15%2B-4169E1?logo=postgresql&logoColor=white)](deploy/README.md#数据库)
 
-It is a Go server with an embedded Vue 3 frontend and uses PostgreSQL. Current status: pre-release (0.1.0-rc1).
+<!-- 以下徽章在仓库公开后启用（Release 徽章需要已发布对应版本）。
+[![CI](https://github.com/SCIMIRTEAM/ds-panel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/SCIMIRTEAM/ds-panel/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/SCIMIRTEAM/ds-panel?include_prereleases=true)](https://github.com/SCIMIRTEAM/ds-panel/releases)
+[![Stars](https://img.shields.io/github/stars/SCIMIRTEAM/ds-panel)](https://github.com/SCIMIRTEAM/ds-panel/stargazers)
+-->
 
-- Products, quotes, orders and a double-entry balance ledger
-- Service provisioning, renewal, suspension and termination
-- Support tickets with private attachments, and scheduled announcements
-- Roles, MFA and audit logs
-- Signed WASM plugins, themes and a plugin marketplace
+DS-Panel 是一个自托管的云服务器销售与管理面板，包含用户端、管理后台、计费、服务开通和客户支持。
 
-![Admin overview](docs/screenshots/admin-overview.png)
+服务端使用 Go，内嵌 Vue 3 前端，数据库使用 PostgreSQL。当前版本：预发布版（0.1.0-rc1）。
 
-## Quick start
+- 商品、报价、订单和复式记账的余额账本
+- 服务开通、续费、暂停和终止
+- 支持私有附件的工单，以及定时公告
+- 角色、多因素认证和审计日志
+- 签名 WASM 插件、主题和插件市场
 
-Requires Go 1.27, Node.js 24, npm and PostgreSQL 15+. Create an empty database as described in [Database](deploy/README.md#database).
+![管理后台概览](docs/screenshots/admin-overview.png)
+
+## 快速开始
+
+需要 Go 1.27、Node.js 24、npm 和 PostgreSQL 15+。先按[数据库说明](deploy/README.md#数据库)创建空数据库。
 
 ```sh
 git clone https://github.com/SCIMIRTEAM/ds-panel.git
@@ -33,98 +41,110 @@ export DS_KEY_FILE="$HOME/.ds-panel/keys/root.key"
 ./bin/ds-panel serve
 ```
 
-Open [http://127.0.0.1:8080/install](http://127.0.0.1:8080/install) and enter the one-time installation code printed by `init`. See [Installation and configuration](deploy/README.md) for Docker Compose and Windows, both of which are experimental.
+打开 [http://127.0.0.1:8080/install](http://127.0.0.1:8080/install)，输入 `init` 输出的一次性安装码。Docker Compose 和 Windows 的安装方式见[安装与配置](deploy/README.md)，这两种方式均为实验性功能。
 
-## Architecture
+## 架构
 
 ```text
-Browser → DS-Panel (Go)
-            ├── Embedded Vue 3 app, HTTP API, background workers → PostgreSQL
-            ├── Upstream adapters → Mock, Generic REST
-            ├── Payment providers → Checkout, callbacks, refunds
-            └── Plugin host → wazero (WASM)
+浏览器 → DS-Panel（Go）
+           ├── 内嵌 Vue 3 前端、HTTP API、后台任务 → PostgreSQL
+           ├── 上游适配器 → Mock、通用 REST
+           ├── 支付提供方 → 收银、回调、退款
+           └── 插件宿主 → wazero（WASM）
 ```
 
-Payments and provisioning are handled separately. The server records each financial transaction and its follow-up jobs together, and workers deliver those jobs to upstream providers.
+支付与服务开通相互独立。服务端在同一事务中记录资金交易和后续任务，再由后台任务将任务交给上游提供方执行。
 
-## Screenshots
+## 界面预览
 
-### Light
-
-<table>
-<tr>
-<td width="50%" align="center"><img src="docs/screenshots/portal-home.png" width="100%" alt="Customer portal home"><br>Customer portal home</td>
-<td width="50%" align="center"><img src="docs/screenshots/portal-catalog.png" width="100%" alt="Browse the catalog"><br>Browse the catalog</td>
-</tr>
-<tr>
-<td width="50%" align="center"><img src="docs/screenshots/portal-order.png" width="100%" alt="Confirm a quote before ordering"><br>Confirm a quote before ordering</td>
-<td width="50%" align="center"><img src="docs/screenshots/portal-wallet.png" width="100%" alt="Check balances and billing history"><br>Check balances and billing history</td>
-</tr>
-<tr>
-<td width="50%" align="center"><img src="docs/screenshots/portal-tickets.png" width="100%" alt="Track support tickets"><br>Track support tickets</td>
-<td width="50%" align="center"><img src="docs/screenshots/portal-announcements.png" width="100%" alt="Read site announcements"><br>Read site announcements</td>
-</tr>
-<tr>
-<td width="50%" align="center"><img src="docs/screenshots/admin-tickets.png" width="100%" alt="Triage the support queue"><br>Triage the support queue</td>
-<td width="50%" align="center"><img src="docs/screenshots/admin-plugins.png" width="100%" alt="Browse the plugin marketplace"><br>Browse the plugin marketplace</td>
-</tr>
-<tr>
-<td width="50%" align="center"><img src="docs/screenshots/install-wizard.png" width="100%" alt="Environment checks"><br>Environment checks</td>
-<td width="50%" align="center"><img src="docs/screenshots/login.png" width="100%" alt="Sign in to the site"><br>Sign in to the site</td>
-</tr>
-</table>
-
-### Mobile
+### 亮色
 
 <table>
 <tr>
-<td width="33%" align="center"><img src="docs/screenshots/mobile-home.png" width="100%" alt="Customer home on mobile"><br>Customer home on mobile</td>
-<td width="33%" align="center"><img src="docs/screenshots/mobile-catalog.png" width="100%" alt="Browse the catalog on mobile"><br>Browse the catalog on mobile</td>
-<td width="33%" align="center"><img src="docs/screenshots/mobile-admin.png" width="100%" alt="Admin overview on mobile"><br>Admin overview on mobile</td>
+<td width="50%" align="center"><img src="docs/screenshots/portal-home.png" width="100%" alt="用户端首页"><br>用户端首页</td>
+<td width="50%" align="center"><img src="docs/screenshots/portal-catalog.png" width="100%" alt="浏览产品目录"><br>浏览产品目录</td>
+</tr>
+<tr>
+<td width="50%" align="center"><img src="docs/screenshots/portal-order.png" width="100%" alt="下单前确认报价"><br>下单前确认报价</td>
+<td width="50%" align="center"><img src="docs/screenshots/portal-wallet.png" width="100%" alt="查看余额与账单"><br>查看余额与账单</td>
+</tr>
+<tr>
+<td width="50%" align="center"><img src="docs/screenshots/portal-tickets.png" width="100%" alt="跟进用户工单"><br>跟进用户工单</td>
+<td width="50%" align="center"><img src="docs/screenshots/portal-announcements.png" width="100%" alt="阅读站点公告"><br>阅读站点公告</td>
+</tr>
+<tr>
+<td width="50%" align="center"><img src="docs/screenshots/admin-tickets.png" width="100%" alt="处理后台工单队列"><br>处理后台工单队列</td>
+<td width="50%" align="center"><img src="docs/screenshots/admin-plugins.png" width="100%" alt="浏览插件市场"><br>浏览插件市场</td>
+</tr>
+<tr>
+<td width="50%" align="center"><img src="docs/screenshots/install-wizard.png" width="100%" alt="环境检测"><br>环境检测</td>
+<td width="50%" align="center"><img src="docs/screenshots/login.png" width="100%" alt="登录站点"><br>登录站点</td>
 </tr>
 </table>
 
-### Dark
+### 手机端
 
 <table>
 <tr>
-<td width="50%" align="center"><img src="docs/screenshots/portal-home-dark.png" width="100%" alt="Customer home"><br>Customer home</td>
-<td width="50%" align="center"><img src="docs/screenshots/admin-overview-dark.png" width="100%" alt="Admin overview"><br>Admin overview</td>
+<td width="33%" align="center"><img src="docs/screenshots/mobile-home.png" width="100%" alt="手机端用户首页"><br>手机端用户首页</td>
+<td width="33%" align="center"><img src="docs/screenshots/mobile-catalog.png" width="100%" alt="手机端产品目录"><br>手机端产品目录</td>
+<td width="33%" align="center"><img src="docs/screenshots/mobile-admin.png" width="100%" alt="手机端管理后台"><br>手机端管理后台</td>
 </tr>
 </table>
 
-### Theme settings
+### 暗色
 
 <table>
 <tr>
-<td width="50%" align="center"><img src="docs/screenshots/admin-themes.png" width="100%" alt="Configure site themes"><br>Light · Configure site themes</td>
-<td width="50%" align="center"><img src="docs/screenshots/admin-themes-dark.png" width="100%" alt="Theme settings"><br>Dark · Theme settings</td>
+<td width="50%" align="center"><img src="docs/screenshots/portal-home-dark.png" width="100%" alt="用户端首页"><br>用户端首页</td>
+<td width="50%" align="center"><img src="docs/screenshots/admin-overview-dark.png" width="100%" alt="管理后台概览"><br>管理后台概览</td>
+</tr>
+</table>
+
+### 主题设置
+
+<table>
+<tr>
+<td width="50%" align="center"><img src="docs/screenshots/admin-themes.png" width="100%" alt="设置站点主题"><br>亮色 · 设置站点主题</td>
+<td width="50%" align="center"><img src="docs/screenshots/admin-themes-dark.png" width="100%" alt="主题设置"><br>暗色 · 主题设置</td>
 </tr>
 </table>
 
 
 
-## Documentation
+## 文档
 
-| Document | Contents |
+| 文档 | 内容 |
 | --- | --- |
-| [Installation and configuration](deploy/README.md) | Linux, Docker Compose, Windows, database and reverse proxy |
-| [Operations](docs/ops/README.md) | Commands, monitoring and troubleshooting |
-| [Upgrades](docs/ops/upgrade.md) | Database migrations and rollback |
-| [Backup and restore](docs/ops/backup-restore.md) | Encrypted backups and isolated restore |
-| [Plugins and themes](docs/PLUGINS.md) | Plugin API, hooks, themes and marketplace |
-| [Upstream providers and payments](docs/INTEGRATIONS.md) | Adapter interfaces and REST protocol |
-| [HTTP API](docs/API.md) | API used by the web interface |
-| [Contributing](CONTRIBUTING.md) | Development setup, frontend and tests |
-| [Security](SECURITY.md) | Reporting vulnerabilities |
+| [安装与配置](deploy/README.md) | Linux、Docker Compose、Windows、数据库和反向代理 |
+| [运维](docs/ops/README.md) | 命令、监控和故障排查 |
+| [升级](docs/ops/upgrade.md) | 数据库迁移和回退 |
+| [备份与恢复](docs/ops/backup-restore.md) | 加密备份和隔离恢复 |
+| [插件与主题](docs/PLUGINS.md) | 插件 API、钩子、主题和市场 |
+| [上游与支付](docs/INTEGRATIONS.md) | 适配器接口和 REST 协议 |
+| [HTTP API](docs/API.md) | 网页界面使用的 API |
+| [参与贡献](CONTRIBUTING.md) | 开发环境、前端和测试 |
+| [安全](SECURITY.md) | 报告漏洞 |
 
-## Roadmap
+## 路线图
 
-- Remove experimental status from Docker Compose and Windows deployments.
-- Prepare the 0.1.0 stable release.
+- 使 Docker Compose 和 Windows 部署脱离实验状态。
+- 准备发布 0.1.0 稳定版。
 
-## License
+## 许可证
 
-[Apache License 2.0](LICENSE) · [NOTICE](NOTICE) · [Third-party licenses](THIRD_PARTY_LICENSES)
+[Apache License 2.0](LICENSE) · [NOTICE](NOTICE) · [第三方许可证](THIRD_PARTY_LICENSES)
 
-Independently distributed plugins and themes declare their own licenses.
+独立分发的插件和主题自行声明许可证。
+
+## Star 趋势
+
+<a href="https://www.star-history.com/?repos=SCIMIRTEAM%2Fds-panel&amp;type=date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=SCIMIRTEAM/ds-panel&amp;type=date&amp;theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=SCIMIRTEAM/ds-panel&amp;type=date" />
+    <img alt="DS-Panel Star 趋势图" src="https://api.star-history.com/chart?repos=SCIMIRTEAM/ds-panel&amp;type=date" />
+  </picture>
+</a>
+
+仓库公开后，此图才会显示数据。

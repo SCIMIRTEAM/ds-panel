@@ -1,12 +1,12 @@
-# Plugins and themes
+# 插件与主题
 
-Plugins are signed ZIP packages containing a WASM module or a declarative theme. WASM plugins run in [wazero](https://wazero.io/) and can handle hooks and events, store private data and add UI slots.
+插件是经过签名的 ZIP 包，内含 WASM 模块或声明式主题。WASM 插件运行在 [wazero](https://wazero.io/) 中，可以处理钩子和事件、保存私有数据并添加界面插槽。
 
-The current server uses upstream adapters and payment providers compiled into the binary; see [Upstream providers and payments](INTEGRATIONS.md).
+当前服务端使用编译进程序的上游适配器和支付提供方，见[上游与支付](INTEGRATIONS.md)。
 
-## Manifest
+## 清单
 
-The ZIP root must contain `manifest.json`:
+ZIP 根目录必须包含 `manifest.json`：
 
 ```json
 {
@@ -33,28 +33,28 @@ The ZIP root must contain `manifest.json`:
 }
 ```
 
-| Field | Description |
+| 字段 | 说明 |
 | --- | --- |
-| `id` | Lowercase reverse-domain identifier |
-| `version`, `api`, `core` | Plugin SemVer and compatible API and core version ranges |
-| `kind` | `extension`, `theme`, `upstream` or `payment` |
-| `entry` | `.wasm` file, or `theme.json` for a theme |
-| `publisher`, `license` | Publisher matching the trusted key, and SPDX license |
-| `settings` | Optional path to a settings schema and its version (integer ≥ 1) |
-| `capabilities` | Requested permissions |
-| `hooks`, `events` | Hook and event names mapped to handlers |
-| `slots` | UI elements, up to 12 |
-| `dependencies` | Map of plugin IDs to version ranges |
+| `id` | 小写的反向域名标识 |
+| `version`、`api`、`core` | 插件的语义版本，以及兼容的 API 和核心版本范围 |
+| `kind` | `extension`、`theme`、`upstream` 或 `payment` |
+| `entry` | `.wasm` 文件；主题使用 `theme.json` |
+| `publisher`、`license` | 与可信密钥对应的发布者，以及 SPDX 许可证 |
+| `settings` | 可选的设置结构文件路径及其版本（大于等于 1 的整数） |
+| `capabilities` | 请求的权限 |
+| `hooks`、`events` | 钩子和事件到处理函数的映射 |
+| `slots` | 界面元素，最多 12 个 |
+| `dependencies` | 插件 ID 到版本范围的映射 |
 
-Unknown fields and duplicate JSON keys are rejected. Packages are limited to 10 MiB compressed, 20 MiB unpacked and 128 files. Absolute paths, path traversal and symbolic links are rejected.
+未知字段和重复的 JSON 键会被拒绝。包的限制为：压缩后 10 MiB、解压后 20 MiB、最多 128 个文件。绝对路径、路径穿越和符号链接都会被拒绝。
 
-Events require the `events.subscribe` capability; slots require `ui.slot`. The complete lists of allowed capabilities, hooks and events are in [internal/extensions/manifest.go](../internal/extensions/manifest.go).
+订阅事件需要 `events.subscribe` 权限；界面插槽需要 `ui.slot`。允许的全部权限、钩子和事件见 [internal/extensions/manifest.go](../internal/extensions/manifest.go)。
 
-## Signing and installation
+## 签名与安装
 
-Register the publisher's public key at `/admin/plugins`. Only administrators can add trusted keys. Production sites reject unsigned packages and keys marked as test keys.
+在 `/admin/plugins` 注册发布者公钥。只有管理员可以添加可信密钥。正式站点会拒绝未签名的包和标记为测试用的密钥。
 
-Create an Ed25519 signature over the following UTF-8 lines, joined by newlines and without a trailing newline:
+对以下 UTF-8 内容创建 Ed25519 签名，各行用换行符连接，末尾不加换行：
 
 ```text
 ds-panel-plugin-v1
@@ -66,19 +66,19 @@ ds-panel-plugin-v1
 <ZIP size in bytes>
 ```
 
-Import the package through `/admin/plugins`, or send `POST /api/v1/admin/plugins/import` with `packageBase64` and an `envelope` containing `id`, `version`, `packageDigest`, `size`, `keyId`, `publisher`, `signature` and `revoked`. Public keys and signatures use standard Base64. See `extensions.SignPackage` in [internal/extensions/package.go](../internal/extensions/package.go).
+通过 `/admin/plugins` 导入包，或发送 `POST /api/v1/admin/plugins/import`，请求包含 `packageBase64` 和 `envelope`。`envelope` 包含 `id`、`version`、`packageDigest`、`size`、`keyId`、`publisher`、`signature` 和 `revoked`。公钥和签名使用标准 Base64。见 [internal/extensions/package.go](../internal/extensions/package.go) 中的 `extensions.SignPackage`。
 
-### Generate sample packages
+### 生成示例包
 
 ```sh
 go run ./extensions/samples/cmd/mkbundle > /tmp/ds-panel-samples.json
 ```
 
-The output contains test-only signed plugins and themes for demo sites. For themes, register `themeKey` with key ID `tide` and the `publisher` from the same output, and mark it as a test key. Then use `themeV1`, `themeV2` or `catalog` from that output.
+输出包含仅供演示站点测试的已签名插件和主题。测试主题时，注册 `themeKey`，密钥 ID 填 `tide`，发布者填同一次输出中的 `publisher`，并标记为测试密钥。然后使用该输出中的 `themeV1`、`themeV2` 或 `catalog`。
 
 ## WASM ABI
 
-Each invocation uses a fresh module instance. Export these symbols:
+每次调用都会创建新的模块实例。模块需要导出以下符号：
 
 ```text
 memory
@@ -86,56 +86,56 @@ alloc(size: i32) -> i32
 invoke(op_ptr: i32, op_len: i32, req_ptr: i32, req_len: i32) -> i64
 ```
 
-The host writes the operation name and a JSON `CallEnvelope` ([sdk/v1/types.go](../sdk/v1/types.go)) into memory returned by `alloc`. Return a UTF-8 JSON response packed as an i64: the upper 32 bits are the pointer and the lower 32 bits are the length.
+宿主将操作名和 JSON 格式的 `CallEnvelope`（见 [sdk/v1/types.go](../sdk/v1/types.go)）写入 `alloc` 返回的内存。模块返回 UTF-8 JSON，并以 i64 打包：高 32 位是指针，低 32 位是长度。
 
-Import at most one host function:
+模块只能导入以下宿主函数：
 
 ```text
 env.host_call(op_ptr: i32, op_len: i32, req_ptr: i32, req_len: i32, resp_ptr: i32, resp_cap: i32) -> i32
 ```
 
-All values are 32-bit integers. A non-negative result is the number of response bytes written.
+参数均为 32 位整数。返回非负数表示写入的响应字节数。
 
-| Host operation | Capability | Request |
+| 宿主操作 | 权限 | 请求 |
 | --- | --- | --- |
-| `settings.read` | `settings.read` | Non-secret settings are returned as JSON |
+| `settings.read` | `settings.read` | 以 JSON 返回非机密设置 |
 | `kv.get` | `kv.own` | `{"key":"name"}` |
 | `kv.put` | `kv.own` | `{"key":"name","value":"text"}` |
 | `kv.delete` | `kv.own` | `{"key":"name"}` |
 
-The sandbox does not provide WASI, filesystem access or direct network access. The WASM `http.request` host operation is currently denied.
+沙箱不提供 WASI、文件系统访问或直接的网络访问。WASM 的 `http.request` 宿主操作目前会被拒绝。
 
-Negative host results:
+宿主返回的负数：
 
-| Code | Meaning |
+| 代码 | 含义 |
 | --- | --- |
-| -1 | Denied |
-| -2 | Host call limit exceeded |
-| -3 | Invalid request |
-| -4 | Storage quota exceeded |
-| -5 | Response buffer too small |
-| -6 | Forbidden during a synchronous hook |
+| -1 | 拒绝访问 |
+| -2 | 超过宿主调用次数限制 |
+| -3 | 请求无效 |
+| -4 | 超过存储配额 |
+| -5 | 响应缓冲区太小 |
+| -6 | 同步钩子中禁止此操作 |
 
-Default limits per invocation: 32 MiB memory, 256 KiB response, 32 host calls and a 20-second timeout (shorter for some operations). Each plugin allows 2 concurrent invocations and stores up to 128 keys totaling 1 MiB. After 5 consecutive failures, the circuit breaker blocks calls for 60 seconds, except validation and health checks.
+每次调用的默认限制：内存 32 MiB、响应 256 KiB、宿主调用 32 次、超时 20 秒（部分操作更短）。每个插件最多同时执行 2 次调用，最多保存 128 个键，总计 1 MiB。连续失败 5 次后，熔断器会阻止调用 60 秒，验证和健康检查除外。
 
-Effective permissions are the intersection of the permissions requested by the manifest, granted by the administrator for that version, and allowed for the current operation.
+实际权限是以下三者的交集：清单请求的权限、管理员为该版本授予的权限、当前操作允许的权限。
 
-## Lifecycle
+## 生命周期
 
-Importing a package only stores it after verification. Enabling it runs `validateSettings`, `healthCheck` and `onEnable`. Disabling it waits for running calls and invokes `onDisable`. Isolating a plugin blocks it immediately.
+导入包时只会在校验后保存，不会执行代码。启用时依次运行 `validateSettings`、`healthCheck` 和 `onEnable`。停用时会等待正在运行的调用结束，然后调用 `onDisable`。隔离插件会立即阻止其执行。
 
-Upgrades save settings and private storage, run `migrateSettings` with `fromVersion`, `toVersion` and `values`, and require approval for additional permissions. A failed upgrade restores the previous version.
+升级会保存设置和私有存储，传入 `fromVersion`、`toVersion` 和 `values` 运行 `migrateSettings`，新增权限需要审批。升级失败会恢复到之前的版本。
 
-Lifecycle handlers return `{"ok":true}`; `migrateSettings` can also return updated `values`. See [internal/extensions/host.go](../internal/extensions/host.go) for timeout details.
+生命周期处理函数返回 `{"ok":true}`；`migrateSettings` 还可以返回更新后的 `values`。超时设置见 [internal/extensions/host.go](../internal/extensions/host.go)。
 
-A plugin cannot be disabled or uninstalled normally while active services, pending upstream operations or other plugins depend on it. Uninstalling keeps configuration history; private data is removed only if explicitly requested.
+如果仍有活动服务、未完成的上游操作或其他插件依赖某个插件，则不能正常停用或卸载它。卸载默认保留配置历史，只有明确选择清理时才会删除私有数据。
 
-## Settings
+## 设置
 
-The settings file uses a subset of JSON Schema 2020-12. The root must be an object with `"additionalProperties": false`. Supported features include `required`, `enum`, `const`, length and numeric limits, defaults, `if`/`then`/`else`, `dependentRequired` and local `$ref`. Remote references are not allowed.
+设置文件使用 JSON Schema 2020-12 的子集。根节点必须是对象，并设置 `"additionalProperties": false`。支持 `required`、`enum`、`const`、长度和数值限制、默认值、`if`/`then`/`else`、`dependentRequired` 和本地 `$ref`，不允许远程引用。
 
-- `x-ui` controls how the admin form renders a field.
-- `x-secret: true` encrypts the value with AES-256-GCM. Secrets are never returned to the browser or through `settings.read`.
+- `x-ui` 控制管理表单中字段的显示方式。
+- `x-secret: true` 使用 AES-256-GCM 加密该值。机密值不会返回给浏览器，也不会通过 `settings.read` 返回。
 
 ```json
 {
@@ -148,67 +148,67 @@ The settings file uses a subset of JSON Schema 2020-12. The root must be an obje
 }
 ```
 
-See [internal/extensions/schema.go](../internal/extensions/schema.go) for the supported schema.
+支持的结构见 [internal/extensions/schema.go](../internal/extensions/schema.go)。
 
-## Hooks and events
+## 钩子与事件
 
-Synchronous hooks run in ascending `priority` order, then by plugin ID. Each plugin has 100 ms and the whole chain has 300 ms. Hooks cannot write storage or access the network.
+同步钩子按 `priority` 升序执行，优先级相同时按插件 ID 执行。每个插件限时 100 毫秒，整条调用链限时 300 毫秒。钩子不能写入存储或访问网络。
 
-| Hooks | Response | On failure |
+| 钩子 | 响应 | 失败时 |
 | --- | --- | --- |
-| `order.beforeCreate`, `payment.beforeStart`, `service.beforeTerminate` | `{"allow":true}` | Blocks the operation |
-| `catalog.decorate`, `service.decorate` | `{"tags":[{"label":"New"}]}` | Continues without the decoration |
+| `order.beforeCreate`、`payment.beforeStart`、`service.beforeTerminate` | `{"allow":true}` | 阻止操作 |
+| `catalog.decorate`、`service.decorate` | `{"tags":[{"label":"New"}]}` | 忽略装饰并继续 |
 
-Asynchronous events use the `EventEnvelope` defined in the SDK. Events are ordered per plugin and aggregate. Failed deliveries retry after 10 seconds, 1 minute, 5 minutes, 30 minutes and 2 hours, then become isolated. Administrators can replay them from `/admin/plugins` with the original `eventId`. Handlers should deduplicate by `eventId`.
+异步事件使用 SDK 中定义的 `EventEnvelope`。事件按插件和聚合对象保持顺序。投递失败后会在 10 秒、1 分钟、5 分钟、30 分钟和 2 小时后重试，之后转为隔离状态。管理员可在 `/admin/plugins` 使用原 `eventId` 重新投递。处理函数应按 `eventId` 去重。
 
-## UI slots
+## 界面插槽
 
-Declare slots in the manifest. Example:
+在清单中声明插槽。例如：
 
 ```json
 {"slot":"portal.service.summary","view":"link","label":"View tickets","href":"/tickets"}
 ```
 
-Locations: `portal.dashboard.cards`, `portal.service.summary`, `admin.order.sidebar` and `admin.plugin.settings`.
+可用位置：`portal.dashboard.cards`、`portal.service.summary`、`admin.order.sidebar` 和 `admin.plugin.settings`。
 
-Every slot requires a plain-text `label`.
+每个插槽都必须有纯文本 `label`。
 
-| View | Additional field |
+| 视图 | 附加字段 |
 | --- | --- |
-| `badge` | none |
-| `card`, `metric` | `value`: plain text |
-| `link` | `href`: one of `/home`, `/shop`, `/orders`, `/services`, `/tickets`, `/wallet`, `/account` |
-| `action` | `action`: `scroll-top` or `refresh` |
+| `badge` | 无 |
+| `card`、`metric` | `value`：纯文本 |
+| `link` | `href`：`/home`、`/shop`、`/orders`、`/services`、`/tickets`、`/wallet`、`/account` 之一 |
+| `action` | `action`：`scroll-top` 或 `refresh` |
 
-Slots receive no account or business data.
+插槽不会收到账号或业务数据。
 
-## Themes
+## 主题
 
-Copy [extensions/samples/theme.json](../extensions/samples/theme.json) and package only `manifest.json` and `theme.json` at the ZIP root. Set `kind` to `theme` and `entry` to `theme.json`. Themes cannot declare hooks, events or settings, and can request only `ui.slot`.
+复制 [extensions/samples/theme.json](../extensions/samples/theme.json)，打包时 ZIP 根目录只放 `manifest.json` 和 `theme.json`。将 `kind` 设为 `theme`，`entry` 设为 `theme.json`。主题不能声明钩子、事件或设置，只能请求 `ui.slot`。
 
-- `light` and `dark` must define every color token in [web/theme/contract.json](../web/theme/contract.json), without the CSS `--` prefix. Use hexadecimal, RGB(A) or HSL(A) colors.
-- The contract fixes the primary brand color, background and danger color, and defines minimum contrast ratios.
-- Optional `layout` values are integer pixels: `radius-card` 18–30, `radius-control` 12–22, `space-md` 8–16, `space-lg` 12–20.
-- Optional `mark` contains `path`, `fill` and `stroke`. The path uses a 24 × 24 coordinate system and space-separated absolute commands `M`, `L`, `H`, `V`, `Q`, `C` and `Z`.
+- `light` 和 `dark` 必须定义 [web/theme/contract.json](../web/theme/contract.json) 中的全部颜色令牌，名称不带 CSS 的 `--` 前缀。颜色可使用十六进制、RGB(A) 或 HSL(A)。
+- 该约定固定了主品牌色、背景色和危险色，并定义了最低对比度。
+- 可选的 `layout` 使用整数像素：`radius-card` 18–30、`radius-control` 12–22、`space-md` 8–16、`space-lg` 12–20。
+- 可选的 `mark` 包含 `path`、`fill` 和 `stroke`。路径使用 24 × 24 坐标系，以及以空格分隔的绝对指令 `M`、`L`、`H`、`V`、`Q`、`C` 和 `Z`。
 
-Custom CSS, remote resources and SVG files are rejected.
+不允许自定义 CSS、远程资源或 SVG 文件。
 
-Preview a theme in `/admin/plugins`, then enable it for the customer portal, the admin interface or both. Disabled or failed themes fall back to the built-in appearance. Users choose `system`, `light` or `dark` mode independently of the site theme.
+在 `/admin/plugins` 预览主题后，可为用户端、管理后台或两者启用。主题停用或加载失败时会恢复内置外观。用户可以独立于站点主题选择 `system`、`light` 或 `dark` 模式。
 
-## Marketplace
+## 插件市场
 
-The marketplace is disabled by default. An administrator can enable a local signed catalog or a remote one. A remote catalog is fetched manually from an authorized endpoint:
+插件市场默认关闭。管理员可以启用本地签名目录或远程目录。远程目录从授权端点手动获取：
 
 - `/catalog.json`
 - `/packages/<lowercase SHA-256>.zip`
 
-The catalog is a JSON object with `keyId`, `entries` and `signature`, limited to 1 MiB and 256 entries.
+目录是包含 `keyId`、`entries` 和 `signature` 的 JSON 对象，最大 1 MiB，最多 256 条记录。
 
-Each entry combines the package signature envelope fields with `publishedAt` (RFC 3339), `name`, `kind`, `license`, `api`, `core`, `capabilities`, `changelog`, `dataDestination` and `disableImpact`. Explicitly include `revoked: false` when not revoked, and `[]` for empty capabilities.
+每条记录包含包签名信封的字段，以及 `publishedAt`（RFC 3339）、`name`、`kind`、`license`、`api`、`core`、`capabilities`、`changelog`、`dataDestination` 和 `disableImpact`。未撤销时也要明确填写 `revoked: false`，没有权限时填写 `[]`。
 
-- The publisher signs each package with `extensions.SigningPayload`.
-- The catalog key signs `extensions.CatalogSigningPayload`: `ds-panel-market-v1`, a newline, the catalog `keyId`, a newline, and the JSON encoding of the entries in their original order.
+- 发布者使用 `extensions.SigningPayload` 为每个包签名。
+- 目录密钥对 `extensions.CatalogSigningPayload` 签名，内容依次为 `ds-panel-market-v1`、换行、目录的 `keyId`、换行，以及按原顺序进行 JSON 编码的全部记录。
 
-Use [extensions/samples/market.go](../extensions/samples/market.go) and the types in [internal/extensions/market.go](../internal/extensions/market.go) to generate identical signed bytes. Register both the catalog key and publisher keys.
+使用 [extensions/samples/market.go](../extensions/samples/market.go) 和 [internal/extensions/market.go](../internal/extensions/market.go) 中的类型，可生成一致的待签名内容。需要同时注册目录密钥和发布者密钥。
 
-Installing from the marketplace verifies the package again and stages it; the administrator still grants permissions and enables it. Revoked versions cannot be installed, enabled or used for upgrades.
+从市场安装时会再次校验并暂存包，管理员仍需授予权限并启用。已撤销的版本不能安装、启用或用于升级。

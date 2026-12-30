@@ -1,21 +1,21 @@
-# Security policy
+# 安全策略
 
-## Reporting a vulnerability
+## 报告漏洞
 
-Report vulnerabilities privately through the repository's **Security → Report a vulnerability** page. If private reporting is unavailable, contact the maintainers through the private contact listed on the repository home page.
+请通过仓库的 **Security → Report a vulnerability** 页面私下报告漏洞。如果无法使用私密报告，请通过仓库主页列出的私密联系方式联系维护者。
 
-Include the affected version or commit, steps to reproduce, impact and any known mitigation. Do not include real credentials or customer data. Wait for a fix before disclosing the issue publicly.
+报告请包含受影响的版本或提交、复现步骤、影响范围和已知的缓解措施。不要附带真实凭据或客户数据。请在修复发布前不要公开披露问题。
 
-## Supported versions
+## 支持的版本
 
-Security fixes are provided for the latest release. DS-Panel is currently a pre-release (0.1.0 release candidate).
+安全修复只针对最新版本。DS-Panel 目前为预发布版本（0.1.0 候选版本）。
 
-## Deployment hardening
+## 部署加固
 
-- Expose the application only through an HTTPS [reverse proxy](deploy/README.md#reverse-proxy). Keep PostgreSQL bound to loopback or a private network.
-- Store the root key outside the data directory and keep an offline copy separate from backups.
-- Use separate migration and runtime database roles. Remove installation and migration credentials after use.
-- Enable MFA for the first owner and store the recovery codes offline.
-- Use separate databases, keys and data directories for demo and production sites.
-- Install only plugins from trusted publishers and grant the minimum required permissions.
-- Take regular [encrypted backups](docs/ops/backup-restore.md) and test restores in isolation.
+- 只通过 HTTPS [反向代理](deploy/README.md#反向代理)对外提供应用。PostgreSQL 只监听回环地址或私有网络。
+- 根密钥放在数据目录之外，并与备份分开离线保存。
+- 使用独立的迁移和运行数据库角色。安装和迁移完成后移除相应凭据。
+- 为首位所有者启用多因素认证，并离线保存恢复码。
+- 演示站点和正式站点使用独立的数据库、密钥和数据目录。
+- 只安装可信发布者的插件，并授予所需的最少权限。
+- 定期创建[加密备份](docs/ops/backup-restore.md)，并在隔离环境中测试恢复。

@@ -1,140 +1,140 @@
 # HTTP API
 
-The web interface uses a same-origin API under `/api/v1/`. Paths below omit this prefix. Request and response types are defined in [internal/http](../internal/http/) and [web/src/portal](../web/src/portal/).
+网页界面使用 `/api/v1/` 下的同源 API。下文路径省略此前缀。请求和响应类型定义见 [internal/http](../internal/http/) 和 [web/src/portal](../web/src/portal/)。
 
-## Conventions
+## 通用约定
 
-- Get the current session and CSRF token from `GET auth/session`.
-- Write requests require a same-origin `Origin` header, the session cookie and `X-CSRF-Token`. Use the new CSRF token if a response returns one.
-- Request bodies are JSON, except attachment uploads, which use `multipart/form-data`.
-- Money is a decimal string in minor currency units, for example `"1200"`. Timestamps use RFC 3339 with a time zone.
-- Orders, payments and service changes require an `Idempotency-Key` header: 1–128 characters from letters, digits and `._:-`. Retry with the same key and the same body. Reusing a key with a different request returns 409.
-- Paginated lists use `offset`.
-- Sensitive administrative actions require recent reauthentication through `POST auth/reauth`.
+- 通过 `GET auth/session` 获取当前会话和 CSRF 令牌。
+- 写请求需要同源的 `Origin` 请求头、会话 Cookie 和 `X-CSRF-Token`。如果响应返回了新的 CSRF 令牌，之后使用新令牌。
+- 请求体为 JSON；上传附件使用 `multipart/form-data`。
+- 金额是以最小货币单位表示的十进制字符串，例如 `"1200"`。时间戳使用带时区的 RFC 3339。
+- 订单、支付和服务变更需要 `Idempotency-Key` 请求头，长度为 1–128 个字符，只能包含字母、数字和 `._:-`。重试时使用相同的键和请求体。同一键用于不同请求会返回 409。
+- 分页列表使用 `offset`。
+- 敏感管理操作需要通过 `POST auth/reauth` 重新验证身份。
 
-## Installation
+## 安装
 
-Installation endpoints close after the site is installed.
+站点安装完成后，安装接口会关闭。
 
-| Step | Description |
+| 步骤 | 说明 |
 | --- | --- |
-| `GET install/status` | Sets an anonymous cookie and returns `claimCsrf`, or the CSRF token of an existing installation session |
-| `POST install/claim` | Submits the installation code in the form field `code` |
-| `POST install/checks` | Runs environment checks; send an empty body |
-| `POST install/database` | Validates the database configuration and returns `databaseId` |
-| `POST install/site` | Submits site and administrator details for review |
-| `POST install/submit` | Completes installation with `requestId` |
+| `GET install/status` | 设置匿名 Cookie 并返回 `claimCsrf`，或返回已有安装会话的 CSRF 令牌 |
+| `POST install/claim` | 通过表单字段 `code` 提交安装码 |
+| `POST install/checks` | 运行环境检查；请求体为空 |
+| `POST install/database` | 校验数据库配置并返回 `databaseId` |
+| `POST install/site` | 提交站点和管理员信息以供确认 |
+| `POST install/submit` | 使用 `requestId` 完成安装 |
 
-## Accounts
+## 账号
 
-Sessions expire after 30 minutes of inactivity or 12 hours in total. Changing a user's role, password, MFA or status invalidates existing sessions.
+会话闲置 30 分钟或创建满 12 小时后过期。修改用户的角色、密码、多因素认证或状态会使现有会话失效。
 
-| Method | Path | Description |
+| 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `auth/session`, `me` | Session and CSRF token; current user |
-| POST | `auth/register`, `auth/login`, `auth/challenge` | Register and sign in. Login returns 202 if MFA is enabled; complete it with `auth/challenge` |
-| POST | `auth/reauth`, `auth/recover`, `auth/logout`, `auth/theme` | Reauthenticate, reset a password with a recovery token, sign out, set `system`/`light`/`dark` mode |
-| POST | `me/profile`, `me/password` | Change display name or password |
-| GET | `me/sessions`, `me/activity` | List own sessions and security activity |
-| POST | `me/sessions/revoke` | Revoke a session |
-| POST | `me/mfa/enroll`, `me/mfa/activate`, `me/mfa/regenerate`, `me/mfa/disable` | Manage MFA and recovery codes |
-| GET | `admin/users` | Get a user by `id`, or filter by `q`, `role` and `status` |
-| POST | `admin/registration`, `admin/users/status`, `admin/users/roles`, `admin/users/revoke` | Configure registration, enable or disable users, change roles, revoke sessions |
-| POST | `admin/users/recover`, `admin/users/reset-mfa` | Issue a password recovery token or reset MFA |
-| GET | `admin/audit` | Query audit logs by `target`, `action`, `outcome` or `request_id` |
+| GET | `auth/session`、`me` | 会话和 CSRF 令牌；当前用户 |
+| POST | `auth/register`、`auth/login`、`auth/challenge` | 注册和登录。启用多因素认证时登录返回 202，通过 `auth/challenge` 完成登录 |
+| POST | `auth/reauth`、`auth/recover`、`auth/logout`、`auth/theme` | 重新验证身份、使用恢复令牌重置密码、退出登录、设置 `system`/`light`/`dark` 模式 |
+| POST | `me/profile`、`me/password` | 修改显示名称或密码 |
+| GET | `me/sessions`、`me/activity` | 查看本人会话和安全活动 |
+| POST | `me/sessions/revoke` | 撤销会话 |
+| POST | `me/mfa/enroll`、`me/mfa/activate`、`me/mfa/regenerate`、`me/mfa/disable` | 管理多因素认证和恢复码 |
+| GET | `admin/users` | 按 `id` 获取用户，或按 `q`、`role` 和 `status` 筛选 |
+| POST | `admin/registration`、`admin/users/status`、`admin/users/roles`、`admin/users/revoke` | 配置注册、启用或停用用户、修改角色、撤销会话 |
+| POST | `admin/users/recover`、`admin/users/reset-mfa` | 签发密码恢复令牌或重置多因素认证 |
+| GET | `admin/audit` | 按 `target`、`action`、`outcome` 或 `request_id` 查询审计日志 |
 
-Only owners can manage administrators and other owners. At least one active owner must remain.
+只有所有者可以管理管理员和其他所有者。系统至少保留一位启用的所有者。
 
-## Catalog and orders
+## 商品与订单
 
-A site uses the currency selected during installation. Products are billed by `month`, `quarter` or `year`. Quotes expire after 15 minutes; unpaid orders expire after 30 minutes.
+站点使用安装时选择的币种。商品按 `month`、`quarter` 或 `year` 计费。报价 15 分钟后过期；未支付订单 30 分钟后过期。
 
-| Method | Path | Description |
+| 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `products`, `admin/products` | Published products; all products and revisions for administrators |
-| POST | `admin/products` | Create with `sku`, `name`, `purchaseLimit` and `optionsSchema`; include `id` and `version` to edit |
-| POST | `admin/products/status` | Set `status` to `published`, `offline` or `archived`, with `id` and `version` |
-| POST | `admin/prices` | Add a price with `productId`, `cycle`, `amountMinor`, `renewMinor`, `currency` and optional `validFrom` |
-| POST | `admin/mappings` | Map a product to an upstream with `productId`, `accountId`, `remoteSku` and `optionMap` |
-| POST | `quotes` | Request a quote with `productId`, `cycle` and `options` (use `{}` if none) |
-| POST | `orders` | Create an order from `quoteId` |
-| GET | `orders`, `admin/orders` | List or read orders; supports `id`, `status` and `offset` |
-| POST | `orders/cancel`, `admin/orders/cancel` | Cancel with `id` and `version` |
-| POST | `orders/pay` | Check whether an order can be paid externally |
+| GET | `products`、`admin/products` | 已上架商品；管理端返回全部商品和修订记录 |
+| POST | `admin/products` | 使用 `sku`、`name`、`purchaseLimit` 和 `optionsSchema` 创建；编辑时附带 `id` 和 `version` |
+| POST | `admin/products/status` | 附带 `id` 和 `version`，将 `status` 设为 `published`、`offline` 或 `archived` |
+| POST | `admin/prices` | 添加价格，参数为 `productId`、`cycle`、`amountMinor`、`renewMinor`、`currency` 和可选的 `validFrom` |
+| POST | `admin/mappings` | 使用 `productId`、`accountId`、`remoteSku` 和 `optionMap` 将商品映射到上游 |
+| POST | `quotes` | 使用 `productId`、`cycle` 和 `options` 获取报价（没有选项时传 `{}`） |
+| POST | `orders` | 根据 `quoteId` 创建订单 |
+| GET | `orders`、`admin/orders` | 查询订单列表或详情；支持 `id`、`status` 和 `offset` |
+| POST | `orders/cancel`、`admin/orders/cancel` | 使用 `id` 和 `version` 取消订单 |
+| POST | `orders/pay` | 检查订单是否可以进行外部支付 |
 
-If a quote returns `quote_expired` or `quote_changed`, request a new quote and create the order with a new idempotency key after the user confirms.
+如果报价返回 `quote_expired` 或 `quote_changed`，请重新获取报价，用户确认后使用新的幂等键创建订单。
 
-## Wallet and payments
+## 钱包与支付
 
-| Method | Path | Description |
+| 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `me/wallet` | Own balance and ledger entries |
-| POST | `me/wallet/topup` | Demo top-up with `amountMinor`; requires `DS_DEMO_TOPUP=true` on a demo site |
-| POST | `me/wallet/topup-order` | Create a top-up order for an external payment |
-| POST | `orders/balance` | Pay an order from balance with `id` and `version` |
-| GET | `payments/channels` | Available external payment channels |
-| POST | `orders/checkout` | Start external checkout |
-| GET | `orders/payments`, `payments/checkout` | Payment and refund history; checkout status |
-| POST | `payments/callback/{channelId}` | Provider callback; see [Payments](INTEGRATIONS.md#payments) |
-| POST | `payments/demo/simulate` | Simulate a callback on a demo site |
-| POST | `admin/orders/refund` | Reverse a balance payment with `id`, `version` and `reason` (`duplicate`, `undelivered`, `reconciliation`, `customer_request`) |
-| GET | `admin/payments` | Channels, payments, suspense payments and refunds |
-| POST | `admin/payments/channels` | Configure channels and rotate secrets; owner only |
-| POST | `admin/payments/query`, `admin/payments/refunds/query` | Query the provider |
-| POST | `admin/payments/refund`, `admin/payments/refunds/resolve` | Refund or resolve a manual refund |
-| GET | `admin/ledger` | Ledger summary and latest reconciliation |
-| POST | `admin/ledger/reconcile` | Run reconciliation with body `{}` |
-| POST | `admin/ledger/adjust-check` | Check adjustment permission; does not change balances |
-| GET | `admin/jobs` | Background jobs, 50 per page |
+| GET | `me/wallet` | 本人余额和账本记录 |
+| POST | `me/wallet/topup` | 使用 `amountMinor` 演示充值；需要在演示站点设置 `DS_DEMO_TOPUP=true` |
+| POST | `me/wallet/topup-order` | 创建用于外部支付的充值订单 |
+| POST | `orders/balance` | 使用 `id` 和 `version` 以余额支付订单 |
+| GET | `payments/channels` | 可用的外部支付渠道 |
+| POST | `orders/checkout` | 发起外部支付 |
+| GET | `orders/payments`、`payments/checkout` | 支付和退款记录；收银状态 |
+| POST | `payments/callback/{channelId}` | 支付提供方回调；见[支付](INTEGRATIONS.md#支付) |
+| POST | `payments/demo/simulate` | 在演示站点模拟回调 |
+| POST | `admin/orders/refund` | 使用 `id`、`version` 和 `reason` 冲正余额支付（`duplicate`、`undelivered`、`reconciliation`、`customer_request`） |
+| GET | `admin/payments` | 支付渠道、支付记录、待核对款项和退款 |
+| POST | `admin/payments/channels` | 配置渠道和轮换密钥；仅所有者可用 |
+| POST | `admin/payments/query`、`admin/payments/refunds/query` | 向支付提供方查询 |
+| POST | `admin/payments/refund`、`admin/payments/refunds/resolve` | 退款或处理人工退款 |
+| GET | `admin/ledger` | 账本汇总和最近一次对账结果 |
+| POST | `admin/ledger/reconcile` | 以 `{}` 为请求体执行对账 |
+| POST | `admin/ledger/adjust-check` | 检查调账权限；不会修改余额 |
+| GET | `admin/jobs` | 后台任务，每页 50 条 |
 
-## Upstreams and services
+## 上游与服务
 
-| Method | Path | Description |
+| 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `admin/upstreams` | Upstream accounts, capabilities and endpoints |
-| POST | `admin/upstreams` | Create or edit an upstream account |
-| POST | `admin/upstreams/endpoints` | Add, enable or disable an authorized endpoint |
-| POST | `admin/upstreams/mock` | Change mock behavior on a demo site |
-| GET | `services`, `admin/services` | List services, or read one with `id` |
-| POST | `services/renew` | Create a renewal order |
-| POST | `services/suspend`, `services/resume` | Suspend or resume own service |
-| POST | `services/terminate-request` | Request termination |
-| POST | `services/sync`, `admin/services/sync` | Queue a status refresh |
-| POST | `admin/services/suspend`, `admin/services/resume`, `admin/services/terminate` | Administrative service actions |
-| GET | `admin/operations` | Upstream operations; filters `id`, `service`, `state`, `manual` and `offset` |
-| POST | `admin/operations/lookup`, `admin/operations/link`, `admin/operations/retry`, `admin/operations/refund`, `admin/operations/close` | Resolve uncertain operations |
+| GET | `admin/upstreams` | 上游账号、能力和端点 |
+| POST | `admin/upstreams` | 创建或编辑上游账号 |
+| POST | `admin/upstreams/endpoints` | 添加、启用或停用授权端点 |
+| POST | `admin/upstreams/mock` | 修改演示站点的模拟行为 |
+| GET | `services`、`admin/services` | 查询服务列表，或通过 `id` 读取单个服务 |
+| POST | `services/renew` | 创建续费订单 |
+| POST | `services/suspend`、`services/resume` | 暂停或恢复本人服务 |
+| POST | `services/terminate-request` | 申请终止 |
+| POST | `services/sync`、`admin/services/sync` | 将状态刷新加入队列 |
+| POST | `admin/services/suspend`、`admin/services/resume`、`admin/services/terminate` | 管理员服务操作 |
+| GET | `admin/operations` | 上游操作；筛选参数 `id`、`service`、`state`、`manual` 和 `offset` |
+| POST | `admin/operations/lookup`、`admin/operations/link`、`admin/operations/retry`、`admin/operations/refund`、`admin/operations/close` | 处理结果不确定的操作 |
 
-## Plugins and marketplace
+## 插件与市场
 
-| Method | Path | Description |
+| 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `admin/plugins` | Plugins, trusted keys and endpoints; use `id` for details |
-| POST | `admin/plugins/keys`, `admin/plugins/keys/revoke` | Add or revoke a trusted publisher key |
-| POST | `admin/plugins/endpoints` | Manage plugin endpoints |
-| POST | `admin/plugins/import` | Verify and stage a signed package |
-| POST | `admin/plugins/grants` | Set permissions for a plugin version |
-| POST | `admin/plugins/settings`, `admin/plugins/settings/restore`, `admin/plugins/test` | Save, restore or test settings |
-| POST | `admin/plugins/enable`, `admin/plugins/disable`, `admin/plugins/isolate`, `admin/plugins/upgrade`, `admin/plugins/uninstall` | Change plugin state |
-| POST | `admin/plugins/preview` | Preview a theme |
-| GET | `admin/plugins/events` | Event deliveries; filters `plugin`, `state` and `offset` |
-| POST | `admin/plugins/events/replay` | Replay an event |
-| GET | `admin/plugins/market` | Marketplace configuration and entries |
-| POST | `admin/plugins/market/config`, `admin/plugins/market/refresh`, `admin/plugins/market/review`, `admin/plugins/market/install` | Configure, refresh, review and install from the marketplace |
-| GET | `appearance`, `admin/appearance` | Site appearance |
+| GET | `admin/plugins` | 插件、可信密钥和端点；使用 `id` 查看详情 |
+| POST | `admin/plugins/keys`、`admin/plugins/keys/revoke` | 添加或撤销可信发布者密钥 |
+| POST | `admin/plugins/endpoints` | 管理插件端点 |
+| POST | `admin/plugins/import` | 校验并暂存已签名的包 |
+| POST | `admin/plugins/grants` | 设置插件版本的权限 |
+| POST | `admin/plugins/settings`、`admin/plugins/settings/restore`、`admin/plugins/test` | 保存、恢复或测试设置 |
+| POST | `admin/plugins/enable`、`admin/plugins/disable`、`admin/plugins/isolate`、`admin/plugins/upgrade`、`admin/plugins/uninstall` | 更改插件状态 |
+| POST | `admin/plugins/preview` | 预览主题 |
+| GET | `admin/plugins/events` | 事件投递记录；筛选参数 `plugin`、`state` 和 `offset` |
+| POST | `admin/plugins/events/replay` | 重新投递事件 |
+| GET | `admin/plugins/market` | 市场配置和目录条目 |
+| POST | `admin/plugins/market/config`、`admin/plugins/market/refresh`、`admin/plugins/market/review`、`admin/plugins/market/install` | 配置、刷新、审核并从市场安装 |
+| GET | `appearance`、`admin/appearance` | 站点外观 |
 
-## Support and announcements
+## 工单与公告
 
-Attachments are limited to 5 MiB each, 5 per message and 20 per ticket. Allowed types are PNG, JPEG, WebP, PDF and plain text. Files are stored in `<data>/attachments/` and are served only after an access check. Internal ticket notes and their attachments are hidden from customers.
+附件每个最大 5 MiB，每条消息最多 5 个，每个工单最多 20 个。允许 PNG、JPEG、WebP、PDF 和纯文本。文件保存在 `<data>/attachments/`，每次下载都会检查访问权限。工单内部备注及其附件对客户不可见。
 
-| Method | Path | Description |
+| 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET, POST | `tickets` | List, read or create own tickets |
-| POST | `tickets/reply`, `tickets/state` | Reply to or close own ticket |
-| POST | `tickets/attachments`, `admin/tickets/attachments` | Upload an attachment |
-| GET | `tickets/attachments/{id}` | Download an attachment |
-| GET | `admin/tickets` | Support queue and ticket details |
-| POST | `admin/tickets/reply`, `admin/tickets/assign`, `admin/tickets/state` | Reply publicly or add an internal note, assign, close or reopen |
-| GET | `announcements` | Active announcements: `public` for visitors, plus `authenticated` for signed-in users |
-| GET, POST | `admin/announcements` | List, create or edit announcements |
-| POST | `admin/announcements/publish`, `admin/announcements/withdraw` | Publish now or on schedule; withdraw |
-| GET | `admin/overview` | Administrative overview |
+| GET、POST | `tickets` | 查询或创建本人工单 |
+| POST | `tickets/reply`、`tickets/state` | 回复或关闭本人工单 |
+| POST | `tickets/attachments`、`admin/tickets/attachments` | 上传附件 |
+| GET | `tickets/attachments/{id}` | 下载附件 |
+| GET | `admin/tickets` | 客服队列和工单详情 |
+| POST | `admin/tickets/reply`、`admin/tickets/assign`、`admin/tickets/state` | 公开回复或添加内部备注、分配、关闭或重新打开 |
+| GET | `announcements` | 有效公告：访客可见 `public`，登录用户还可看到 `authenticated` |
+| GET、POST | `admin/announcements` | 查询、创建或编辑公告 |
+| POST | `admin/announcements/publish`、`admin/announcements/withdraw` | 立即发布或定时发布；撤回 |
+| GET | `admin/overview` | 管理概览 |
