@@ -633,7 +633,7 @@ async function settleWallet(admin: Page, user: Page, click: (name: string) => Pr
   await expect(user.getByText('CNY −27.00')).toBeVisible()
   await layout(user)
   await admin.getByRole('link', { name: '订单管理' }).click()
-  await admin.locator('section').filter({ hasText: '通用计算' }).getByRole('button', { name: '查看详情' }).click()
+  await admin.locator('tbody tr').filter({ hasText: '通用计算' }).getByRole('button', { name: '查看详情' }).click()
   await manage('整单冲正')
   await expect(admin.getByRole('button', { name: '确认整单冲正' })).toBeDisabled()
   await admin.getByRole('dialog').getByRole('combobox').selectOption('undelivered')

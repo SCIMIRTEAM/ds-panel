@@ -184,13 +184,13 @@ test('demo · channel setup, external top-up, checkout callbacks, duplicate susp
     await expect(page.getByRole('heading', { name: '收银渠道 · 演示收银台', level: 2 })).toBeVisible()
     await checkLayout(page)
 
-    await btn('模拟支付成功（发送验签回调）').click()
+    await btn('模拟支付成功').click()
     await expect(page.getByRole('status')).toContainText('已核验入账')
     await btn('模拟重复回调').click()
     await expect(page.getByRole('status')).toContainText('重复回调已幂等忽略')
 
     // Simulate a second real payment on the same already-paid order -> suspense!
-    await btn('模拟同单第二笔来款').click()
+    await btn('模拟重复付款').click()
     await expect(page.getByRole('status')).toContainText('记入异常款账户')
 
     await page.getByRole('link', { name: '返回我的钱包' }).click()

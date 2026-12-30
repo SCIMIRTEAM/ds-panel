@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import Card from '../ui/Card.vue'
 import Field from '../ui/Field.vue'
 import Icon from '../ui/Icon.vue'
+import HintIcon from '../ui/HintIcon.vue'
 import PillButton from '../ui/PillButton.vue'
 import Segments from '../ui/Segments.vue'
 import { InstallError, post, type Review } from './api'
@@ -15,6 +16,8 @@ const database = reactive({
   migrationUser: '', migrationPassword: '', runtimeUser: '', runtimePassword: '',
 })
 const ca = ref<HTMLInputElement>()
+const caName = ref('')
+watch(ca, () => { caName.value = '' })
 const site = reactive({
   mode: 'demo', name: '', origin: props.origin, timezone: 'Asia/Shanghai', currency: 'CNY',
   email: '', password: '', confirm: '',
@@ -25,7 +28,6 @@ const busy = ref(false)
 const error = ref('')
 const title = ref<HTMLElement>()
 const errorField = ref('')
-const stepLabels = ['验证安装码', '环境检测', '数据库', '站点设置', '确认安装']
 const fields: Record<string, string> = {
   bad_name: 'name', bad_email: 'email', bad_origin: 'origin', bad_timezone: 'timezone', bad_password: 'confirm',
 }
@@ -41,27 +43,27 @@ const summary = computed(() => {
   ]
 })
 const errors: Record<string, string> = {
-  bad_target: '请核对本机授权的主机、端口和库名，或检查随包数据库配置。',
-  bad_tls: '请检查 TLS 模式和 PEM 格式的 CA 证书。远端必须验证证书和主机名。',
-  bad_schema: '请使用专用 schema。以小写字母或下划线开头，仅含小写字母、数字和下划线，最多 63 位。',
-  missing_credentials: '请为两个账号分别设置独立的用户名和密码，随包模式请检查私有凭据文件。',
-  db_unavailable: '无法连接数据库。请核对连接地址、账号、密码和证书。',
+  bad_target: '请核对授权的主机、端口、库名或随包数据库配置。',
+  bad_tls: '请检查 TLS 模式及 CA 证书，远程连接须验证证书和主机名。',
+  bad_schema: '模式名限 63 位，仅含小写字母、数字和下划线，不能以数字开头。',
+  missing_credentials: '两个账号需独立凭据，随包数据库请检查凭据文件。',
+  db_unavailable: '数据库连接失败，请核对地址、账号、密码和证书。',
   db_version: '请使用 PostgreSQL 15 或更高版本并启用 UTF-8 编码。',
   db_quota: '请确保迁移账号和运行账号可以同时连接数据库。',
-  migration_privileges: '请允许迁移账号创建专用 schema，或将空 schema 的所有权授予迁移账号。',
+  migration_privileges: '请允许迁移账号创建数据库模式或授予其空模式的所有权。',
   runtime_privileges: '请撤销运行账号的建表、临时表、角色继承和管理权限。',
   environment: '环境检测出现阻断，请返回重新检测。',
   bad_origin: '请使用部署时设置的规范站点地址。',
   bad_name: '站点名称需为 1 至 80 个可见字符。',
-  bad_timezone: '请输入有效的时区，例如 Asia/Shanghai 或 UTC。',
+  bad_timezone: '请输入有效时区，如 UTC。',
   bad_currency: '请选择支持的结算币种。',
-  bad_password: '两次密码须一致，请检查长度、字符种类和重复字符，避免包含邮箱。',
+  bad_password: '两次密码须一致，符合复杂度要求且不含邮箱。',
   bad_email: '请输入完整的管理员邮箱。',
-  session_required: '安装会话已过期。请在本机重新签发安装码并刷新页面。',
-  conflict: '安装正在进行或确认信息已失效。请访问站点首页确认进度。',
-  'DS-I301': '维护模式 DS-I301。请核对根密钥、数据库与安装标记。',
-  'DS-I302': '安装中断 DS-I302。请由本机操作者运行 ds-panel recover 核对安装批次。',
-  'DS-I305': '维护模式 DS-I305。目标已有数据。请在本机核对备份，换用专用空库并重新签发安装码。',
+  session_required: '安装会话已过期，请在本机重新签发安装码并刷新。',
+  conflict: '安装进行中或确认信息已失效，请查看首页。',
+  'DS-I301': '维护模式 DS-I301，请核对根密钥、数据库和安装标记。',
+  'DS-I302': '安装中断 DS-I302，请在本机执行 ds-panel recover 核对安装批次。',
+  'DS-I305': '目标库已有数据（DS-I305），请核对备份、换用空库并重新签发安装码。',
 }
 async function focusStep() {
   await nextTick()
@@ -101,7 +103,7 @@ async function advance() {
     await focusStep()
   } catch (err) {
     errorField.value = err instanceof InstallError ? fields[err.message] || '' : ''
-    error.value = (err instanceof InstallError && errors[err.message]) || '未能确认结果。请从站点首页检查安装状态。'
+    error.value = (err instanceof InstallError && errors[err.message]) || '结果未知，请在首页查看安装状态。'
   } finally {
     database.migrationPassword = database.runtimePassword = site.password = site.confirm = ''
     busy.value = false
@@ -110,42 +112,39 @@ async function advance() {
 </script>
 
 <template>
-  <form method="post" class="stack steps" autocomplete="off" @submit.prevent="advance">
-    <ol class="stepper" aria-label="安装进度">
-      <li v-for="(label, i) in stepLabels" :key="label" :aria-current="step === i + 1 ? 'step' : undefined"
-        :class="{ done: step > i + 1, current: step === i + 1 }">
-        <span class="bar" aria-hidden="true"></span>
-        <span class="node" aria-hidden="true">
-          <Icon v-if="step > i + 1" name="check" :size="14" />
-          <template v-else>{{ i + 1 }}</template>
-        </span>
-        <span class="label">{{ label }}</span>
-      </li>
-    </ol>
-    <p class="mobile-step" aria-hidden="true">第 {{ step }} 步 · {{ stepLabels[step - 1] }}</p>
-
+  <form method="post" class="page stack steps" autocomplete="off" @submit.prevent="advance">
     <Card v-if="step === 3" :entrance="0">
       <template #title><Icon name="server" module /><span ref="title" tabindex="-1">配置数据库</span></template>
+      <template #action>
+        <HintIcon label="数据库来源说明" :text="kind === 'bundled'
+          ? '随包数据库使用部署时配置的连接和账号。'
+          : '仅连接已授权的空库，迁移与运行需独立账号。'" />
+      </template>
       <Segments v-model="kind" label="数据库来源" :options="sources" />
-      <p v-if="kind === 'bundled'" class="secondary">使用部署时指定的 PostgreSQL。服务端直接读取两个专用账号的私有凭据。</p>
-      <p v-else-if="!external" class="secondary">请由本机操作者先设置 DS_EXTERNAL_DB_ADDR 和 DS_EXTERNAL_DB_NAME，再重启服务。</p>
-      <template v-else>
-        <p class="secondary">仅连接部署时授权的目标。请准备独立的空库和两个专用账号。</p>
-        <div class="pair">
+      <p v-if="kind === 'external' && !external" role="alert">请在主机上设置 DS_EXTERNAL_DB_ADDR 和 DS_EXTERNAL_DB_NAME 后重启服务。</p>
+      <template v-if="kind === 'external' && external">
+        <div class="form-grid">
           <Field v-model.trim="database.host" label="主机" required />
           <Field v-model="database.port" label="端口" inputmode="numeric" pattern="[0-9]{1,5}" required />
           <Field v-model.trim="database.name" label="库名" required />
-          <Field v-model.trim="database.schema" label="专用 schema" required />
+          <Field v-model.trim="database.schema" label="专用模式名" required />
         </div>
         <hr />
-        <h3>TLS 模式</h3>
+        <span class="field-label">TLS 模式</span>
         <Segments v-model="database.tls" label="TLS 模式" :options="tls" />
-        <label v-if="database.tls === 'verify-full'" class="stack">
-          CA 文件（可选，PEM，最多 64 KiB）
-          <input ref="ca" type="file" accept=".pem,.crt" />
-        </label>
+        <div v-if="database.tls === 'verify-full'" class="certificate">
+          <div class="row">
+            <span class="field-label">CA 证书（可选）</span>
+            <span class="form-help">PEM 格式，最大 64 KiB</span>
+          </div>
+          <div class="row">
+            <input ref="ca" hidden type="file" aria-label="CA 证书" accept=".pem,.crt" @change="caName = ca?.files?.[0]?.name ?? ''" />
+            <PillButton variant="secondary" icon="plus" @click="ca?.click()">选择文件</PillButton>
+            <span class="form-help" aria-live="polite">{{ caName || '未选择文件' }}</span>
+          </div>
+        </div>
         <hr />
-        <div class="pair">
+        <div class="form-grid">
           <Field v-model.trim="database.migrationUser" label="迁移账号" required />
           <Field v-model="database.migrationPassword" type="password" label="迁移密码" required />
           <Field v-model.trim="database.runtimeUser" label="运行账号" required />
@@ -157,12 +156,12 @@ async function advance() {
       <Card :entrance="0">
         <template #title><Icon name="sliders" module /><span ref="title" tabindex="-1">站点设置</span></template>
         <Segments v-model="site.mode" label="环境模式" :options="modes" />
-        <p class="secondary">演示和正式站点各用独立数据库与根密钥。安装后无法切换环境。</p>
+        <p class="warning">安装后无法切换环境，演示和正式站须使用独立数据库及根密钥。</p>
         <Field v-model="site.name" :error="errorField === 'name' ? error : undefined" label="站点名称" maxlength="80" required />
         <Field v-model="site.origin" :error="errorField === 'origin' ? error : undefined" label="规范站点地址" required />
-        <div class="pair">
+        <div class="form-grid">
           <Field v-model.trim="site.timezone" :error="errorField === 'timezone' ? error : undefined" label="展示时区" required />
-          <label class="currency">结算币种
+          <label>结算币种
             <select v-model="site.currency">
               <option v-for="item in ['CNY', 'USD', 'EUR', 'HKD', 'JPY', 'KRW', 'SGD', 'GBP', 'TWD']" :key="item">{{ item }}</option>
             </select>
@@ -171,9 +170,9 @@ async function advance() {
       </Card>
       <Card :entrance="1">
         <template #title><Icon name="user" module />首位管理员</template>
+        <template #action><HintIcon label="管理员密码要求" text="至少 12 位，含大写、小写、数字、符号中的三类和 6 个不同字符。" /></template>
         <Field v-model.trim="site.email" :error="errorField === 'email' ? error : undefined" label="管理员邮箱" autocomplete="username" inputmode="email" required />
-        <p class="secondary">密码至少 12 位，含大写、小写、数字和符号中的三类，至少 6 个不同字符。</p>
-        <div class="pair">
+        <div class="form-grid">
           <Field v-model="site.password" type="password" label="管理员密码" autocomplete="new-password" required />
           <Field v-model="site.confirm" :error="errorField === 'confirm' ? error : undefined" type="password" label="确认密码" autocomplete="new-password" required />
         </div>
@@ -181,8 +180,8 @@ async function advance() {
     </template>
     <template v-else>
       <Card paper :entrance="0">
-        <template #title><Icon name="check" /><span ref="title" tabindex="-1">确认安装</span></template>
-        <p>确认后将创建站点和首位管理员，并关闭安装入口。请核对以下信息。</p>
+        <template #title><Icon name="check" module /><span ref="title" tabindex="-1">确认安装</span></template>
+        <p>安装后将创建站点和首位管理员，并关闭安装入口。</p>
       </Card>
       <Card :entrance="1">
         <dl>
@@ -193,9 +192,9 @@ async function advance() {
       </Card>
     </template>
     <p v-if="error && !errorField" role="alert">{{ error }} <a v-if="step === 5" href="/">查看首页</a></p>
-    <div class="actions row">
+    <div class="form-actions">
       <PillButton variant="secondary" :disabled="busy" @click="back">上一步</PillButton>
-      <PillButton type="submit" :icon="step === 5 ? 'check' : 'arrow'" size="large" :loading="busy"
+      <PillButton type="submit" :icon="step === 5 ? 'check' : 'arrow'" :loading="busy"
         :disabled="step === 3 && kind === 'external' && !external">
         {{ step === 3 ? '验证并继续' : step === 4 ? '核对安装信息' : '确认并安装' }}
       </PillButton>
@@ -204,89 +203,12 @@ async function advance() {
 </template>
 
 <style scoped>
-.steps { gap: var(--space-lg) }
-.stepper {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: var(--space-sm);
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.stepper li {
-  position: relative;
-  display: grid;
-  justify-items: center;
-  gap: 8px;
-  min-width: 0;
-  text-align: center;
-  font: var(--label);
-  color: var(--text-secondary);
-}
-.stepper .node {
-  display: grid;
-  place-items: center;
-  min-width: 30px;
-  min-height: 30px;
-  padding: 0 8px;
-  border-radius: var(--radius-pill);
-  border: var(--line) solid var(--border);
-  background: var(--surface);
-  color: var(--text-secondary);
-  font: var(--label);
-}
-.stepper .label { overflow-wrap: anywhere }
-.stepper .bar { display: none }
-.stepper li.done { color: var(--text-primary) }
-.stepper li.done .node { background: var(--brand-soft); border-color: transparent; color: var(--brand-primary) }
-.stepper li.current { color: var(--link); font-weight: 600 }
-.stepper li.current .node { background: var(--brand-primary); border-color: var(--brand-primary); color: var(--on-primary); font-weight: 600 }
-.stepper li:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  top: 14px;
-  left: calc(50% + 22px);
-  width: calc(100% - 44px);
-  height: 2px;
-  border-radius: var(--radius-pill);
-  background: var(--border);
-}
-.stepper li.done:not(:last-child)::after { background: var(--brand-primary) }
-.mobile-step { display: none; margin: 0; font: var(--label); color: var(--text-secondary) }
-.pair { display: grid; gap: var(--space-md); grid-template-columns: minmax(0, 1fr) }
-@media (min-width: 580px) { .pair { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
-.currency { display: grid; gap: var(--space-xs); font: var(--label) }
-select, input[type=file] {
-  width: 100%; min-width: 0; max-width: 100%; min-height: 46px; font: var(--body); color: inherit; background: var(--well);
-  border-radius: var(--radius-control); border: var(--line) solid var(--field-edge); padding: 10px;
-}
-.actions { justify-content: space-between }
+.field-label { font: var(--label) }
+.certificate { display: grid; gap: var(--field-gap) }
+.warning { color: var(--warning); font: var(--body-small) }
 [role=alert] { color: var(--danger) }
 a { color: var(--link) }
 dl, dd { margin: 0 }
 dl > div { justify-content: space-between; padding-block: var(--space-md) }
 dl > div + div { border-top: var(--line) solid var(--divider) }
-@media (max-width: 639px) {
-  .stepper {
-    gap: 6px;
-    padding: var(--space-sm) var(--space-md);
-    background: var(--surface);
-    border: var(--line) solid var(--border);
-    border-radius: var(--radius-control);
-  }
-  .stepper li { display: block }
-  .stepper .node, .stepper .label { display: none }
-  .stepper .bar {
-    display: block;
-    width: 100%;
-    min-width: 0;
-    min-height: 6px;
-    height: 6px;
-    border-radius: var(--radius-pill);
-    background: var(--border);
-  }
-  .stepper li.done .bar, .stepper li.current .bar { background: var(--brand-primary) }
-  .stepper li::after { display: none }
-  .mobile-step { display: block }
-}
 </style>

@@ -212,13 +212,15 @@ test('service tickets · attachment upload/download, internal note isolation, su
     const createDlg = alicePage.getByRole('dialog')
     await expect(createDlg.getByRole('heading', { name: '提交新工单' })).toBeVisible()
     await createDlg.getByLabel('工单主题', { exact: true }).fill('实例网络延迟排查')
-    await createDlg.getByLabel('问题描述（纯文本）', { exact: true }).fill('实测延迟偏高 <img src=x onerror="window.__xss=1"> 请协助排查')
+    await createDlg.getByLabel('问题描述', { exact: true }).fill('实测延迟偏高 <img src=x onerror="window.__xss=1"> 请协助排查')
     const pngBuf = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52])
     await createDlg.locator('input[type="file"]').setInputFiles({
       name: 'latency-shot.png',
       mimeType: 'image/png',
       buffer: pngBuf,
     })
+    await expect(createDlg.getByRole('button', { name: '选择文件' })).toBeVisible()
+    await expect(createDlg.getByText(/latency-shot\.png/)).toBeVisible()
     await createDlg.getByRole('button', { name: '确认提交工单' }).click()
 
     await expect(alicePage.locator('p[role="status"]')).toContainText('工单已提交')

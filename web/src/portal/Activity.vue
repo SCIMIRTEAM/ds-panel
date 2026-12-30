@@ -3,6 +3,7 @@ import { onMounted, reactive, ref } from 'vue'
 import Card from '../ui/Card.vue'
 import Field from '../ui/Field.vue'
 import Icon from '../ui/Icon.vue'
+import LoadState from '../ui/LoadState.vue'
 import PillButton from '../ui/PillButton.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
 import { api, date, message } from './api'
@@ -21,6 +22,28 @@ const labels: Record<string, string> = {
   'mfa.disable': '解绑验证器', 'mfa.regenerate': '更新恢复码', 'mfa.recovery_used': '使用恢复码', 'mfa.verify': '二步验证',
   'admin.roles': '调整角色', 'admin.status': '更改账号状态', 'admin.registration': '更改注册设置',
   'admin.revoke': '撤销全部会话', 'admin.mfa_reset': '重置验证器', 'admin.recover': '签发恢复令牌',
+  'account.registration_ignored': '忽略重复注册', 'sessions.read': '查看会话', 'activity.read': '查看活动',
+  'shop.read': '查看商品', 'quote.create': '获取报价', 'orders.read': '查看订单', 'order.create': '创建订单',
+  'order.cancel': '取消订单', 'order.payment': '发起付款', 'order.balance': '余额支付', 'order.checkout': '渠道支付',
+  'order.payments.read': '查看支付记录', 'wallet.read': '查看钱包', 'wallet.topup': '演示充值', 'wallet.topup_order': '创建充值单',
+  'services.read': '查看实例', 'service.renew.create': '创建续费订单', 'service.suspend': '暂停实例', 'service.resume': '恢复实例',
+  'service.terminate_request': '申请终止实例', 'service.sync': '同步实例', 'payment.demo.simulate': '模拟支付',
+  'ticket.create': '提交工单', 'ticket.reply': '回复工单', 'ticket.close': '关闭工单', 'ticket.reopen': '重开工单',
+  'ticket.reply_public': '公开回复', 'ticket.note_internal': '添加内部备注', 'ticket.assign': '分派工单', 'ticket.attachment_upload': '上传附件',
+  'admin.users.read': '查看用户', 'admin.audit.read': '查看审计日志', 'admin.product.save': '保存商品', 'admin.product.status': '更新商品状态',
+  'admin.price.append': '添加价格', 'admin.mapping.append': '添加映射', 'admin.upstream.save': '保存上游账号',
+  'admin.upstream.mock': '配置上游演练', 'admin.upstream.endpoint.save': '保存上游端点', 'admin.order.cancel': '取消订单',
+  'admin.ledger.read': '查看账本', 'admin.jobs.read': '查看后台任务', 'admin.reconcile': '对账', 'admin.refund': '整单冲正',
+  'admin.payment.channel.save': '保存支付渠道', 'admin.payment.query': '查询支付', 'admin.payment.refund': '发起退款',
+  'admin.refund.query': '查询退款', 'admin.refund.resolve': '处理退款', 'admin.refund.check': '核对退款',
+  'admin.operation.lookup': '核对上游操作', 'admin.operation.link': '关联实例', 'admin.operation.close': '操作结案',
+  'admin.operation.refund': '未交付退款', 'admin.operation.retry': '重试上游操作', 'admin.service.terminate': '终止实例',
+  'admin.plugin.import': '导入插件', 'admin.plugin.grants': '更新插件授权', 'admin.plugin.settings': '保存插件设置',
+  'admin.plugin.settings.restore': '恢复插件设置', 'admin.plugin.test': '测试插件', 'admin.plugin.enable': '启用插件',
+  'admin.plugin.disable': '停用插件', 'admin.plugin.upgrade': '升级插件', 'admin.plugin.uninstall': '卸载插件',
+  'admin.plugin.isolate': '隔离插件', 'admin.plugin.key.add': '添加签名密钥', 'admin.plugin.key.revoke': '撤销签名密钥',
+  'admin.plugin.endpoint.save': '保存插件端点', 'admin.plugin.event.replay': '重放插件事件',
+  'admin.market.config': '配置市场', 'admin.market.install': '安装扩展', 'admin.market.refresh': '刷新市场', 'admin.market.review': '检查扩展',
   'recovery.complete': '重设密码', 'admin.adjust_check': '校验调账权限', 'site.install': '安装站点',
 }
 async function load(start = 0) {
@@ -39,27 +62,30 @@ onMounted(() => load())
 </script>
 
 <template>
+  <form v-if="admin" class="filter-bar audit-filters" @submit.prevent="load()">
+    <Field v-model.trim="filters.target" label="对象 ID" />
+    <Field v-model.trim="filters.action" label="操作" placeholder="操作代码" />
+    <Field v-model.trim="filters.request_id" label="请求号" />
+    <label>结果
+      <select v-model="filters.outcome">
+        <option value="">全部结果</option><option value="success">成功</option>
+        <option value="failure">失败</option><option value="denied">拒绝</option>
+      </select>
+    </label>
+    <PillButton type="submit" variant="secondary" icon="search" :loading="busy">查询审计日志</PillButton>
+  </form>
   <Card class="activity-card">
     <template #title><Icon name="activity" module />{{ admin ? '审计日志' : '我的安全活动' }}</template>
-    <template #action><span class="chip count-chip">{{ items.length }} 条</span></template>
-
-    <form v-if="admin" class="stack filter-block" @submit.prevent="load()">
-      <div class="filter-grid">
-        <Field v-model.trim="filters.target" label="对象 ID" />
-        <Field v-model.trim="filters.action" label="操作" placeholder="例如 session.login" />
-        <Field v-model.trim="filters.request_id" label="请求号" />
-        <label class="stack outcome-label">结果
-          <select v-model="filters.outcome">
-            <option value="">全部结果</option><option value="success">成功</option>
-            <option value="failure">失败</option><option value="denied">拒绝</option>
-          </select>
-        </label>
+    <template #action>
+      <div class="row">
+        <span class="small secondary">{{ items.length }} 条</span>
+        <PillButton variant="ghost" size="small" icon="refresh" :disabled="busy" @click="load(offset)">刷新</PillButton>
       </div>
-      <div class="action-row"><PillButton type="submit" icon="search" :loading="busy">查询审计日志</PillButton></div>
-    </form>
-    <p v-if="error" role="alert" class="alert-box">{{ error }}</p>
-    <p v-if="!busy && !items.length" class="empty-box empty-activity">暂无可见记录。</p>
-    <div v-if="items.length" class="data-table-wrap activity-wrap">
+    </template>
+    <LoadState v-if="error" state="error" :title="error" @retry="load(offset)" />
+    <LoadState v-else-if="busy && !items.length" state="loading" />
+    <LoadState v-else-if="!items.length" state="empty" title="暂无活动记录" />
+    <div v-else class="data-table-wrap admin-card-table">
       <table class="data-table activity-table">
         <thead>
           <tr>
@@ -74,8 +100,11 @@ onMounted(() => load())
           <tr v-for="(item, i) in items" :key="i">
             <td data-label="操作">
               <div class="cell action-cell">
-                <h3 class="action-title">{{ labels[item.action] || item.action }}</h3>
-                <span class="mono small secondary">{{ item.action }}</span>
+                <h3 class="action-title">{{ labels[item.action] || labels[item.action.replace(/^admin\./, '')] || '其他操作' }}</h3>
+                <details v-if="admin || !labels[item.action]" class="secondary">
+                  <summary>操作代码</summary>
+                  <code class="mono">{{ item.action }}</code>
+                </details>
               </div>
             </td>
             <td data-label="结果">
@@ -90,7 +119,10 @@ onMounted(() => load())
             <td v-if="admin" data-label="操作者与对象">
               <div class="cell mono small admin-target">
                 <span>操作者 {{ item.actor || '—' }} · 对象 {{ item.target }}</span>
-                <span v-if="item.metadata && Object.keys(item.metadata).length" class="secondary metadata">{{ JSON.stringify(item.metadata) }}</span>
+                <details v-if="item.metadata && Object.keys(item.metadata).length" class="secondary">
+                  <summary>详情</summary>
+                  {{ JSON.stringify(item.metadata) }}
+                </details>
               </div>
             </td>
             <td data-label="请求号">
@@ -100,37 +132,16 @@ onMounted(() => load())
         </tbody>
       </table>
     </div>
-    <div class="row spread pager">
+    <div v-if="!error && (offset || items.length >= 50)" class="pager">
       <PillButton variant="secondary" :disabled="busy || !offset" @click="load(offset - 50)">上一页</PillButton>
-      <PillButton variant="ghost" icon="refresh" :disabled="busy" @click="load(offset)">刷新</PillButton>
+      <span>第 {{ offset / 50 + 1 }} 页</span>
       <PillButton variant="secondary" :disabled="busy || items.length < 50" @click="load(offset + 50)">下一页</PillButton>
     </div>
   </Card>
 </template>
 
 <style scoped>
-.activity-card { min-width: 0; gap: var(--space-lg) }
-.count-chip { background: var(--surface-subtle); color: var(--text-secondary) }
-.filter-block { min-width: 0 }
-.filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: var(--space-md); align-items: end }
-.outcome-label { font: var(--label) }
-.outcome-label select {
-  min-width: 0; max-width: 100%; width: 100%; min-height: 46px;
-  color: inherit; font: var(--body); border: var(--line) solid var(--field-edge);
-  background: var(--well); border-radius: var(--radius-control); padding: var(--space-md);
-}
-.alert-box { padding: var(--space-md) var(--space-lg); border-radius: var(--radius-control); background: var(--danger-soft); line-height: 1.5 }
-.empty-activity { font: var(--body) }
-.activity-table :is(th, td) { overflow-wrap: anywhere }
-.cell { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; justify-items: start }
-.action-title { font: var(--body-strong); overflow-wrap: anywhere; min-width: 0 }
-.action-cell strong { color: var(--heading); font: var(--body-strong) }
-.badge-cell, .req-id { justify-items: end; text-align: right }
-.admin-target { overflow-wrap: anywhere; justify-items: start; text-align: left }
-.metadata { font-size: .72rem }
-.pager { gap: var(--space-xs) }
-@media (max-width: 640px) {
-  .activity-table .cell { justify-self: stretch; text-align: right; justify-items: end }
-  .activity-table .admin-target { justify-items: end }
-}
+.cell { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-xs); justify-items: start }
+.action-title { font: var(--body-strong) }
+summary { cursor: pointer; font: var(--label); color: var(--link) }
 </style>

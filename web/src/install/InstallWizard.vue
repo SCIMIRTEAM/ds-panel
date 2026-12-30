@@ -4,6 +4,8 @@ import Card from '../ui/Card.vue'
 import Field from '../ui/Field.vue'
 import Icon from '../ui/Icon.vue'
 import LoadState from '../ui/LoadState.vue'
+import PageHeader from '../ui/PageHeader.vue'
+import HintIcon from '../ui/HintIcon.vue'
 import PillButton from '../ui/PillButton.vue'
 import SetupSteps from './SetupSteps.vue'
 import CheckList from './CheckList.vue'
@@ -15,7 +17,7 @@ const message = ref('')
 const busy = ref(false)
 const checks = ref<api.Check[]>([])
 const field = ref<InstanceType<typeof Field>>()
-const title = ref<HTMLElement>()
+const title = ref<InstanceType<typeof PageHeader>>()
 let csrf = ''
 const step = ref(1)
 const external = ref(false)
@@ -23,10 +25,10 @@ const origin = ref('')
 const labels = ['验证安装码', '环境检测', '数据库', '站点设置', '确认安装']
 
 const unavailable = {
-  closed: ['安装入口未开启', '首次安装需由本机操作者确认数据目录为空，再执行 ds-panel init。'],
-  consumed: ['安装码已使用', '当前浏览器没有有效安装会话。请由本机操作者执行 ds-panel reissue-code，然后刷新状态。'],
-  expired: ['安装码已过期', '请由本机操作者检查系统时间并执行 ds-panel reissue-code，然后刷新状态。'],
-  error: ['无法读取引导状态', '请检查服务是否已启动，并通过本机回环地址或可信 HTTPS 入口访问。'],
+  closed: ['安装入口未开启', '确认数据目录为空后，在本机执行初始化命令。'],
+  consumed: ['安装码已使用', '当前会话无效，请在本机重新签发安装码并刷新。'],
+  expired: ['安装码已过期', '请检查系统时间，在本机重新签发安装码并刷新。'],
+  error: ['无法读取安装状态', '请检查服务，通过本机或可信 HTTPS 地址访问。'],
 }
 
 async function runChecks() {
@@ -71,19 +73,19 @@ async function update(submit = false) {
     } else if (err instanceof api.InstallError) {
       switch (err.message) {
         case 'backoff': message.value = '尝试过于频繁，请稍后再试。'; break
-        case 'state_read_only': message.value = '无法写入引导状态。请恢复数据卷和 state 目录的写权限后刷新状态。'; break
-        case 'invalid_code': message.value = '安装码无效、已使用或已过期。请核对安装码，必要时在本机重新签发。'; break
+        case 'state_read_only': message.value = '请恢复数据卷和状态目录的写权限后刷新。'; break
+        case 'invalid_code': message.value = '安装码无效、已使用或已过期，请核对或重新签发。'; break
         default: message.value = '验证失败，请检查访问地址并重试。'
       }
     } else {
-      message.value = '未收到验证结果，请刷新状态确认是否已领取。'
+      message.value = '验证结果未知，请刷新状态。'
     }
   } finally {
     busy.value = false
   }
   await nextTick()
   if (message.value) field.value?.focus()
-  else if (submit) title.value?.focus()
+  else if (submit) title.value?.$el.focus()
   if (phase.value === 'checking') await runChecks()
 }
 
@@ -94,34 +96,37 @@ onMounted(() => {
 </script>
 
 <template>
-  <main class="wizard stack">
-    <header class="wizard-head stack">
-      <div class="heading row">
-        <h1 ref="title" tabindex="-1">安装向导</h1>
-        <span class="step secondary">0{{ step }} / 05</span>
-      </div>
-      <ol v-if="!(phase === 'checking' && step >= 3)" class="stepper" aria-label="安装进度">
+  <main class="page stack wizard">
+    <PageHeader ref="title" title="安装向导" tabindex="-1" aria-label="安装向导">
+      <template #meta><span class="step">第 {{ step }} / {{ labels.length }} 步</span></template>
+      <template v-if="phase === 'ready' || (phase === 'checking' && step === 2)" #actions>
+        <PillButton v-if="phase === 'ready'" variant="ghost" size="small" icon="refresh" :disabled="busy" @click="update()">刷新状态</PillButton>
+        <PillButton v-else variant="ghost" size="small" icon="refresh" :loading="busy" @click="runChecks">重新检测</PillButton>
+      </template>
+    </PageHeader>
+    <div class="stack">
+      <ol class="stepper" aria-label="安装进度">
         <li v-for="(label, i) in labels" :key="label" :aria-current="step === i + 1 ? 'step' : undefined"
           :class="{ done: step > i + 1, current: step === i + 1 }">
           <span class="bar" aria-hidden="true"></span>
           <span class="node" aria-hidden="true">
-            <Icon v-if="step > i + 1" name="check" :size="14" />
+            <Icon v-if="step > i + 1" name="check" :size="16" />
             <template v-else>{{ i + 1 }}</template>
           </span>
           <span class="label">{{ label }}</span>
         </li>
       </ol>
-      <p v-if="!(phase === 'checking' && step >= 3)" class="mobile-step" aria-hidden="true">
-        第 {{ step }} 步 · {{ labels[step - 1] }}
+      <p class="mobile-step">
+        {{ labels[step - 1] }}
       </p>
-    </header>
+    </div>
 
     <Card v-if="phase === 'waiting'"><LoadState state="loading" /></Card>
     <template v-else-if="phase === 'ready'">
       <Card paper class="intro">
         <div class="stack">
-          <h2>领取安装权</h2>
-          <p>在服务主机的终端获取一次性安装码。安装码自签发起 15 分钟内有效。</p>
+          <h2>验证安装码</h2>
+          <p>从主机终端获取安装码，15 分钟内有效。</p>
         </div>
         <svg aria-hidden="true" viewBox="0 0 120 88" width="120" fill="none" stroke="var(--chart-selected)"
           stroke-width="3.2" stroke-dasharray="0.01 6" stroke-linecap="round">
@@ -136,36 +141,34 @@ onMounted(() => {
           <Field ref="field" v-model="code" type="password" label="一次性安装码" autocomplete="off"
             :readonly="busy" :error="message" placeholder="粘贴终端显示的安装码" required
             spellcheck="false" autocapitalize="off" @input="message = ''" />
-          <PillButton type="submit" size="large" icon="arrow" :loading="busy" :disabled="!code.trim()">
-            验证并检测环境
-          </PillButton>
+          <div class="form-actions">
+            <HintIcon label="安装码过期说明" text="安装码过期后，在本机执行 ds-panel reissue-code 重新签发。" />
+            <PillButton type="submit" icon="arrow" :loading="busy" :disabled="!code.trim()">验证并检测环境</PillButton>
+          </div>
         </form>
       </Card>
-      <div class="help row secondary">
-        <span>安装码过期时，在本机执行 <code>ds-panel reissue-code</code>。</span>
-        <PillButton variant="ghost" size="small" :disabled="busy" @click="update()">刷新状态</PillButton>
-      </div>
     </template>
     <template v-else-if="phase === 'checking'">
       <SetupSteps v-if="step >= 3" v-model:step="step" :external="external" :origin="origin" :csrf="csrf" />
       <template v-else>
-        <div class="heading row">
-          <p class="secondary">仅检测当前环境，不写入业务数据。</p>
-          <PillButton icon="refresh" :loading="busy" @click="runChecks">重新检测</PillButton>
-        </div>
         <p v-if="message" class="error" role="alert">{{ message }}</p>
         <Card v-if="busy && !checks.length"><LoadState state="loading" /></Card>
         <CheckList v-if="checks.length" :checks="checks" :aria-busy="busy" />
-        <PillButton v-if="checks.length" size="large" icon="arrow"
-          :disabled="busy || !!message || checks.some(item => item.status === 'block')" @click="step = 3">
-          配置数据库
-        </PillButton>
+        <div v-if="checks.length" class="form-actions">
+          <PillButton icon="arrow" :disabled="busy || !!message || checks.some(item => item.status === 'block')" @click="step = 3">
+            配置数据库
+          </PillButton>
+        </div>
       </template>
     </template>
     <Card v-else>
       <template #title><Icon name="alert" module />{{ unavailable[phase][0] }}</template>
       <p class="secondary">{{ unavailable[phase][1] }}</p>
-      <PillButton icon="refresh" :loading="busy" @click="update()">刷新状态</PillButton>
+      <code v-if="phase === 'closed'">ds-panel init</code>
+      <code v-else-if="phase !== 'error'">ds-panel reissue-code</code>
+      <div class="form-actions">
+        <PillButton icon="refresh" :loading="busy" @click="update()">刷新状态</PillButton>
+      </div>
     </Card>
   </main>
 </template>
@@ -173,11 +176,9 @@ onMounted(() => {
 <style scoped>
 .wizard {
   width: min(100%, 880px);
-  margin: clamp(16px, 5vh, 64px) auto 0;
-  padding-bottom: var(--space-xxxl);
+  margin: var(--gutter) auto 0;
+  padding-bottom: calc(var(--space-xxxl) + var(--safe-bottom));
 }
-.wizard-head { gap: var(--space-md) }
-.heading, .help { justify-content: space-between }
 .step { font: var(--code) }
 .stepper {
   display: grid;
@@ -191,7 +192,7 @@ onMounted(() => {
   position: relative;
   display: grid;
   justify-items: center;
-  gap: 8px;
+  gap: var(--space-sm);
   min-width: 0;
   text-align: center;
   font: var(--label);
@@ -228,9 +229,7 @@ onMounted(() => {
 .stepper li.done:not(:last-child)::after { background: var(--brand-primary) }
 .mobile-step { display: none; margin: 0; font: var(--label); color: var(--text-secondary) }
 .wizard .intro { grid-template-columns: minmax(0, 1fr) auto; align-items: center }
-.wizard .intro h2 { font: var(--app-bar-title) }
 .wizard .intro p { color: var(--paper-secondary); max-width: 26em }
-.help { font: var(--body-small) }
 code { font: var(--code) }
 .error { color: var(--danger) }
 @media (max-width: 639px) {

@@ -44,7 +44,7 @@ onMounted(() => {
         <div class="user">
           <strong :title="user.name || user.email">{{ user.name || user.email }}</strong>
           <span v-if="user.name" :title="user.email">{{ user.email }}</span>
-          <span class="chip">{{ roles[role] }}</span>
+          <span>{{ roles[role] }}</span>
         </div>
       </div>
       <PillButton variant="secondary" icon="logout" :loading="busy" @click="$emit('logout')">退出登录</PillButton>
@@ -68,7 +68,7 @@ onMounted(() => {
   margin: 0 var(--inset) var(--space-sm);
   padding: 9px 12px;
   border: var(--line) solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-module);
   font: var(--label);
   color: var(--text-secondary);
 }
@@ -91,7 +91,7 @@ a {
   min-height: var(--touch);
   padding: 6px var(--space-md);
   position: relative;
-  border-radius: 12px;
+  border-radius: var(--radius-module);
   text-decoration: none;
   color: var(--text-secondary);
   font-weight: 500;
@@ -127,9 +127,8 @@ footer {
 }
 .user { display: grid; gap: 2px; min-width: 0; font: var(--caption); color: var(--text-secondary) }
 .user strong { color: var(--text-primary); font: var(--body-strong) }
-.user .chip { display: block; font: var(--caption); padding: 2px 8px }
 @media (min-width: 768px) {
-  a { min-height: 36px }
+  a { min-height: var(--small-control-height) }
   nav {
     background:
       linear-gradient(var(--surface) 40%, transparent) top / 100% 32px local,
