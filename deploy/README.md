@@ -17,6 +17,8 @@ bash <(wget -qO- https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scri
 
 在已克隆的仓库根目录也可直接执行 `bash scripts/install.sh`。
 
+未归档的 Debian 版本遇到 APT 下载故障时，脚本会先用 IPv4 重试，再临时使用 Debian 官方源（优先 HTTPS）。回退过程仍校验签名，不改写系统源配置。
+
 ### 交互流程概要
 
 不带参数且在终端中运行时，按中文引导依次选择：

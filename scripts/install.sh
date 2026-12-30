@@ -117,6 +117,7 @@ PKG_MGR=""
 ARCH=""
 RPM_ARCH=""
 TMP_DIR=""
+APT_TMP_DIR=""
 
 # 数据库解析结果
 DB_IP=""
@@ -181,6 +182,9 @@ ensure_tmp_dir() {
 }
 
 cleanup() {
+  if [ -n "${APT_TMP_DIR:-}" ]; then
+    run_root rm -rf "$APT_TMP_DIR" || warn "清理临时 APT 目录失败：$APT_TMP_DIR"
+  fi
   if [ -n "${TMP_DIR:-}" ] && [ -d "${TMP_DIR:-}" ]; then
     # Go 模块缓存含只读目录/文件，先恢复属主写权限再删除，确保退出清理可靠
     chmod -R u+rwX "$TMP_DIR" 2>/dev/null || true
@@ -1104,6 +1108,7 @@ prompt_yes_no() {
 # ---------------------------------------------------------------- 依赖安装
 
 APT_UPDATED="false"
+APT_SOURCE="system"
 DEBIAN_ARCHIVE_SWITCHED="false"
 
 is_archived_debian_release() {
@@ -1149,32 +1154,128 @@ switch_debian_apt_to_archive() {
   warn "已将 Debian APT 源切换至 archive.debian.org，原文件备份为 *.ds-panel.bak。"
 }
 
+# 仅在下载失败后使用临时 Debian 官方源。独立的 lists 避免 apt-get update
+# 清理用户其他源的索引。_apt 需要能穿过此目录，不能放宽安装暂存目录的 0700 权限。
+prepare_debian_apt_sources() {
+  local scheme="$1" suite="$OS_VERSION_CODENAME"
+  local keyring="/usr/share/keyrings/debian-archive-keyring.gpg"
+  if ! [[ "$suite" =~ ^[a-z][a-z0-9-]*$ ]] || [ ! -r "$keyring" ]; then
+    warn "缺少有效的 Debian 发行代号或官方签名密钥，无法启用临时源。"
+    return 1
+  fi
+  if [ -z "$APT_TMP_DIR" ]; then
+    APT_TMP_DIR="$(run_root mktemp -d /tmp/ds-panel-apt.XXXXXX)" || return 1
+    run_root chmod 0711 "$APT_TMP_DIR" || return 1
+    run_root mkdir -m 0755 "$APT_TMP_DIR/lists" "$APT_TMP_DIR/sources.list.d" || return 1
+  fi
+  {
+    printf 'deb [signed-by=%s] %s://deb.debian.org/debian %s main\n' "$keyring" "$scheme" "$suite"
+    printf 'deb [signed-by=%s] %s://deb.debian.org/debian %s-updates main\n' "$keyring" "$scheme" "$suite"
+    printf 'deb [signed-by=%s] %s://deb.debian.org/debian-security %s-security main\n' "$keyring" "$scheme" "$suite"
+  } | run_root install -m 0644 /dev/stdin "$APT_TMP_DIR/sources.list"
+}
+
+# update、选包和 install 必须使用同一组源和索引。
+apt_command() {
+  local cmd="$1"
+  shift
+  if [ "$APT_SOURCE" != "system" ]; then
+    set -- -o Acquire::ForceIPv4=true -o Acquire::Retries=0 \
+      -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 "$@"
+  fi
+  if [ -n "$APT_TMP_DIR" ]; then
+    set -- -o "Dir::Etc::sourcelist=$APT_TMP_DIR/sources.list" \
+      -o "Dir::Etc::sourceparts=$APT_TMP_DIR/sources.list.d" \
+      -o "Dir::State::lists=$APT_TMP_DIR/lists" \
+      -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= "$@"
+  fi
+  if [ "$cmd" = "apt-cache" ]; then
+    apt-cache "$@"
+  elif [ "$OS_ID" = "debian" ] && ! is_archived_debian_release; then
+    # 固定诊断消息语言，保留 PostgreSQL 初始化时的系统区域设置。
+    run_root env DEBIAN_FRONTEND=noninteractive TZ=UTC LANGUAGE=C apt-get "$@"
+  else
+    run_root env DEBIAN_FRONTEND=noninteractive TZ=UTC apt-get "$@"
+  fi
+}
+
+apt_retry_fetch() {
+  local out="$1"
+  [ "$OS_ID" = "debian" ] && ! is_archived_debian_release || return 1
+  # 不能把验签、完整性校验、软件包冲突或 dpkg 故障当作网络错误。
+  if grep -Eiq 'GPG error|NO_PUBKEY|signature|not signed|unauthenticated|Hash Sum mismatch|unexpected size|dpkg.*error' <<<"$out"; then
+    return 1
+  fi
+  grep -Eq \
+    -e 'Failed to fetch|Unable to fetch some archives|Some (index )?files failed to download' \
+    -e 'Could not connect|Cannot initiate the connection|Network is unreachable|Connection timed out|Temporary failure resolving' \
+    -e '404 +Not Found|does (not|no longer) have a Release file' <<<"$out" || return 1
+
+  case "$APT_SOURCE" in
+    system)
+      warn "APT 下载失败，正在通过 IPv4 重试原软件源……"
+      APT_SOURCE="ipv4"
+      ;;
+    ipv4)
+      prepare_debian_apt_sources https || return 1
+      warn "原软件源仍不可用，本次安装临时使用 Debian 官方 HTTPS 源……"
+      APT_SOURCE="https"
+      ;;
+    https)
+      prepare_debian_apt_sources http || return 1
+      warn "官方 HTTPS 源下载失败，尝试 Debian 官方 HTTP 源，仍校验签名……"
+      APT_SOURCE="http"
+      ;;
+    *) return 1 ;;
+  esac
+  APT_UPDATED="false"
+}
+
 apt_update_once() {
   [ "$APT_UPDATED" = "true" ] && return 0
-
   if [ "$OS_ID" = "debian" ] && is_archived_debian_release; then
-    switch_debian_apt_to_archive
+    switch_debian_apt_to_archive || return 1
   fi
 
-  local out
-  if out="$(run_root env DEBIAN_FRONTEND=noninteractive apt-get update -qq 2>&1)"; then
-    APT_UPDATED="true"
-    return 0
+  local out f
+  set -- update -qq
+  if [ "$OS_ID" = "debian" ] && ! is_archived_debian_release; then
+    set -- "$@" -o APT::Update::Error-Mode=any
   fi
-
-  if [ "$OS_ID" = "debian" ] && [ "$DEBIAN_ARCHIVE_SWITCHED" != "true" ] \
-    && printf '%s\n' "$out" | grep -Eq '404|Not Found|does no longer have a Release file|does not have a Release file'; then
-    warn "Debian APT 源返回 404 或缺少 Release 文件，尝试切换至 archive.debian.org……"
-    switch_debian_apt_to_archive
-    if out="$(run_root env DEBIAN_FRONTEND=noninteractive apt-get update -qq 2>&1)"; then
-      APT_UPDATED="true"
-      return 0
+  while :; do
+    # PGDG 可能在首次更新索引之后才由 setup_pgdg_apt_repo 添加。
+    if [ -n "$APT_TMP_DIR" ]; then
+      for f in /etc/apt/sources.list.d/pgdg.list /etc/apt/sources.list.d/pgdg.sources; do
+        [ -f "$f" ] || continue
+        run_root ln -sf "$f" "$APT_TMP_DIR/sources.list.d/" || return 1
+      done
     fi
-  fi
-
-  printf '%s\n' "$out" >&2
-  return 1
+    if out="$(apt_command apt-get "$@" 2>&1)"; then
+      # 部分 APT 版本下载失败时只给出警告，继续沿用旧索引并返回 0。
+      if [ "$OS_ID" != "debian" ] || is_archived_debian_release \
+        || ! grep -Eq 'Failed to fetch|Some index files failed to download' <<<"$out"; then
+        APT_UPDATED="true"
+        return 0
+      fi
+    fi
+    apt_retry_fetch "$out" || { printf '%s\n' "$out" >&2; return 1; }
+  done
 }
+
+apt_install() {
+  local err rc
+  while :; do
+    apt_update_once || return 1
+    # 保持安装进度实时输出，仅截取 stderr 判断是否需要重新更新索引并重试。
+    if err="$(apt_command apt-get install -y -qq "$@" 2>&1 >&3)"; then
+      [ -z "$err" ] || printf '%s\n' "$err" >&2
+      return 0
+    else
+      rc=$?
+    fi
+    apt_retry_fetch "$err" || { printf '%s\n' "$err" >&2; return "$rc"; }
+  done
+} 3>&1
 
 is_gnu_wget() {
   command -v wget >/dev/null 2>&1 && wget --version 2>/dev/null | grep -qi 'GNU Wget'
@@ -1201,9 +1302,8 @@ install_base_deps() {
       [ "$need_openssl" = "true" ] && pkgs="$pkgs openssl"
       [ "$need_find" = "true" ] && pkgs="$pkgs findutils"
       if [ -n "$pkgs" ]; then
-        apt_update_once
         # shellcheck disable=SC2086
-        run_root env DEBIAN_FRONTEND=noninteractive TZ=UTC apt-get install -y -qq --no-install-recommends $pkgs
+        apt_install --no-install-recommends $pkgs
       fi
       ;;
     dnf | yum)
@@ -1270,8 +1370,7 @@ install_pg_client() {
   log "正在安装 PostgreSQL 客户端（psql）……"
   case "$PKG_MGR" in
     apt)
-      apt_update_once
-      run_root env DEBIAN_FRONTEND=noninteractive TZ=UTC apt-get install -y -qq --no-install-recommends postgresql-client
+      apt_install --no-install-recommends postgresql-client
       ;;
     dnf | yum)
       run_root "$PKG_MGR" install -y -q postgresql
@@ -1372,7 +1471,7 @@ find_installed_pg_ge15() {
 apt_pick_pg_pkg_ge15() {
   local v
   for v in 17 16 15; do
-    if apt-cache show "postgresql-${v}" >/dev/null 2>&1; then
+    if apt_command apt-cache show "postgresql-${v}" >/dev/null 2>&1; then
       printf 'postgresql-%s' "$v"
       return 0
     fi
@@ -1385,8 +1484,7 @@ setup_pgdg_apt_repo() {
   [ -n "$codename" ] || die "无法确定当前 Debian/Ubuntu 发行代号，无法配置 PGDG 源。"
 
   log "发行版自带 PostgreSQL 低于 15，正在添加官方 PGDG APT 源（${codename}-pgdg）……"
-  apt_update_once
-  run_root env DEBIAN_FRONTEND=noninteractive TZ=UTC apt-get install -y -qq --no-install-recommends ca-certificates curl gnupg
+  apt_install --no-install-recommends ca-certificates curl gnupg
 
   local base_url="https://apt.postgresql.org/pub/repos/apt"
   if ! http_url_exists "${base_url}/dists/${codename}-pgdg/Release"; then
@@ -1467,7 +1565,7 @@ install_local_postgresql() {
       fi
       [ -n "$pkg" ] || die "未能从 APT 源找到 PostgreSQL 15+ 软件包。"
       log "正在安装 ${pkg} ……"
-      run_root env DEBIAN_FRONTEND=noninteractive TZ=UTC apt-get install -y -qq "$pkg"
+      apt_install "$pkg"
       ;;
 
     dnf | yum)
@@ -2108,7 +2206,7 @@ ensure_git_package() {
   log "尝试通过系统包管理器安装 git……"
   case "$PKG_MGR" in
     apt)
-      apt_update_once && run_root env DEBIAN_FRONTEND=noninteractive TZ=UTC apt-get install -y -qq --no-install-recommends git
+      apt_install --no-install-recommends git
       ;;
     dnf | yum)
       run_root "$PKG_MGR" install -y -q git
@@ -3502,6 +3600,11 @@ install_native_mode() {
   local stage_dir="${TMP_DIR}/stage"
   acquire_native_binary "$stage_dir"
 
+  # 依赖下载失败时避免留下会被识别为已安装的程序文件。
+  if [ "$DB_MODE" = "local" ]; then
+    install_local_postgresql
+  fi
+
   # 准备用户与目录（先创建 ds-panel 用户以便写入 0600 密码文件）
   step "配置系统用户与目录权限"
   ensure_service_user
@@ -3510,7 +3613,6 @@ install_native_mode() {
 
   # 数据库配置
   if [ "$DB_MODE" = "local" ]; then
-    install_local_postgresql
     provision_local_database
   else
     if [ -n "$DB_ADMIN_USER" ] && [ -n "$DB_ADMIN_PASSWORD" ]; then
@@ -3593,8 +3695,8 @@ install_docker_deps() {
     case "$PKG_MGR" in
       apt)
         apt_update_once
-        if run_root env DEBIAN_FRONTEND=noninteractive TZ=UTC apt-get install -y -qq docker.io docker-compose-v2 2>/dev/null \
-          || run_root env DEBIAN_FRONTEND=noninteractive TZ=UTC apt-get install -y -qq docker.io docker-compose-plugin 2>/dev/null; then
+        if apt_install docker.io docker-compose-v2 2>/dev/null \
+          || apt_install docker.io docker-compose-plugin 2>/dev/null; then
           pkg_ok="true"
         fi
         ;;

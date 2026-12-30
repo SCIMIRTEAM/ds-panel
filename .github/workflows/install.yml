@@ -24,7 +24,9 @@ jobs:
       - name: bash -n scripts/install.sh
         run: bash -n scripts/install.sh
       - name: shellcheck scripts/install.sh
-        run: shellcheck scripts/install.sh
+        run: shellcheck scripts/install.sh tests/install-apt.sh
+      - name: APT fallback tests
+        run: bash tests/install-apt.sh
 
       - name: Fallback branch tests and interactive default prompt
         shell: bash
