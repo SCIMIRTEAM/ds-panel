@@ -484,7 +484,7 @@ onBeforeUnmount(stopPolling)
           </div>
         </div>
 
-        <template v-if="runtime?.canRollback && !isRunning" #footer>
+        <template v-if="runtime?.canRollback && !isRunning && runtime.rollbackVersion !== current?.version" #footer>
           <div class="row">
             <span class="form-help">可回滚至上一版本：<strong class="mono">{{ runtime.rollbackVersion }}</strong></span>
           </div>
@@ -746,6 +746,7 @@ p.small { margin: 0 }
   border: 1px solid var(--border);
   min-width: 0;
 }
+.step-item strong { white-space: nowrap; flex: none }
 .step-item[data-state="running"] { border-color: var(--info) }
 .step-item[data-state="done"] { border-color: var(--success) }
 .step-item[data-state="failed"] { border-color: var(--danger) }
