@@ -1168,11 +1168,13 @@ prepare_debian_apt_sources() {
     run_root chmod 0711 "$APT_TMP_DIR" || return 1
     run_root mkdir -m 0755 "$APT_TMP_DIR/lists" "$APT_TMP_DIR/sources.list.d" || return 1
   fi
+  # HTTPS 回退到 HTTP 时需覆盖已有文件，避免 install 重新打开管道的 /dev/stdin。
   {
     printf 'deb [signed-by=%s] %s://deb.debian.org/debian %s main\n' "$keyring" "$scheme" "$suite"
     printf 'deb [signed-by=%s] %s://deb.debian.org/debian %s-updates main\n' "$keyring" "$scheme" "$suite"
     printf 'deb [signed-by=%s] %s://deb.debian.org/debian-security %s-security main\n' "$keyring" "$scheme" "$suite"
-  } | run_root install -m 0644 /dev/stdin "$APT_TMP_DIR/sources.list"
+  } | (umask 077; run_root tee "$APT_TMP_DIR/sources.list" >/dev/null) || return 1
+  run_root chmod 0644 "$APT_TMP_DIR/sources.list"
 }
 
 # update、选包和 install 必须使用同一组源和索引。

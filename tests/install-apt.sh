@@ -38,6 +38,8 @@ run_case() (
       [[ "$source" == "$dir"/ds-panel-apt.*/sources.list ]] || return 99
       [ "$parts" = "${source%/*}/sources.list.d" ] && [ -d "$parts" ] || return 99
       [ "$lists" = "${source%/*}/lists" ] && [ -d "$lists" ] || return 99
+      [ "$(stat -c %a "$source")" = 644 ] || return 99
+      [ "$(wc -l <"$source")" -eq 3 ] || return 99
       mode=https
       if grep -q ' http://' "$source"; then mode=http; fi
       local prefix="deb [signed-by=$dir/usr/share/keyrings/debian-archive-keyring.gpg] $mode://deb.debian.org"
@@ -80,7 +82,10 @@ run_case() (
   run_root() {
     case "$1" in
       env) fake_apt "$@" ;;
-      mktemp|chmod|mkdir|ln|install|rm)
+      tee)
+        [ "$#" -eq 2 ] && [ "$2" = "$APT_TMP_DIR/sources.list" ] && [[ "$2" == "$dir"/ds-panel-apt.* ]] || return 99
+        "$@" ;;
+      mktemp|chmod|mkdir|ln|rm)
         [[ "${!#}" == "$dir"/ds-panel-apt.* ]] || return 99
         "$@" ;;
       *) echo "意外的提权命令 $1" >&2; return 99 ;;
