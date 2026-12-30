@@ -141,13 +141,13 @@ test('production · blocks local endpoints and SSRF targets across light and dar
     await page.emulateMedia({ colorScheme: 'light' })
     const { password } = await app.install(page)
     await page.getByRole('link', { name: '上游账号' }).click()
-    await expect(page.getByText('正式环境 · 禁止 Mock')).toBeVisible()
+    await expect(page.getByText('正式环境')).toBeVisible()
     await expect(page.getByRole('alert')).toContainText('公网 HTTPS 端点')
     await checkLayout(page)
 
-    await page.getByRole('button', { name: '新增出站端点' }).click()
+    await page.getByRole('button', { name: '新增端点' }).click()
     const dlg = page.getByRole('dialog')
-    await expect(dlg.getByText('受控本地回环测试目标')).toHaveCount(0)
+    await expect(dlg.getByText('允许本地回环测试')).toHaveCount(0)
     await dlg.getByLabel('当前账号密码', { exact: true }).fill(password)
     await page.getByRole('button', { name: '验证身份' }).click()
     await expect(dlg.getByText('已验证身份')).toBeVisible()
@@ -191,7 +191,7 @@ test('demo · generic-rest config with masked secret, real local REST delivery a
 
     // 1. Owner registers controlled local REST endpoint & generic-rest upstream account with encrypted credential.
     await page.getByRole('link', { name: '上游账号' }).click()
-    await btn('新增出站端点').click()
+    await btn('新增端点').click()
     await dlg.getByLabel('端点标识', { exact: true }).fill('rest-local')
     await dlg.getByLabel('端点名称', { exact: true }).fill('本地 REST 契约服务')
     await dlg.getByLabel('基础地址', { exact: true }).fill(restSrv.url)
@@ -202,11 +202,11 @@ test('demo · generic-rest config with masked secret, real local REST delivery a
     await btn('保存配置').click()
     await expect(page.getByText('授权出站端点已保存')).toBeVisible()
 
-    await btn('新增上游账号').click()
+    await btn('新增账号').click()
     await dlg.getByLabel('账号名称', { exact: true }).fill('通用 REST 上游')
     await dlg.getByLabel('适配器类型').selectOption('generic-rest')
     await dlg.getByLabel('已授权出站端点').selectOption('rest-local')
-    await dlg.getByLabel('认证凭据（Vault 加密存储，留空保留现有凭据）', { exact: true }).fill(restSrv.token)
+    await dlg.getByLabel('认证凭据', { exact: true }).fill(restSrv.token)
     await btn('保存配置').click()
     await expect(page.getByText('上游账号已保存')).toBeVisible()
     await expect(page.getByText('通用 REST 适配器', { exact: true })).toBeVisible()
@@ -269,13 +269,13 @@ test('demo · generic-rest config with masked secret, real local REST delivery a
 
     await page.getByRole('link', { name: '实例与处置' }).click()
     await expect.poll(async () => {
-      await btn('刷新数据').click()
+      await btn('刷新').click()
       return await page.getByRole('radio', { name: '人工处置 (1)' }).count()
     }, { timeout: 20_000 }).toBeGreaterThan(0)
 
     await page.getByRole('radio', { name: '人工处置 (1)' }).check()
-    await expect(page.getByText(/invalid_evidence/)).toBeVisible()
-    await btn('进入人工处置').click()
+    await expect(page.locator('[data-error-code=invalid_evidence]')).toHaveText('核验证据无效')
+    await btn('人工处置').click()
     await dlg.getByLabel('处置动作').selectOption('close_unexecuted')
     await dlg.getByLabel('处置原因', { exact: true }).fill('上游返回缺少远端ID且不支持对查')
     await dlg.getByLabel('核实证据', { exact: true }).fill('已在本地契约服务确认无新实例')

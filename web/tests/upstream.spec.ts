@@ -118,13 +118,13 @@ test('production · blocks mock upstream adapter in UI and API across both theme
     await app.install(page)
     await page.getByRole('link', { name: '上游账号' }).click()
     await expect(page.getByRole('heading', { name: '上游账号管理' })).toBeVisible()
-    await expect(page.getByText('正式环境 · 禁止 Mock')).toBeVisible()
-    await expect(page.getByRole('alert')).toContainText('正式站严禁启用 Mock')
+    await expect(page.getByText('正式环境')).toBeVisible()
+    await expect(page.getByRole('alert')).toContainText('正式站禁用模拟适配器')
     await checkLayout(page)
 
-    await page.getByRole('button', { name: '新增上游账号' }).click()
+    await page.getByRole('button', { name: '新增账号' }).click()
     const options = await page.getByRole('dialog').locator('select').first().locator('option').allInnerTexts()
-    expect(options.some(t => t.includes('Mock'))).toBe(false)
+    expect(options.some(t => t.includes('模拟适配器'))).toBe(false)
     await checkLayout(page)
     await page.getByRole('button', { name: '关闭弹层' }).click()
 
@@ -161,15 +161,15 @@ test('demo · upstream lifecycle, disconnect recovery, risk suspend, termination
 
     // 1. Configure Mock upstream in disconnect mode to verify real recovery in browser.
     await page.getByRole('link', { name: '上游账号' }).click()
-    await expect(page.getByText('演示环境 · 允许 Mock')).toBeVisible()
-    await adminBtn('新增上游账号').click()
+    await expect(page.getByText('演示环境')).toBeVisible()
+    await adminBtn('新增账号').click()
     await adminField('账号名称').fill('本地演练上游')
     await page.getByRole('dialog').getByLabel('适配器类型').selectOption('mock')
     await adminBtn('保存配置').click()
-    await expect(page.getByText('Mock 演示适配器')).toBeVisible()
+    await expect(page.getByText('模拟适配器')).toBeVisible()
 
     await adminBtn('配置演练').click()
-    await page.getByRole('dialog').getByLabel('演练行为模式').selectOption('disconnect')
+    await page.getByRole('dialog').getByLabel('演练模式').selectOption('disconnect')
     await adminBtn('保存配置').click()
     await expect(page.getByText('已受理但断连')).toBeVisible()
     await checkLayout(page)
@@ -251,7 +251,7 @@ test('demo · upstream lifecycle, disconnect recovery, risk suspend, termination
       // Switch Mock to immediate for rapid suspend/resume/renew interaction.
       await page.getByRole('link', { name: '上游账号' }).click()
       await adminBtn('配置演练').click()
-      await page.getByRole('dialog').getByLabel('演练行为模式').selectOption('immediate')
+      await page.getByRole('dialog').getByLabel('演练模式').selectOption('immediate')
       await adminBtn('保存配置').click()
 
       // User manual refresh, renew, and check detail sheet.
@@ -279,13 +279,13 @@ test('demo · upstream lifecycle, disconnect recovery, risk suspend, termination
       // Wait for renewal operation to complete (revision advances to r2), then admin suspends with risk_control.
       await page.getByRole('link', { name: '实例与处置' }).click()
       await expect(async () => {
-        await adminBtn('刷新数据').click()
-        await expect(page.getByText('修订 r2')).toBeVisible({ timeout: 1500 })
+        await adminBtn('刷新').click()
+        await expect(page.getByText('修订 2')).toBeVisible({ timeout: 1500 })
       }).toPass({ timeout: 15_000 })
       await checkLayout(page)
       await adminBtn('管理实例').click()
       await adminBtn('暂停实例').click()
-      await page.getByRole('dialog').getByLabel('暂停业务原因').selectOption('risk_control')
+      await page.getByRole('dialog').getByLabel('暂停原因').selectOption('risk_control')
       await adminBtn('确认暂停').click()
       await expect(page.getByText('暂停操作已入队')).toBeVisible()
       await expect(async () => {
@@ -308,7 +308,7 @@ test('demo · upstream lifecycle, disconnect recovery, risk suspend, termination
       // Admin executes termination (with out_of_order mode enabled first).
       await page.getByRole('link', { name: '上游账号' }).first().click()
       await adminBtn('配置演练').click()
-      await page.getByRole('dialog').getByLabel('演练行为模式').selectOption('out_of_order')
+      await page.getByRole('dialog').getByLabel('演练模式').selectOption('out_of_order')
       await adminBtn('保存配置').click()
 
       await page.getByRole('link', { name: '实例与处置' }).first().click()
@@ -317,14 +317,14 @@ test('demo · upstream lifecycle, disconnect recovery, risk suspend, termination
       await page.getByRole('dialog').getByLabel('输入「' + serviceNo + '」确认目标').fill(serviceNo)
       await adminBtn('确认执行终止').click()
       await expect(async () => {
-        await adminBtn('刷新数据').click()
+        await adminBtn('刷新').click()
         await expect(page.locator('.badge').filter({ hasText: '已终止' }).first()).toBeVisible({ timeout: 1500 })
       }).toPass({ timeout: 15_000 })
 
       // Quota-exceeded provision -> Manual intervention tab -> restore quota -> manual retry!
       await page.getByRole('link', { name: '上游账号' }).first().click()
       await adminBtn('配置演练').click()
-      await page.getByRole('dialog').getByLabel('演练行为模式').selectOption('quota_exceeded')
+      await page.getByRole('dialog').getByLabel('演练模式').selectOption('quota_exceeded')
       await adminBtn('保存配置').click()
 
       await user.getByRole('link', { name: '商城' }).first().click()
@@ -337,20 +337,20 @@ test('demo · upstream lifecycle, disconnect recovery, risk suspend, termination
       await page.getByRole('link', { name: '实例与处置' }).first().click()
       await page.getByRole('radio', { name: /人工处置/ }).check()
       await expect(async () => {
-        await adminBtn('刷新数据').click()
-        await expect(page.getByText('quota_exceeded')).toBeVisible({ timeout: 1500 })
+        await adminBtn('刷新').click()
+        await expect(page.locator('[data-error-code=quota_exceeded]')).toHaveText('额度不足', { timeout: 1500 })
       }).toPass({ timeout: 15_000 })
       await checkLayout(page)
 
       // Restore quota to immediate, then run manual retry on the manual intervention page.
       await page.getByRole('link', { name: '上游账号' }).first().click()
       await adminBtn('配置演练').click()
-      await page.getByRole('dialog').getByLabel('演练行为模式').selectOption('immediate')
+      await page.getByRole('dialog').getByLabel('演练模式').selectOption('immediate')
       await adminBtn('保存配置').click()
 
       await page.getByRole('link', { name: '实例与处置' }).first().click()
       await page.getByRole('radio', { name: /人工处置/ }).check()
-      await adminBtn('进入人工处置').click()
+      await adminBtn('人工处置').click()
       await page.getByRole('dialog').getByLabel('处置动作').selectOption('retry')
       await adminField('处置原因').fill('上游额度已补充')
       await adminField('核实证据').fill('已核对上游日志确认未执行')
