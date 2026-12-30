@@ -86,7 +86,7 @@ onMounted(() => load())
     <LoadState v-else-if="busy && !items.length" state="loading" />
     <LoadState v-else-if="!items.length" state="empty" title="暂无活动记录" />
     <div v-else class="data-table-wrap admin-card-table">
-      <table class="data-table activity-table">
+      <table class="data-table activity-table" :class="{ 'admin-activity-table': admin }">
         <thead>
           <tr>
             <th scope="col">操作</th>
@@ -118,7 +118,8 @@ onMounted(() => load())
             </td>
             <td v-if="admin" data-label="操作者与对象">
               <div class="cell mono small admin-target">
-                <span>操作者 {{ item.actor || '—' }} · 对象 {{ item.target }}</span>
+                <span>操作者 {{ item.actor || '—' }}</span>
+                <span class="secondary">对象 {{ item.target }}</span>
                 <details v-if="item.metadata && Object.keys(item.metadata).length" class="secondary">
                   <summary>详情</summary>
                   {{ JSON.stringify(item.metadata) }}
@@ -143,5 +144,13 @@ onMounted(() => load())
 <style scoped>
 .cell { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-xs); justify-items: start }
 .action-title { font: var(--body-strong) }
-summary { cursor: pointer; font: var(--label); color: var(--link) }
+.activity-table th { white-space: nowrap }
+summary { cursor: pointer; font: var(--label); color: var(--link); white-space: nowrap }
+@container (width > 1060px) {
+  .admin-activity-table { table-layout: fixed }
+  .admin-activity-table th:nth-child(1) { width: 9.5rem }
+  .admin-activity-table th:nth-child(2) { width: 6.5rem }
+  .admin-activity-table th:nth-child(3) { width: 10rem }
+  .admin-activity-table th:nth-child(5) { width: 18.25rem }
+}
 </style>

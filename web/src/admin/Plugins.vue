@@ -790,19 +790,44 @@ onMounted(load)
             </option>
           </select>
         </label>
-        <div v-if="activeOrLatestVersion" class="stack small detail">
-          <div class="row spread"><span class="secondary">版本 / API / 核心</span><span class="mono">{{ activeOrLatestVersion.version }} · {{ activeOrLatestVersion.manifest.api }} · {{ activeOrLatestVersion.manifest.core }}</span></div>
-          <div class="row spread"><span class="secondary">签名密钥</span><span class="mono">{{ activeOrLatestVersion.keyId || '无' }}（{{ activeOrLatestVersion.signatureVerified ? '已验签' : '未验签' }}）</span></div>
-          <span class="mono secondary">SHA-256 {{ activeOrLatestVersion.digest }}</span>
-          <div><strong>声明能力：</strong>{{ activeOrLatestVersion.manifest.capabilities.map(c => capLabels[c] || c).join('、') || '无' }}</div>
-          <div><strong>已授权限：</strong>{{ activeOrLatestVersion.grants.map(c => capLabels[c] || c).join('、') || '尚未批准' }}</div>
-          <div v-if="activeOrLatestVersion.manifest.hooks.length">
-            <strong>同步钩子：</strong>{{ activeOrLatestVersion.manifest.hooks.map(h => (hookLabels[h.name] ?? h.name) + '（优先级 ' + h.priority + '）').join('、') }}
+        <dl v-if="activeOrLatestVersion" class="detail detail-kv">
+          <div class="detail-row">
+            <dt>版本</dt>
+            <dd class="mono">{{ activeOrLatestVersion.version }}</dd>
           </div>
-          <div v-if="activeOrLatestVersion.manifest.events.length">
-            <strong>事件订阅：</strong>{{ activeOrLatestVersion.manifest.events.map(e => eventLabels[e.type] ?? e.type).join('、') }}
+          <div class="detail-row">
+            <dt>API 版本</dt>
+            <dd class="mono">{{ activeOrLatestVersion.manifest.api }}</dd>
           </div>
-        </div>
+          <div class="detail-row">
+            <dt>核心版本</dt>
+            <dd class="mono">{{ activeOrLatestVersion.manifest.core }}</dd>
+          </div>
+          <div class="detail-row">
+            <dt>签名密钥</dt>
+            <dd class="mono">{{ activeOrLatestVersion.keyId || '无' }}（{{ activeOrLatestVersion.signatureVerified ? '已验签' : '未验签' }}）</dd>
+          </div>
+          <div class="detail-row">
+            <dt>SHA-256</dt>
+            <dd class="mono digest-value">{{ activeOrLatestVersion.digest || '—' }}</dd>
+          </div>
+          <div class="detail-row">
+            <dt>声明能力</dt>
+            <dd>{{ activeOrLatestVersion.manifest.capabilities.map(c => capLabels[c] || c).join('、') || '无' }}</dd>
+          </div>
+          <div class="detail-row">
+            <dt>已授权限</dt>
+            <dd>{{ activeOrLatestVersion.grants.map(c => capLabels[c] || c).join('、') || '尚未批准' }}</dd>
+          </div>
+          <div v-if="activeOrLatestVersion.manifest.hooks.length" class="detail-row">
+            <dt>同步钩子</dt>
+            <dd>{{ activeOrLatestVersion.manifest.hooks.map(h => (hookLabels[h.name] ?? h.name) + '（优先级 ' + h.priority + '）').join('、') }}</dd>
+          </div>
+          <div v-if="activeOrLatestVersion.manifest.events.length" class="detail-row">
+            <dt>事件订阅</dt>
+            <dd>{{ activeOrLatestVersion.manifest.events.map(e => eventLabels[e.type] ?? e.type).join('、') }}</dd>
+          </div>
+        </dl>
 
         <p v-if="activeOrLatestVersion?.revoked" role="alert">此版本已撤销，请选择其他版本。</p>
         <template v-if="selected.kind === 'theme'">
@@ -1006,6 +1031,27 @@ onMounted(load)
   padding: var(--space-md); border-radius: var(--radius-control);
   background: var(--well); border: 1px solid var(--border);
 }
+.detail-kv {
+  margin: 0;
+  padding: var(--space-md) var(--space-lg);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space-lg);
+  font: var(--body-small);
+}
+.detail-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  padding-block: var(--space-sm);
+  border-top: var(--line) solid var(--divider);
+}
+.detail-row:first-child { padding-top: 0; border-top: 0 }
+.detail-row:last-child { padding-bottom: 0 }
+.detail-row dt { color: var(--text-secondary); white-space: nowrap }
+.detail-row dd { margin: 0; min-width: 0; text-align: left; overflow-wrap: anywhere; color: var(--text-primary) }
+.digest-value { word-break: break-all }
 .key-value { font: var(--code); word-break: break-all }
 [role=alert] {
   padding: var(--space-md) var(--space-lg);

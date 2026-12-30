@@ -239,8 +239,15 @@ onMounted(() => load())
 }
 .hero-link:hover { background: var(--ripple) }
 .frozen-alert { padding: var(--space-md) var(--space-lg); background: var(--danger-soft); border-radius: var(--radius-control); line-height: 1.5 }
-.ledger-table { table-layout: fixed }
+.ledger-table th { white-space: nowrap }
 .ledger-table th:nth-child(2) { text-align: right }
+@container (width > 1060px) {
+  .ledger-table { table-layout: fixed }
+  .ledger-table th:nth-child(1) { width: 30% }
+  .ledger-table th:nth-child(2) { width: 16% }
+  .ledger-table th:nth-child(3) { width: 25% }
+  .ledger-table th:nth-child(4) { width: 29% }
+}
 .cell { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; justify-items: start }
 .type-cell strong { color: var(--heading); font: var(--body-strong) }
 .amount-cell { justify-items: end; text-align: right }

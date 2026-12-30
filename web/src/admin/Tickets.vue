@@ -381,6 +381,15 @@ onMounted(async () => {
   .filter-bar { grid-template-columns: repeat(4, minmax(0, 1fr)) }
 }
 .tickets-table th { white-space: nowrap }
+@container (width > 1060px) {
+  .tickets-table { table-layout: fixed }
+  .tickets-table th:nth-child(2) { width: 16% }
+  .tickets-table th:nth-child(3) { width: 7rem }
+  .tickets-table th:nth-child(4) { width: 8.5rem }
+  .tickets-table th:nth-child(5) { width: 16.5% }
+  .tickets-table th:nth-child(6) { width: 7.75rem }
+  .tickets-table th:nth-child(7) { width: 8.25rem }
+}
 .time-text { overflow-wrap: normal }
 .cell { display: grid; gap: var(--space-xs); min-width: 0 }
 .visibility { flex: 1 }

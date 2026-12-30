@@ -317,7 +317,7 @@ func applyMutation(ctx context.Context, tx *sql.Tx, accountID string, acc accoun
 		op.effectiveAt = sql.NullTime{Time: acc.vnow, Valid: true}
 		op.expiresAt = sql.NullTime{Time: gotExp.UTC(), Valid: true}
 		op.revision = rev
-		op.safeMessage = "mock instance provisioned"
+		op.safeMessage = "模拟实例已开通"
 		return nil
 
 	case "renew":
@@ -329,7 +329,7 @@ func applyMutation(ctx context.Context, tx *sql.Tx, accountID string, acc accoun
 		if errors.Is(err, sql.ErrNoRows) {
 			op.outcome = string(upstream.OutcomeRejected)
 			op.errorCode = string(upstream.ErrNotFound)
-			op.safeMessage = "mock instance not found"
+			op.safeMessage = "模拟实例不存在"
 			return nil
 		}
 		if err != nil {
@@ -338,7 +338,7 @@ func applyMutation(ctx context.Context, tx *sql.Tx, accountID string, acc accoun
 		if status == upstream.StatusTerminated {
 			op.outcome = string(upstream.OutcomeRejected)
 			op.errorCode = string(upstream.ErrConflict)
-			op.safeMessage = "cannot renew terminated mock instance"
+			op.safeMessage = "已终止的模拟实例无法续费"
 			return nil
 		}
 		if acc.mode == ModeOutOfOrder {
@@ -360,7 +360,7 @@ func applyMutation(ctx context.Context, tx *sql.Tx, accountID string, acc accoun
 		op.effectiveAt = sql.NullTime{Time: acc.vnow, Valid: true}
 		op.expiresAt = sql.NullTime{Time: nextExp, Valid: true}
 		op.revision = rev
-		op.safeMessage = "mock instance renewed"
+		op.safeMessage = "模拟实例已续费"
 		return nil
 
 	case "suspend":
@@ -371,7 +371,7 @@ func applyMutation(ctx context.Context, tx *sql.Tx, accountID string, acc accoun
 		if errors.Is(err, sql.ErrNoRows) {
 			op.outcome = string(upstream.OutcomeRejected)
 			op.errorCode = string(upstream.ErrNotFound)
-			op.safeMessage = "mock instance not found"
+			op.safeMessage = "模拟实例不存在"
 			return nil
 		}
 		if err != nil {
@@ -380,7 +380,7 @@ func applyMutation(ctx context.Context, tx *sql.Tx, accountID string, acc accoun
 		if status == upstream.StatusTerminated {
 			op.outcome = string(upstream.OutcomeRejected)
 			op.errorCode = string(upstream.ErrConflict)
-			op.safeMessage = "cannot suspend terminated mock instance"
+			op.safeMessage = "已终止的模拟实例无法暂停"
 			return nil
 		}
 		if acc.mode == ModeOutOfOrder {
@@ -398,14 +398,14 @@ func applyMutation(ctx context.Context, tx *sql.Tx, accountID string, acc accoun
 		op.outcome = string(upstream.OutcomeSucceeded)
 		op.effectiveAt = sql.NullTime{Time: acc.vnow, Valid: true}
 		op.revision = rev
-		op.safeMessage = "mock instance suspended"
+		op.safeMessage = "模拟实例已暂停"
 		return nil
 
 	case "resume":
 		if !acc.supportsResume {
 			op.outcome = string(upstream.OutcomeRejected)
 			op.errorCode = string(upstream.ErrNotSupported)
-			op.safeMessage = "mock adapter does not support resume"
+			op.safeMessage = "模拟适配器不支持恢复"
 			return nil
 		}
 		var status string
@@ -415,7 +415,7 @@ func applyMutation(ctx context.Context, tx *sql.Tx, accountID string, acc accoun
 		if errors.Is(err, sql.ErrNoRows) {
 			op.outcome = string(upstream.OutcomeRejected)
 			op.errorCode = string(upstream.ErrNotFound)
-			op.safeMessage = "mock instance not found"
+			op.safeMessage = "模拟实例不存在"
 			return nil
 		}
 		if err != nil {
@@ -424,7 +424,7 @@ func applyMutation(ctx context.Context, tx *sql.Tx, accountID string, acc accoun
 		if status == upstream.StatusTerminated {
 			op.outcome = string(upstream.OutcomeRejected)
 			op.errorCode = string(upstream.ErrConflict)
-			op.safeMessage = "cannot resume terminated mock instance"
+			op.safeMessage = "已终止的模拟实例无法恢复"
 			return nil
 		}
 		if status != upstream.StatusActive {
@@ -437,14 +437,14 @@ func applyMutation(ctx context.Context, tx *sql.Tx, accountID string, acc accoun
 		op.outcome = string(upstream.OutcomeSucceeded)
 		op.effectiveAt = sql.NullTime{Time: acc.vnow, Valid: true}
 		op.revision = rev
-		op.safeMessage = "mock instance resumed"
+		op.safeMessage = "模拟实例已恢复"
 		return nil
 
 	case "terminate":
 		if p.IntentID == "" {
 			op.outcome = string(upstream.OutcomeRejected)
 			op.errorCode = string(upstream.ErrInvalidRequest)
-			op.safeMessage = "termination intent id required"
+			op.safeMessage = "缺少终止意图 ID"
 			return nil
 		}
 		var status string
@@ -454,7 +454,7 @@ func applyMutation(ctx context.Context, tx *sql.Tx, accountID string, acc accoun
 		if errors.Is(err, sql.ErrNoRows) {
 			op.outcome = string(upstream.OutcomeRejected)
 			op.errorCode = string(upstream.ErrNotFound)
-			op.safeMessage = "mock instance not found"
+			op.safeMessage = "模拟实例不存在"
 			return nil
 		}
 		if err != nil {
@@ -475,7 +475,7 @@ func applyMutation(ctx context.Context, tx *sql.Tx, accountID string, acc accoun
 		op.outcome = string(upstream.OutcomeSucceeded)
 		op.effectiveAt = sql.NullTime{Time: acc.vnow, Valid: true}
 		op.revision = rev
-		op.safeMessage = "mock instance terminated"
+		op.safeMessage = "模拟实例已终止"
 		return nil
 	default:
 		return errors.New("unsupported mock action")
@@ -484,7 +484,7 @@ func applyMutation(ctx context.Context, tx *sql.Tx, accountID string, acc accoun
 
 func (a Adapter) execute(ctx context.Context, accountID, action, remoteID string, header upstream.OperationHeader, p pendingPayload) (upstream.OperationResult, error) {
 	if header.OperationID == "" || header.IdempotencyKey == "" || header.ServiceID == "" || header.ExpectedVersion < 1 {
-		return upstream.OperationResult{Outcome: upstream.OutcomeRejected, ErrorCode: upstream.ErrInvalidRequest, SafeMessage: "missing stable operation header"}, nil
+		return upstream.OperationResult{Outcome: upstream.OutcomeRejected, ErrorCode: upstream.ErrInvalidRequest, SafeMessage: "缺少操作请求头"}, nil
 	}
 	tx, err := a.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -538,18 +538,18 @@ func (a Adapter) execute(ctx context.Context, accountID, action, remoteID string
 	case action == "resume" && !acc.supportsResume:
 		op.outcome = string(upstream.OutcomeRejected)
 		op.errorCode = string(upstream.ErrNotSupported)
-		op.safeMessage = "mock adapter does not support resume"
+		op.safeMessage = "模拟适配器不支持恢复"
 	case acc.mode == ModeQuotaExceeded:
 		op.outcome = string(upstream.OutcomeRejected)
 		op.errorCode = string(upstream.ErrQuotaExceeded)
-		op.safeMessage = "mock upstream quota exceeded"
+		op.safeMessage = "模拟上游额度不足"
 	case acc.mode == ModeDelayed:
 		if action == "provision" && op.remoteID == "" {
 			op.remoteID = "mock-vm-" + strings.ReplaceAll(header.ServiceID, "-", "")[:12]
 		}
 		op.outcome = string(upstream.OutcomePending)
 		op.completeAt = sql.NullTime{Time: acc.vnow.Add(time.Duration(acc.delaySeconds) * time.Second), Valid: true}
-		op.safeMessage = fmt.Sprintf("mock operation accepted; completes in %ds", acc.delaySeconds)
+		op.safeMessage = fmt.Sprintf("模拟操作已受理，预计 %d 秒后完成", acc.delaySeconds)
 	default:
 		if action == "provision" && op.remoteID == "" {
 			op.remoteID = "mock-vm-" + strings.ReplaceAll(header.ServiceID, "-", "")[:12]
@@ -581,7 +581,7 @@ func (a Adapter) execute(ctx context.Context, accountID, action, remoteID string
 		return upstream.OperationResult{
 			Outcome:     upstream.OutcomeUnknown,
 			ErrorCode:   upstream.ErrUnavailable,
-			SafeMessage: "simulated response loss after upstream acceptance",
+			SafeMessage: "模拟上游已受理后断连",
 		}, nil
 	}
 	return opToResult(op, acc.vnow), nil
@@ -631,7 +631,7 @@ func (a Adapter) LookupOperation(ctx context.Context, ref upstream.OperationRef)
 		return upstream.OperationResult{
 			Outcome:     upstream.OutcomeUnknown,
 			ErrorCode:   upstream.ErrNotSupported,
-			SafeMessage: "mock adapter lookup is disabled",
+			SafeMessage: "模拟适配器已关闭对查",
 		}, nil
 	}
 	op, found, err := loadOp(ctx, tx, ref.AccountID, ref.IdempotencyKey, ref.RemoteTaskID)
@@ -663,7 +663,7 @@ func (a Adapter) LookupOperation(ctx context.Context, ref upstream.OperationRef)
 		return upstream.OperationResult{
 			Outcome:     upstream.OutcomeRejected,
 			ErrorCode:   upstream.ErrNotFound,
-			SafeMessage: "operation not found on mock upstream",
+			SafeMessage: "模拟上游未找到该操作",
 		}, nil
 	}
 	if op.outcome == string(upstream.OutcomePending) && op.completeAt.Valid && !acc.vnow.Before(op.completeAt.Time) {

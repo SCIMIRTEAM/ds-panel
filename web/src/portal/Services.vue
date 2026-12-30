@@ -12,7 +12,7 @@ import StatusBadge from '../ui/StatusBadge.vue'
 import Reauth from './Reauth.vue'
 import { api, message, session } from './api'
 import {
-  cycles, localDate, money, opActions, opBadge, opStates, serviceBadge, serviceStatuses,
+  cycles, localDate, money, opActions, opBadge, opEventKinds, opMessage, opStates, serviceBadge, serviceStatuses,
   suspendReasons, type Order, type Service, type Wallet,
 } from './commerce'
 
@@ -376,9 +376,9 @@ onMounted(() => load())
                 <StatusBadge :status="opBadge(op.state)" :label="opStates[op.state] ?? '待核对'" />
               </div>
               <span class="mono small secondary">操作键 {{ op.requestKey }}</span>
-              <p v-if="op.safeMessage" class="small secondary">{{ op.safeMessage }}</p>
+              <p v-if="op.safeMessage" class="small secondary">{{ opMessage(op.safeMessage) }}</p>
               <div v-for="ev in op.events" :key="ev.id" class="small secondary event-line">
-                {{ localDate(ev.occurredAt) }} · {{ ev.message || ev.kind }}
+                {{ localDate(ev.occurredAt) }} · {{ opMessage(ev.message) || opEventKinds[ev.kind] || ev.kind }}
               </div>
             </div>
           </div>

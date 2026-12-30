@@ -376,12 +376,12 @@ onMounted(async () => {
 @container (width > 1060px) {
   .admin-orders-table { table-layout: fixed }
   .admin-orders-table th { white-space: nowrap }
-  .admin-orders-table th:first-child { width: 22% }
-  .admin-orders-table th:nth-child(2) { width: 15% }
-  .admin-orders-table th:nth-child(3) { width: 8.5rem }
-  .admin-orders-table th:nth-child(4) { width: 12.5% }
-  .admin-orders-table th:nth-child(5) { width: 6.5rem }
-  .admin-orders-table th:last-child { width: 8.5rem }
+  .admin-orders-table th:first-child { width: 25% }
+  .admin-orders-table th:nth-child(2) { width: 13.5% }
+  .admin-orders-table th:nth-child(3) { width: 8.25rem }
+  .admin-orders-table th:nth-child(4) { width: 10.5rem }
+  .admin-orders-table th:nth-child(5) { width: 6.25rem }
+  .admin-orders-table th:last-child { width: 8.25rem }
 }
 .fallback-summary {
   padding: var(--space-lg);

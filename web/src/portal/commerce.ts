@@ -44,6 +44,76 @@ export const opStates: Record<string, string> = {
   queued: '排队中', running: '执行中', pending: '异步处理中', checking: '对查核对中',
   uncertain: '结果不明', succeeded: '已完成', rejected: '已拒绝', manual: '待人工处置', refunded: '已退款',
 }
+export const opEventKinds: Record<string, string> = {
+  created: '创建', result: '执行结果', lookup: '对查', backoff: '延后对查', escalated: '转人工',
+  manual_lookup: '人工对查', manual_link: '关联资源', manual_retry: '人工重试', manual_refund: '人工退款', manual_close: '人工结案',
+}
+const knownOpMessages: Record<string, string> = {
+  'mock instance provisioned': '模拟实例已开通',
+  'mock instance renewed': '模拟实例已续费',
+  'mock instance suspended': '模拟实例已暂停',
+  'mock instance resumed': '模拟实例已恢复',
+  'mock instance terminated': '模拟实例已终止',
+  'mock instance not found': '模拟实例不存在',
+  'cannot renew terminated mock instance': '已终止的模拟实例无法续费',
+  'cannot suspend terminated mock instance': '已终止的模拟实例无法暂停',
+  'cannot resume terminated mock instance': '已终止的模拟实例无法恢复',
+  'mock adapter does not support resume': '模拟适配器不支持恢复',
+  'termination intent id required': '缺少终止意图 ID',
+  'missing stable operation header': '缺少操作请求头',
+  'mock upstream quota exceeded': '模拟上游额度不足',
+  'simulated response loss after upstream acceptance': '模拟上游已受理后断连',
+  'mock adapter lookup is disabled': '模拟适配器已关闭对查',
+  'operation not found on mock upstream': '模拟上游未找到该操作',
+  'upstream adapter does not support operation lookup': '上游适配器不支持操作对查',
+  'upstream adapter does not support lookup': '上游适配器不支持操作对查',
+  'termination lookup returned not_found; manual verification required': '终止对查未找到记录，需人工核实',
+  'invalid frozen provision payload': '开通参数快照无效',
+  'invalid frozen renew payload': '续费参数快照无效',
+  'unknown action': '未知操作类型',
+  'demo adapter is forbidden in non-demo environments': '非演示环境禁用模拟适配器',
+  'upstream reported success without required evidence': '上游返回成功但缺少必要凭证',
+  'pending response missing remote task reference': '异步受理响应缺少远端任务号',
+  'rejected response missing error classification': '拒绝响应缺少错误分类',
+  'billing cycle not allowed by upstream mapping': '上游映射不支持该计费周期',
+  'renewal cycle not allowed by upstream mapping': '上游映射不支持该续费周期',
+  'invalid remote instance id': '远端实例号无效',
+  'upstream does not support resume': '上游不支持恢复操作',
+  'invalid termination request': '终止请求无效',
+  'upstream does not support operation lookup': '上游不支持操作对查',
+  'invalid operation lookup key': '操作对查键无效',
+  'outbound endpoint rejected by security policy': '出站端点未通过安全策略校验',
+  'upstream account configuration unavailable': '上游账号配置不可用',
+  'outbound request blocked by security policy': '出站请求被安全策略拦截',
+  'upstream redirect blocked; lookup required': '上游重定向被拦截，需对查确认',
+  'upstream response exceeded size limit': '上游响应超出大小限制',
+  'upstream request interrupted or timed out; lookup required': '上游请求中断或超时，需对查确认',
+  'invalid JSON in upstream success response': '上游成功响应 JSON 格式无效',
+  'invalid timestamp in upstream response': '上游响应时间戳无效',
+  '202 accepted response missing remoteTaskId': '异步受理响应缺少远端任务号',
+  'upstream rate limited; retry after backoff': '上游触发限流，已延后重试',
+  'upstream does not support this operation': '上游不支持该操作',
+  'upstream rejected invalid request': '上游拒绝了无效请求',
+  'upstream rejected credentials': '上游拒绝了认证凭据',
+  'upstream account quota exceeded': '上游账号额度不足',
+  'termination target returned not_found; manual verification required': '终止目标不存在，需人工核实',
+  'upstream resource not found': '上游资源不存在',
+  'upstream conflict': '上游状态冲突',
+  'upstream returned server error; lookup required': '上游服务异常，需对查确认',
+  'operation not found on upstream': '上游未找到该操作',
+  'upstream lookup rate limited': '上游对查触发限流',
+  'invalid JSON in upstream lookup response': '上游对查响应 JSON 格式无效',
+  'invalid timestamp in upstream lookup response': '上游对查响应时间戳无效',
+  'upstream lookup unavailable': '上游对查服务不可用',
+}
+export function opMessage(value?: string) {
+  if (!value) return ''
+  const trimmed = value.trim()
+  if (trimmed in knownOpMessages) return knownOpMessages[trimmed]
+  const delayed = /^mock operation accepted; completes in (\d+)s$/.exec(trimmed)
+  if (delayed) return '模拟操作已受理，预计 ' + delayed[1] + ' 秒后完成'
+  return value
+}
 export const mockModes: Record<string, string> = {
   immediate: '立即成功', delayed: '延迟完成', quota_exceeded: '额度不足',
   disconnect: '已受理但断连', out_of_order: '乱序同步',

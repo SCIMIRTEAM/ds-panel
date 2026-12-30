@@ -213,6 +213,6 @@ onMounted(() => load())
 
 .event-cell { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-sm); min-width: 0 }
 .job-details { min-width: 0 }
-summary { min-height: var(--small-control-height); cursor: pointer; color: var(--link); font: var(--label) }
+summary { min-height: var(--small-control-height); cursor: pointer; color: var(--link); font: var(--label); white-space: nowrap }
 .detail-body { padding: var(--space-sm); background: var(--surface-subtle); border-radius: var(--radius-control); text-align: left }
 </style>

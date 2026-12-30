@@ -13,16 +13,13 @@ import StatusBadge from '../ui/StatusBadge.vue'
 import Reauth from '../portal/Reauth.vue'
 import { api, message, session } from '../portal/api'
 import {
-  localDate, opActions, opBadge, opStates, serviceBadge, serviceStatuses, states,
+  localDate, opActions, opBadge, opEventKinds, opMessage, opStates, serviceBadge, serviceStatuses, states,
   suspendReasons, type Operation, type Service,
 } from '../portal/commerce'
 
 const adapters: Record<string, string> = { mock: '模拟', 'generic-rest': '通用 REST', placeholder: '占位' }
 const results: Record<string, string> = { ...opStates, unknown: '结果不明' }
-const eventKinds: Record<string, string> = {
-  created: '创建', result: '执行结果', lookup: '对查', backoff: '延后对查', escalated: '转人工',
-  manual_lookup: '人工对查', manual_link: '关联资源', manual_retry: '人工重试', manual_refund: '人工退款', manual_close: '人工结案',
-}
+const eventKinds = opEventKinds
 const interventions: Record<string, string> = {
   lookup: '重新查询', link_resource: '关联资源', retry: '重试', refund: '退款',
   close_verified: '核实成功结案', close_unexecuted: '未执行结案',
@@ -242,7 +239,7 @@ onMounted(() => {
       <LoadState v-else state="empty" title="暂无实例" />
     </Card>
     <div v-else class="data-table-wrap admin-card-table">
-      <table class="data-table">
+      <table class="data-table instances-table">
         <thead>
           <tr><th>实例</th><th>状态</th><th>上游与远端</th><th>到期 / 修订</th><th>操作</th></tr>
         </thead>
@@ -251,8 +248,8 @@ onMounted(() => {
             <td data-label="实例">
               <div class="cell-stack">
                 <strong>{{ s.name }}</strong>
-                <span class="mono small secondary">{{ s.serviceNo }}</span>
-                <span class="mono small secondary">用户 {{ s.userId }}</span>
+                <span class="mono small secondary id-line">{{ s.serviceNo }}</span>
+                <span class="mono small secondary id-line">用户 {{ s.userId }}</span>
               </div>
             </td>
             <td data-label="状态">
@@ -270,12 +267,12 @@ onMounted(() => {
             <td data-label="上游与远端">
               <div class="cell-stack small">
                 <span>上游 {{ s.accountName }}<template v-if="s.pluginId">（{{ adapters[s.pluginId] ?? s.pluginId }}）</template></span>
-                <span class="mono secondary">远端 {{ s.remoteId || '待分配' }}</span>
+                <span class="mono secondary id-line">远端 {{ s.remoteId || '待分配' }}</span>
               </div>
             </td>
             <td data-label="到期 / 修订">
               <div class="cell-stack small secondary">
-                <span>到期 {{ s.expiresAt ? localDate(s.expiresAt) : '—' }}</span>
+                <span class="date-line">到期 {{ s.expiresAt ? localDate(s.expiresAt) : '—' }}</span>
                 <span>修订 {{ s.remoteRevision }}</span>
               </div>
             </td>
@@ -306,7 +303,7 @@ onMounted(() => {
       <LoadState v-else state="empty" title="暂无上游操作" />
     </Card>
     <div v-else class="data-table-wrap admin-card-table">
-      <table class="data-table">
+      <table class="data-table queue-table">
         <thead>
           <tr><th>操作与实例</th><th>状态</th><th>上游与订单</th><th>重试与远端</th><th>时间线与处置</th></tr>
         </thead>
@@ -315,7 +312,7 @@ onMounted(() => {
             <td data-label="操作与实例">
               <div class="cell-stack">
                 <strong>{{ opActions[op.action] ?? op.action }} · {{ op.serviceName }}</strong>
-                <span class="mono small secondary">操作键 {{ op.requestKey }}</span>
+                <span class="mono small secondary id-line">操作键 {{ op.requestKey }}</span>
               </div>
             </td>
             <td data-label="状态">
@@ -324,14 +321,20 @@ onMounted(() => {
             <td data-label="上游与订单">
               <div class="cell-stack small">
                 <span>上游 {{ op.accountName }}</span>
-                <span v-if="op.orderNo" class="mono secondary">订单 {{ op.orderNo }}（{{ payState(op.orderPayState) }}）</span>
+                <template v-if="op.orderNo">
+                  <span class="secondary">订单（{{ payState(op.orderPayState) }}）</span>
+                  <span class="mono secondary id-line">{{ op.orderNo }}</span>
+                </template>
               </div>
             </td>
             <td data-label="重试与远端">
               <div class="cell-stack small">
                 <span>重试 {{ op.attempts }} · 对查 {{ op.lookupAttempts }}</span>
-                <span class="mono secondary">远端 {{ op.remoteId || '未分配' }} {{ op.remoteTaskId ? '· 任务 ' + op.remoteTaskId : '' }}</span>
-                <span v-if="op.errorCode || op.safeMessage" class="small error-text">{{ op.errorCode && (errors[op.errorCode] ?? op.errorCode) }} {{ op.safeMessage }}</span>
+                <span class="mono secondary id-line">远端 {{ op.remoteId || '未分配' }}</span>
+                <span v-if="op.remoteTaskId" class="mono secondary id-line">任务 {{ op.remoteTaskId }}</span>
+                <span v-if="op.errorCode || op.safeMessage" class="small" :class="op.errorCode || op.state === 'rejected' ? 'error-text' : 'secondary'">
+                  <template v-if="op.errorCode">{{ errors[op.errorCode] ?? op.errorCode }}<template v-if="op.safeMessage"> · </template></template>{{ opMessage(op.safeMessage) }}
+                </span>
               </div>
             </td>
             <td data-label="时间线与处置">
@@ -341,7 +344,7 @@ onMounted(() => {
                   <summary>操作时间线（{{ op.events.length }}）</summary>
                   <div class="timeline-list">
                     <div v-for="ev in op.events" :key="ev.id" class="small secondary">
-                      {{ localDate(ev.occurredAt) }} · {{ eventKinds[ev.kind] ?? ev.kind }} · {{ ev.message || (ev.outcome && results[ev.outcome]) || ev.outcome }}
+                      {{ localDate(ev.occurredAt) }} · {{ eventKinds[ev.kind] ?? ev.kind }} · {{ opMessage(ev.message) || (ev.outcome && results[ev.outcome]) || ev.outcome }}
                     </div>
                   </div>
                 </details>
@@ -360,7 +363,7 @@ onMounted(() => {
       <LoadState v-else state="empty" title="暂无待人工处置项" />
     </Card>
     <div v-else class="data-table-wrap admin-card-table">
-      <table class="data-table">
+      <table class="data-table manual-table">
         <thead>
           <tr><th>操作与服务</th><th>状态</th><th>上游与操作键</th><th>结果与时间线</th><th>处置</th></tr>
         </thead>
@@ -368,9 +371,13 @@ onMounted(() => {
           <tr v-for="op in manualOps" :key="op.id">
             <td data-label="操作与服务">
               <div class="cell-stack">
-                <strong>{{ opActions[op.action] ?? op.action }} · {{ op.serviceNo }}</strong>
-                <span class="mono small secondary">操作号 {{ op.id }}</span>
-                <span v-if="op.orderNo" class="mono small secondary">关联订单 {{ op.orderNo }}（{{ payState(op.orderPayState) }}）</span>
+                <strong>{{ opActions[op.action] ?? op.action }} · {{ op.serviceName || op.serviceNo }}</strong>
+                <span v-if="op.serviceName" class="mono secondary id-line">{{ op.serviceNo }}</span>
+                <span class="mono secondary id-line">操作号 {{ op.id }}</span>
+                <template v-if="op.orderNo">
+                  <span class="small secondary">关联订单（{{ payState(op.orderPayState) }}）</span>
+                  <span class="mono secondary id-line">{{ op.orderNo }}</span>
+                </template>
               </div>
             </td>
             <td data-label="状态">
@@ -378,21 +385,23 @@ onMounted(() => {
             </td>
             <td data-label="上游与操作键">
               <div class="cell-stack small">
-                <span>上游账号 {{ op.accountName }}（{{ op.accountId }}）</span>
-                <span class="mono small">操作键 {{ op.requestKey }}</span>
-                <span class="mono small secondary">远端引用 {{ op.remoteId || '无' }} / 任务 {{ op.remoteTaskId || '无' }}</span>
+                <span>上游账号 {{ op.accountName }}</span>
+                <span class="mono secondary id-line">{{ op.accountId }}</span>
+                <span class="mono id-line">操作键 {{ op.requestKey }}</span>
+                <span class="mono secondary id-line">远端 {{ op.remoteId || '无' }}</span>
+                <span class="mono secondary id-line">任务 {{ op.remoteTaskId || '无' }}</span>
               </div>
             </td>
             <td data-label="结果与时间线">
               <div class="cell-stack detail-cell">
                 <span class="small">{{ op.resultOutcome ? results[op.resultOutcome] ?? op.resultOutcome : '未回传' }} · 尝试 {{ op.attempts }} 次 · 对查 {{ op.lookupAttempts }} 次</span>
                 <span v-if="op.errorCode" class="error-text" :data-error-code="op.errorCode">{{ errors[op.errorCode] ?? op.errorCode }}</span>
-                <p v-if="op.safeMessage" class="small secondary safe-message">{{ op.safeMessage }}</p>
+                <p v-if="op.safeMessage" class="small secondary safe-message">{{ opMessage(op.safeMessage) }}</p>
                 <details class="timeline">
                   <summary>处置记录（{{ (op.events?.length ?? 0) + (op.interventions?.length ?? 0) }}）</summary>
                   <div class="timeline-list">
                     <div v-for="ev in op.events" :key="ev.id" class="small secondary">
-                      {{ localDate(ev.occurredAt) }} · {{ eventKinds[ev.kind] ?? ev.kind }} · {{ ev.message || (ev.outcome && results[ev.outcome]) || ev.outcome }}
+                      {{ localDate(ev.occurredAt) }} · {{ eventKinds[ev.kind] ?? ev.kind }} · {{ opMessage(ev.message) || (ev.outcome && results[ev.outcome]) || ev.outcome }}
                     </div>
                     <div v-for="iv in op.interventions" :key="iv.id" class="small intervention-row">
                       <strong>{{ interventions[iv.action] ?? iv.action }}</strong> · {{ localDate(iv.createdAt) }} · 原因：{{ iv.reason }} · 证据：{{ iv.evidence }}
@@ -515,6 +524,29 @@ onMounted(() => {
 
 <style scoped>
 .data-table th { white-space: nowrap }
+.id-line { overflow-wrap: break-word }
+.date-line { white-space: nowrap }
+@container (width > 1060px) {
+  .instances-table, .queue-table, .manual-table { table-layout: fixed }
+  .instances-table th:nth-child(1) { width: 30% }
+  .instances-table th:nth-child(2) { width: 7.75rem }
+  .instances-table th:nth-child(4) { width: 11.75rem }
+  .instances-table th:nth-child(5) { width: 13.5rem }
+
+  .queue-table th:nth-child(1) { width: 23% }
+  .queue-table th:nth-child(2) { width: 8.5rem }
+  .queue-table th:nth-child(3) { width: 26% }
+  .queue-table th:nth-child(5) { width: 10.25rem }
+
+  .manual-table th:nth-child(1) { width: 26% }
+  .manual-table th:nth-child(2) { width: 8.5rem }
+  .manual-table th:nth-child(3) { width: 24% }
+  .manual-table th:nth-child(5) { width: 8.5rem }
+}
+@container (max-width: 1060px) {
+  .instances-table, .queue-table, .manual-table { table-layout: auto }
+  .date-line { white-space: normal }
+}
 .pill-link {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--space-sm);
   min-height: var(--control-height); max-width: 100%; padding-inline: 18px;
@@ -538,9 +570,9 @@ onMounted(() => {
 .alert-note { padding: var(--space-sm); background: var(--danger-soft); border-radius: var(--radius-control) }
 .safe-message { margin: 0 }
 
-.timeline { min-width: 0 }
-summary { min-height: var(--touch); cursor: pointer; font: var(--label); color: var(--link); display: flex; align-items: center }
-.timeline-list { display: grid; gap: 6px; padding: var(--space-sm); background: var(--surface-subtle); border-radius: var(--radius-control) }
+.timeline { min-width: 0; max-width: 100% }
+summary { min-height: var(--touch); cursor: pointer; font: var(--label); color: var(--link); display: flex; align-items: center; white-space: nowrap }
+.timeline-list { display: grid; gap: 6px; padding: var(--space-sm); background: var(--surface-subtle); border-radius: var(--radius-control); text-align: left; overflow-wrap: break-word }
 .intervention-row { padding-top: 6px; border-top: var(--line) solid var(--divider) }
 
 .field-label { gap: var(--field-gap) }
