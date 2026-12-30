@@ -95,6 +95,18 @@ func (a Access) isSecureCookieRequest(r *http.Request) bool {
 	return false
 }
 
+// Auto TLS starts with no certificate. A Secure cookie would be discarded
+// when the wizard is opened via the server IP over HTTP.
+func (a Access) secureInstallCookie(r *http.Request) bool {
+	if a.autoTLS && !a.proxy.IsValid() && r.TLS == nil {
+		host, _, ok := parseHostHeader(r.Host)
+		if ip, err := netip.ParseAddr(host); ok && err == nil && ip.IsGlobalUnicast() {
+			return false
+		}
+	}
+	return a.isSecureCookieRequest(r)
+}
+
 func (a Access) allowed(r *http.Request) bool {
 	return a.allowedWithDomains(r, nil)
 }
@@ -109,7 +121,13 @@ func (a Access) allowedWithDomains(r *http.Request, domainMgr *domains.Manager) 
 		return false
 	}
 	if !allowedFetchSite(r) {
-		return false
+		// Only allow a top-level navigation from the IP wizard to the HTTPS login page.
+		host, _, ok := parseHostHeader(r.Host)
+		if !ok || r.Method != http.MethodGet || r.URL.Path != "/login" || r.TLS == nil ||
+			r.Header.Get("Sec-Fetch-Mode") != "navigate" || r.Header.Get("Sec-Fetch-Dest") != "document" ||
+			len(r.Header.Values("Origin")) != 0 || domainMgr == nil || host != domainMgr.Snapshot().PrimaryHost || host != r.TLS.ServerName {
+			return false
+		}
 	}
 
 	autoTLS := a.autoTLS || (domainMgr != nil && domainMgr.TLSMode() == "auto")

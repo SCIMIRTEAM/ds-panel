@@ -3,11 +3,9 @@ package install
 import (
 	"context"
 	"database/sql"
-	"strings"
 	"time"
 
 	"ds-panel/db/migrations"
-	"ds-panel/internal/domains"
 	"github.com/lib/pq"
 )
 
@@ -18,10 +16,11 @@ type Marker struct {
 	InstalledAt time.Time `json:"installedAt"`
 }
 type runtimeConfig struct {
-	Marker     Marker
-	Connection connection
-	Settings   Settings
-	ClaimID    string
+	Marker           Marker
+	Connection       connection
+	Settings         Settings
+	ClaimID          string
+	DeploymentOrigin string `json:",omitempty"`
 }
 
 func migrate(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requestID string) error {
@@ -57,15 +56,6 @@ func migrate(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requ
 	}
 	if err := applyDomains(ctx, tx, c.Connection.User); err != nil {
 		return err
-	}
-	if strings.TrimSpace(c.Settings.Domain) != "" {
-		asciiHost, displayHost, err := domains.NormalizeHost(c.Settings.Domain)
-		if err != nil {
-			return ErrInput("bad_domain")
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO site_domains(host,display_host,is_primary) VALUES($1,$2,true)`, asciiHost, displayHost); err != nil {
-			return err
-		}
 	}
 	return nil
 }

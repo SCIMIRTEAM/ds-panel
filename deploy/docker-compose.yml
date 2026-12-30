@@ -48,6 +48,7 @@ services:
     network_mode: host
     read_only: true
     cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
     security_opt: [no-new-privileges:true]
     environment:
       <<: *files
@@ -56,8 +57,6 @@ services:
       DS_ORIGIN: ${DS_ORIGIN:-}
       DS_TRUSTED_PROXY: ${DS_TRUSTED_PROXY:-}
       # Auto HTTPS listens on DS_HTTP_LISTEN / DS_HTTPS_LISTEN (default :80 / :443).
-      # Binding ports <1024 with cap_drop ALL requires cap_add: [NET_BIND_SERVICE]
-      # (and keeping the capability for uid 999), or use unprivileged ports.
       DS_TLS_MODE: "${DS_TLS_MODE:-off}"
       DS_HTTP_LISTEN: "${DS_HTTP_LISTEN:-:80}"
       DS_HTTPS_LISTEN: "${DS_HTTPS_LISTEN:-:443}"

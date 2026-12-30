@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ds-panel/internal/backup"
+	"ds-panel/internal/domains/acmetest"
 	"ds-panel/internal/install"
 	"ds-panel/internal/testpg"
 )
@@ -56,8 +57,12 @@ func TestCLIBackupRestoreAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	pw := "CliPassw0rd!99xyz"
+	flow.Domains = acmetest.NewInstallManager(t)
+	if _, err := flow.BindDomain(ctx, sess, csrf, ref, acmetest.Host); err != nil {
+		t.Fatal(err)
+	}
 	rev, err := flow.Prepare(ctx, sess, csrf, ref, install.SiteInput{
-		Settings: install.Settings{Name: "CLISite", Origin: "http://127.0.0.1:8080", Timezone: "UTC", Currency: "USD", Mode: "demo"},
+		Settings: install.Settings{Domain: acmetest.Host, Name: "CLISite", Origin: "http://127.0.0.1:8080", Timezone: "UTC", Currency: "USD", Mode: "demo"},
 		Email:    "cli@example.invalid", Password: pw, Confirm: pw,
 	})
 	if err != nil || flow.Submit(ctx, sess, csrf, rev.RequestID) != nil {

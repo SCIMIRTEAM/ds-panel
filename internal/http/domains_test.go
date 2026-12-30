@@ -137,14 +137,22 @@ func setupDomainSite(t *testing.T, tlsMode string, resolver domains.Resolver, ca
 		t.Fatal(err)
 	}
 	b := &browser{t: t, email: "owner@example.invalid", password: rand.Text() + "#a8B"}
+	f.Domains = acmetest.NewInstallManager(t)
+	if _, err := f.BindDomain(t.Context(), s, csrf, ref, acmetest.Host); err != nil {
+		t.Fatal(err)
+	}
 	review, err := f.Prepare(t.Context(), s, csrf, ref, install.SiteInput{
-		Settings: install.Settings{Name: "DomainTest", Mode: "demo", Currency: "CNY", Origin: origin, Timezone: "UTC"},
+		Settings: install.Settings{Domain: acmetest.Host, Name: "DomainTest", Mode: "demo", Currency: "CNY", Origin: origin, Timezone: "UTC"},
 		Email:    b.email, Password: b.password, Confirm: b.password,
 	})
 	if err != nil || f.Submit(t.Context(), s, csrf, review.RequestID) != nil {
 		t.Fatalf("fixture install failed: %v", err)
 	}
 
+	// Exercise administration on an existing installation with an empty domain list.
+	if _, err := pg.DB.Exec("DELETE FROM ds_panel.site_domains"); err != nil {
+		t.Fatal(err)
+	}
 	h := New(c)
 	b.h = h
 	b.login()
@@ -486,7 +494,7 @@ func TestDomainsRBACCRUDCertsACMEAuditAndRedirects(t *testing.T) {
 	}
 }
 
-func TestInstallWizardOptionalDomainAndAutoTLSInstallAccess(t *testing.T) {
+func TestInstallWizardRequiredDomainAndAutoTLSInstallAccess(t *testing.T) {
 	dsn := os.Getenv("DS_TEST_PG_DSN")
 	if dsn == "" {
 		t.Skip("requires DS_TEST_PG_DSN")
@@ -515,8 +523,17 @@ func TestInstallWizardOptionalDomainAndAutoTLSInstallAccess(t *testing.T) {
 		Address: pg.Address, Name: pg.Name, User: pg.Migration, RuntimeUser: pg.Runtime,
 		PasswordFile: private(pg.MigrationPassword), RuntimePasswordFile: private(pg.RuntimePassword),
 	}
+	ca, err := acmetest.NewServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ca.Close()
+	records := &stubResolver{records: map[string][]net.IPAddr{
+		"wizard.example.com": {{IP: net.ParseIP(acmetest.IP)}},
+		"wrong.example.com":  {{IP: net.ParseIP(acmetest.IP)}, {IP: net.ParseIP("2001:db8::5")}},
+	}}
 	mgr := domains.NewManager(domains.Config{
-		TLSMode:               "auto",
+		TLSMode: "auto", Resolver: records, PublicIPs: []string{acmetest.IP}, ACMEDirectory: ca.DirectoryURL(),
 		HTTPListen:            ":8080",
 		HTTPSListen:           ":8443",
 		DisableExternalLookup: true,
@@ -563,13 +580,40 @@ func TestInstallWizardOptionalDomainAndAutoTLSInstallAccess(t *testing.T) {
 	password := rand.Text() + "!1Az"
 	email := "admin@example.invalid"
 
-	// Invalid optional domain rejected with 422 bad_domain
-	post(prefix+"site", map[string]string{
-		"databaseId": dbID, "name": "WizardSite", "email": email, "password": password, "confirm": password,
-		"mode": "demo", "currency": "CNY", "timezone": "UTC", "origin": origin, "domain": "localhost",
-	}, 422)
-
-	// Valid optional IDN domain accepted and echoed in review.settings.domain
+	bind := func(host string, status int) {
+		post(prefix+"domain", data{"databaseId": dbID, "domain": host}, status)
+	}
+	site := data{"databaseId": dbID, "name": "WizardSite", "email": email, "password": password, "confirm": password, "mode": "demo", "currency": "CNY", "timezone": "UTC", "origin": origin}
+	post(prefix+"site", site, 422)
+	site["domain"] = "wizard.example.com"
+	post(prefix+"site", site, 422)
+	for _, host := range []string{"", "localhost", "missing.example.com", "wrong.example.com"} {
+		bind(host, 422)
+	}
+	if ca.HTTP01Count.Load() != 0 || ca.IssuedCount.Load() != 0 {
+		t.Fatal("issued before DNS validation")
+	}
+	ca.ValidateHTTP01 = func(host, token, want string) error {
+		w := call(h, httptest.NewRequest("GET", "http://"+host+domains.ACMEChallengePrefix+token, nil))
+		if w.Code != 200 || w.Body.String() != want {
+			return errors.New("challenge failed")
+		}
+		return nil
+	}
+	ca.FailFinalize = true
+	bind("wizard.example.com", 422)
+	post(prefix+"site", site, 422)
+	if c.Gate.Store.Installed() {
+		t.Fatal("installed without certificate")
+	}
+	ca.FailFinalize = false
+	bind("wizard.example.com", 200)
+	bind("wizard.example.com", 200)
+	if ca.IssuedCount.Load() != 1 {
+		t.Fatal("retry duplicated certificate")
+	}
+	site["domain"] = "different.example.com"
+	post(prefix+"site", site, 422)
 	siteRes := post(prefix+"site", map[string]string{
 		"databaseId": dbID, "name": "WizardSite", "email": email, "password": password, "confirm": password,
 		"mode": "demo", "currency": "CNY", "timezone": "UTC", "origin": origin, "domain": "  Wizard.Example.COM  ",
@@ -582,7 +626,25 @@ func TestInstallWizardOptionalDomainAndAutoTLSInstallAccess(t *testing.T) {
 	}
 
 	// Submit install -> inserts wizard.example.com as primary domain & refreshes snapshot!
-	post(prefix+"submit", map[string]string{"requestId": reviewObj["requestId"].(string)}, 201)
+	result := post(prefix+"submit", map[string]string{"requestId": reviewObj["requestId"].(string)}, 201)
+	if !strings.Contains(result.Body.String(), "https://wizard.example.com:8443/login") {
+		t.Fatal("bad redirect")
+	}
+	// Restart without the pending in-memory certificate or migration credentials.
+	c.Domains = domains.NewManager(domains.Config{TLSMode: "auto", HTTPListen: ":8080", HTTPSListen: ":8443", DisableExternalLookup: true})
+	c.Database = install.Database{}
+	restarted := New(c)
+	if _, err := c.Domains.GetCertificate(&tls.ClientHelloInfo{ServerName: "wizard.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	login := httptest.NewRequest("GET", "https://wizard.example.com:8443/login", nil)
+	login.TLS.ServerName = "wizard.example.com"
+	login.Header.Set("Sec-Fetch-Mode", "navigate")
+	login.Header.Set("Sec-Fetch-Dest", "document")
+	login.Header.Set("Sec-Fetch-Site", "cross-site")
+	if w := call(restarted, login); w.Code != 200 {
+		t.Fatalf("login navigation: %d", w.Code)
+	}
 
 	var host, displayHost string
 	var isPrimary bool
@@ -595,7 +657,7 @@ func TestInstallWizardOptionalDomainAndAutoTLSInstallAccess(t *testing.T) {
 
 	// Snapshot immediately knows wizard.example.com (without waiting for background worker)
 	snap := mgr.Snapshot()
-	if snap.PrimaryHost != "wizard.example.com" {
+	if snap.PrimaryHost != "wizard.example.com" || !snap.Domains[snap.PrimaryHost].HasCert || snap.Domains[snap.PrimaryHost].DNSStatus != "ok" {
 		t.Fatalf("snapshot did not refresh after install submit: %+v", snap)
 	}
 
@@ -604,5 +666,195 @@ func TestInstallWizardOptionalDomainAndAutoTLSInstallAccess(t *testing.T) {
 	postInstallIP.RemoteAddr = "198.51.100.12:55123"
 	if w := call(h, postInstallIP); w.Code != 403 {
 		t.Fatalf("direct IP should be rejected 403 after install completes, got %d", w.Code)
+	}
+}
+
+// Simulates an upgraded v0.1.1 native install switched from 8080/TLS=off to :80/:443
+// with DS_ORIGIN omitted (server defaults origin to http://127.0.0.1:80).
+func TestUpgradedLegacyWizardPort80PublicHTTPFlow(t *testing.T) {
+	dsn := os.Getenv("DS_TEST_PG_DSN")
+	if dsn == "" {
+		t.Skip("requires DS_TEST_PG_DSN")
+	}
+	pg, err := testpg.Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pg.Close()
+
+	private := func(value string) string {
+		path := filepath.Join(t.TempDir(), "private")
+		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	const defaultLoopbackOrigin = "http://127.0.0.1:80"
+	const publicIPOrigin = "http://203.0.113.10"
+
+	c := config(t)
+	acc, err := ParseAccessWithMode(defaultLoopbackOrigin, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Access = acc
+	c.Database = install.Database{
+		Address: pg.Address, Name: pg.Name, User: pg.Migration, RuntimeUser: pg.Runtime,
+		PasswordFile: private(pg.MigrationPassword), RuntimePasswordFile: private(pg.RuntimePassword),
+	}
+	ca, err := acmetest.NewServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ca.Close()
+	records := &stubResolver{records: map[string][]net.IPAddr{
+		"upgraded.example.com": {{IP: net.ParseIP(acmetest.IP)}},
+	}}
+	mgr := domains.NewManager(domains.Config{
+		TLSMode:               "auto",
+		HTTPListen:            ":80",
+		HTTPSListen:           ":443",
+		Resolver:              records,
+		PublicIPs:             []string{acmetest.IP},
+		ACMEDirectory:         ca.DirectoryURL(),
+		DisableExternalLookup: true,
+	})
+	c.Domains = mgr
+
+	code, err := c.Gate.Store.Init(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(c)
+	ca.ValidateHTTP01 = func(host, token, want string) error {
+		req := httptest.NewRequest(http.MethodGet, "http://"+host+domains.ACMEChallengePrefix+token, nil)
+		req.RemoteAddr = "198.51.100.55:44321"
+		w := call(h, req)
+		if w.Code != http.StatusOK || w.Body.String() != want {
+			return errors.New("HTTP-01 challenge failed")
+		}
+		return nil
+	}
+
+	// Both public IP HTTP (port 80) and loopback SSH tunnel (port 80) can reach /install.
+	pubWizard := httptest.NewRequest("GET", publicIPOrigin+"/install", nil)
+	pubWizard.RemoteAddr = "198.51.100.20:51234"
+	if w := call(h, pubWizard); w.Code != 200 {
+		t.Fatalf("public IP /install on port 80 failed: %d", w.Code)
+	}
+	tunnelWizard := httptest.NewRequest("GET", "http://127.0.0.1/install", nil)
+	tunnelWizard.RemoteAddr = "127.0.0.1:51235"
+	if w := call(h, tunnelWizard); w.Code != 200 {
+		t.Fatalf("loopback tunnel /install on port 80 failed: %d", w.Code)
+	}
+
+	// Claim over public IP HTTP on port 80.
+	statusReq := httptest.NewRequest("GET", publicIPOrigin+prefix+"status", nil)
+	statusReq.RemoteAddr = "198.51.100.20:51234"
+	statusRes := call(h, statusReq)
+	var statusObj map[string]string
+	if statusRes.Code != 200 || json.Unmarshal(statusRes.Body.Bytes(), &statusObj) != nil || statusObj["claimCsrf"] == "" {
+		t.Fatalf("status failed: %d %s", statusRes.Code, statusRes.Body.String())
+	}
+	preCookie := statusRes.Result().Cookies()[0]
+	if preCookie.Secure {
+		t.Fatal("public HTTP status cookie must not be Secure before TLS")
+	}
+
+	claimReq := httptest.NewRequest("POST", publicIPOrigin+prefix+"claim", strings.NewReader("code="+code))
+	claimReq.RemoteAddr = "198.51.100.20:51234"
+	claimReq.Header.Set("Origin", publicIPOrigin)
+	claimReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	claimReq.Header.Set("X-CSRF-Token", statusObj["claimCsrf"])
+	claimReq.AddCookie(preCookie)
+	claimRes := call(h, claimReq)
+	var claimObj map[string]string
+	if claimRes.Code != 200 || json.Unmarshal(claimRes.Body.Bytes(), &claimObj) != nil || claimObj["csrf"] == "" {
+		t.Fatalf("claim failed: %d %s", claimRes.Code, claimRes.Body.String())
+	}
+	sessCookie := claimRes.Result().Cookies()[0]
+	if sessCookie.Secure {
+		t.Fatal("public HTTP install session cookie must not be Secure")
+	}
+
+	postPublic := func(path string, body any, want int) data {
+		t.Helper()
+		raw := ""
+		if body != nil {
+			b, _ := json.Marshal(body)
+			raw = string(b)
+		}
+		r := httptest.NewRequest("POST", publicIPOrigin+path, strings.NewReader(raw))
+		r.RemoteAddr = "198.51.100.20:51234"
+		r.Header.Set("Origin", publicIPOrigin)
+		if raw != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		r.Header.Set("X-CSRF-Token", claimObj["csrf"])
+		r.AddCookie(sessCookie)
+		w := call(h, r)
+		if w.Code != want {
+			t.Fatalf("POST %s expected %d, got %d: %s", path, want, w.Code, w.Body.String())
+		}
+		var out data
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return out
+	}
+
+	checksObj := postPublic(prefix+"checks", nil, 200)
+	if checksObj["origin"] != defaultLoopbackOrigin {
+		t.Fatalf("unexpected checks origin: %v", checksObj["origin"])
+	}
+	dbObj := postPublic(prefix+"database", map[string]string{"kind": "bundled"}, 200)
+	dbID := dbObj["databaseId"].(string)
+
+	domObj := postPublic(prefix+"domain", map[string]string{"databaseId": dbID, "domain": "upgraded.example.com"}, 200)
+	if domObj["origin"] != "https://upgraded.example.com" {
+		t.Fatalf("unexpected domain origin: %v", domObj["origin"])
+	}
+
+	pw := rand.Text() + "!9Ab"
+	reviewObj := postPublic(prefix+"site", map[string]string{
+		"databaseId": dbID, "domain": "upgraded.example.com", "name": "UpgradedSite",
+		"email": "owner@example.invalid", "password": pw, "confirm": pw,
+		"mode": "production", "currency": "CNY", "timezone": "Asia/Shanghai",
+		"origin": defaultLoopbackOrigin,
+	}, 200)
+
+	submitObj := postPublic(prefix+"submit", map[string]string{"requestId": reviewObj["requestId"].(string)}, 201)
+	if submitObj["redirect"] != "https://upgraded.example.com/login" {
+		t.Fatalf("unexpected post-install redirect: %v", submitObj["redirect"])
+	}
+
+	// Post-install restrictions: public IP blocked, HTTP bound domain redirects 301 to HTTPS, HTTPS login works.
+	for _, p := range []string{"/install", "/login", "/api/v1/install/status"} {
+		r := httptest.NewRequest("GET", publicIPOrigin+p, nil)
+		r.RemoteAddr = "198.51.100.20:51234"
+		if w := call(h, r); w.Code != 403 {
+			t.Fatalf("public IP GET %s after install expected 403, got %d", p, w.Code)
+		}
+	}
+	httpDomainReq := httptest.NewRequest("GET", "http://upgraded.example.com/login", nil)
+	httpDomainReq.RemoteAddr = "198.51.100.20:51234"
+	if w := call(h, httpDomainReq); w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != "https://upgraded.example.com/login" {
+		t.Fatalf("HTTP bound domain expected 301 to HTTPS, got %d %q", w.Code, w.Header().Get("Location"))
+	}
+
+	// Restart with the exact same loopback origin (no DS_ORIGIN in env) and verify TLS + login survive.
+	c.Domains = domains.NewManager(domains.Config{TLSMode: "auto", HTTPListen: ":80", HTTPSListen: ":443", DisableExternalLookup: true})
+	c.Database = install.Database{}
+	restarted := New(c)
+	if _, err := c.Domains.GetCertificate(&tls.ClientHelloInfo{ServerName: "upgraded.example.com"}); err != nil {
+		t.Fatalf("certificate not loaded after restart: %v", err)
+	}
+	httpsLogin := httptest.NewRequest("GET", "https://upgraded.example.com/login", nil)
+	httpsLogin.RemoteAddr = "198.51.100.20:51234"
+	httpsLogin.TLS.ServerName = "upgraded.example.com"
+	httpsLogin.Header.Set("Sec-Fetch-Site", "cross-site")
+	httpsLogin.Header.Set("Sec-Fetch-Mode", "navigate")
+	httpsLogin.Header.Set("Sec-Fetch-Dest", "document")
+	if w := call(restarted, httpsLogin); w.Code != 200 {
+		t.Fatalf("HTTPS login navigation after restart expected 200, got %d", w.Code)
 	}
 }

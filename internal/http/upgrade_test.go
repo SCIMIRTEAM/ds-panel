@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"ds-panel/internal/domains"
+	"ds-panel/internal/domains/acmetest"
 	"ds-panel/internal/install"
 	"ds-panel/internal/testpg"
 	"ds-panel/internal/upgrade"
@@ -67,8 +68,12 @@ func TestUpgradeEndpointsRBACValidationCSRFAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := &browser{t: t, email: "owner@example.invalid", password: rand.Text() + "#a8B"}
+	f.Domains = acmetest.NewInstallManager(t)
+	if _, err := f.BindDomain(t.Context(), sess, csrf, ref, acmetest.Host); err != nil {
+		t.Fatal(err)
+	}
 	review, err := f.Prepare(t.Context(), sess, csrf, ref, install.SiteInput{
-		Settings: install.Settings{Name: "UpgradeRBAC", Mode: "demo", Currency: "CNY", Origin: origin, Timezone: "UTC"},
+		Settings: install.Settings{Domain: acmetest.Host, Name: "UpgradeRBAC", Mode: "demo", Currency: "CNY", Origin: origin, Timezone: "UTC"},
 		Email:    b.email, Password: b.password, Confirm: b.password,
 	})
 	if err != nil || f.Submit(t.Context(), sess, csrf, review.RequestID) != nil {

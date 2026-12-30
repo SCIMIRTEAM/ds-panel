@@ -22,6 +22,7 @@
 | `POST install/claim` | 通过表单字段 `code` 提交安装码 |
 | `POST install/checks` | 运行环境检查；请求体为空 |
 | `POST install/database` | 校验数据库配置并返回 `databaseId` |
+| `POST install/domain` | 检测域名 A/AAAA 解析并申请 ACME 证书，返回 HTTPS 站点地址 |
 | `POST install/site` | 提交站点和管理员信息以供确认 |
 | `POST install/submit` | 使用 `requestId` 完成安装 |
 

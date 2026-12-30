@@ -32,6 +32,7 @@ func New(c Config) http.Handler {
 	if domainMgr == nil {
 		domainMgr = domains.NewManager(domains.Config{TLSMode: "off"})
 	}
+	c.Domains = domainMgr
 	upgradeMgr := c.Upgrade
 	if upgradeMgr == nil {
 		upgradeMgr = upgrade.NewManager(upgrade.ConfigFromEnv(c.Gate.Store, "", nil))
@@ -81,6 +82,10 @@ func New(c Config) http.Handler {
 		panic("missing built web/index.html")
 	}
 	serveIndex := func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/install" || r.URL.Path == "/install/" {
+			// Only the wizard probes the issued site's TLS listener, without credentials.
+			w.Header().Set("Content-Security-Policy", w.Header().Get("Content-Security-Policy")+"; connect-src 'self' https:")
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(index)
 	}
@@ -242,7 +247,7 @@ func wizardRequest(r *http.Request, assets map[string]bool) bool {
 			r.URL.Path == prefix+"status" || assets[r.URL.Path]
 	case http.MethodPost:
 		switch r.URL.Path {
-		case prefix + "claim", prefix + "checks", prefix + "database", prefix + "site", prefix + "submit":
+		case prefix + "claim", prefix + "checks", prefix + "database", prefix + "domain", prefix + "site", prefix + "submit":
 			return true
 		}
 	}

@@ -2,12 +2,12 @@
 # Only the explicit, non-logging setup container may generate the DB secret.
 set -eu
 umask 077
-if [ "$#" -ne 1 ] || [ ! -t 1 ]; then
+if [ "$#" -ne 1 ] || { [ "$1" != bootstrap ] && [ ! -t 1 ]; }; then
   echo "Run setup interactively with init or reissue-code." >&2
   exit 1
 fi
 case "$1" in
-  init)
+  init|bootstrap)
     if [ -e "$DS_KEY_FILE" ] || [ -n "$(ls -A "$DS_DATA_DIR")" ]; then
       echo "Existing installation data. Initialization refused." >&2
       exit 1
@@ -28,4 +28,7 @@ case "$1" in
   reissue-code) ;;
   *) exit 1 ;;
 esac
+if [ "$1" = bootstrap ]; then
+  exec ds-panel init >/dev/null
+fi
 exec ds-panel "$1"

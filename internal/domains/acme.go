@@ -75,7 +75,7 @@ func (m *Manager) HTTPChallengeHandler(w http.ResponseWriter, r *http.Request) {
 
 // GetCertificate resolves TLS certificates for incoming TLS handshakes.
 // It serves active TLS-ALPN-01 challenge certificates when acme-tls/1 is negotiated,
-// and otherwise serves only cached certificates for bound domains. It NEVER
+// and otherwise serves only cached domain certificates or the verified wizard draft. It NEVER
 // initiates ACME issuance on an arbitrary SNI ClientHello.
 func (m *Manager) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 	if hello == nil {
@@ -98,6 +98,9 @@ func (m *Manager) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, 
 
 	snap := m.Snapshot()
 	if _, bound := snap.Domains[host]; !bound {
+		if b := m.installing.Load(); b.ValidFor(host) {
+			return &b.issued.pair, nil
+		}
 		return nil, errors.New("domain is not bound")
 	}
 
@@ -218,77 +221,108 @@ func (m *Manager) IssueCert(ctx context.Context, db *sql.DB, vault Vault, domain
 		return fail(fmt.Errorf("acme account setup failed: %w", err))
 	}
 
-	order, err := m.authorizeDomainOrder(ctx, client, dom.Host)
+	issued, err := m.requestCertificate(ctx, client, dom.Host)
 	if err != nil {
-		return fail(fmt.Errorf("acme authorization failed: %w", err))
+		return fail(err)
 	}
-
-	order, err = client.WaitOrder(ctx, order.URI)
-	if err != nil {
-		return fail(fmt.Errorf("acme order wait failed: %w", err))
-	}
-
-	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return fail(errors.New("certificate key generation failed"))
-	}
-	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
-		Subject:  pkix.Name{CommonName: dom.Host},
-		DNSNames: []string{dom.Host},
-	}, leafKey)
-	if err != nil {
-		return fail(errors.New("certificate request generation failed"))
-	}
-
-	derChain, _, err := client.CreateCertFromOrder(ctx, order, csrDER, true)
-	if err != nil {
-		return fail(fmt.Errorf("acme certificate finalization failed: %w", err))
-	}
-	if len(derChain) == 0 {
-		return fail(errors.New("acme server returned empty certificate chain"))
-	}
-
-	var certBuf bytes.Buffer
-	for _, der := range derChain {
-		if err := pem.Encode(&certBuf, &pem.Block{Type: "CERTIFICATE", Bytes: der}); err != nil {
-			return fail(errors.New("certificate encoding failed"))
-		}
-	}
-	certPEM := certBuf.String()
-
-	keyDER, err := x509.MarshalECPrivateKey(leafKey)
-	if err != nil {
-		return fail(errors.New("private key marshaling failed"))
-	}
-	defer clear(keyDER)
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
-	defer clear(keyPEM)
-
-	// Sanity check issued cert matches leaf key and hostname.
-	if _, err := tls.X509KeyPair([]byte(certPEM), keyPEM); err != nil {
-		return fail(errors.New("issued certificate does not match generated key"))
-	}
-	leaf, err := x509.ParseCertificate(derChain[0])
-	if err != nil {
-		return fail(errors.New("issued certificate could not be parsed"))
-	}
-	if err := leaf.VerifyHostname(dom.Host); err != nil {
-		return fail(fmt.Errorf("issued certificate does not match host %s", dom.Host))
-	}
-
-	nonce, ciphertext, err := vault.SealSecret("domain:cert:"+domainID, keyPEM)
-	if err != nil {
-		return fail(errors.New("failed to seal certificate key"))
-	}
-
-	issuer := certIssuerName(leaf)
-	notAfter := leaf.NotAfter.UTC()
-
+	defer clear(issued.keyPEM)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fail(err)
 	}
 	defer tx.Rollback()
+	updated, err := saveCertificate(ctx, tx, vault, domainID, issued)
+	if err != nil {
+		return fail(err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fail(err)
+	}
+
+	_ = m.Refresh(ctx, db, vault)
+	return updated, nil
+}
+
+type issuedCertificate struct {
+	pair            tls.Certificate
+	certPEM, keyPEM []byte
+}
+
+func (m *Manager) requestCertificate(ctx context.Context, client *acme.Client, host string) (*issuedCertificate, error) {
+	order, err := m.authorizeDomainOrder(ctx, client, host)
+	if err != nil {
+		return nil, fmt.Errorf("acme authorization failed: %w", err)
+	}
+
+	order, err = client.WaitOrder(ctx, order.URI)
+	if err != nil {
+		return nil, fmt.Errorf("acme order wait failed: %w", err)
+	}
+
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, errors.New("certificate key generation failed")
+	}
+	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+		Subject:  pkix.Name{CommonName: host},
+		DNSNames: []string{host},
+	}, leafKey)
+	if err != nil {
+		return nil, errors.New("certificate request generation failed")
+	}
+
+	derChain, _, err := client.CreateCertFromOrder(ctx, order, csrDER, true)
+	if err != nil {
+		return nil, fmt.Errorf("acme certificate finalization failed: %w", err)
+	}
+	if len(derChain) == 0 {
+		return nil, errors.New("acme server returned empty certificate chain")
+	}
+
+	var certBuf bytes.Buffer
+	for _, der := range derChain {
+		if err := pem.Encode(&certBuf, &pem.Block{Type: "CERTIFICATE", Bytes: der}); err != nil {
+			return nil, errors.New("certificate encoding failed")
+		}
+	}
+	certPEM := certBuf.Bytes()
+
+	keyDER, err := x509.MarshalECPrivateKey(leafKey)
+	if err != nil {
+		return nil, errors.New("private key marshaling failed")
+	}
+	defer clear(keyDER)
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	defer clear(keyPEM)
+	// Sanity check issued cert matches leaf key and hostname.
+	pair, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return nil, errors.New("issued certificate does not match generated key")
+	}
+	leaf, err := x509.ParseCertificate(derChain[0])
+	if err != nil {
+		return nil, errors.New("issued certificate could not be parsed")
+	}
+	if err := leaf.VerifyHostname(host); err != nil {
+		return nil, fmt.Errorf("issued certificate does not match host %s", host)
+	}
+
+	if m.now().Before(leaf.NotBefore) || !m.now().Before(leaf.NotAfter) {
+		return nil, errors.New("issued certificate outside validity period")
+	}
+	pair.Leaf = leaf
+	return &issuedCertificate{pair, certPEM, bytes.Clone(keyPEM)}, nil
+}
+
+func saveCertificate(ctx context.Context, tx *sql.Tx, vault Vault, domainID string, issued *issuedCertificate) (DomainItem, error) {
+	leaf := issued.pair.Leaf
+	nonce, ciphertext, err := vault.SealSecret("domain:cert:"+domainID, issued.keyPEM)
+	if err != nil {
+		return DomainItem{}, errors.New("failed to seal certificate key")
+	}
+
+	issuer := certIssuerName(leaf)
+	notAfter := leaf.NotAfter.UTC()
 
 	if _, err := tx.ExecContext(ctx, `INSERT INTO domain_certificates(domain_id,cert_pem,key_nonce,key_ciphertext,not_after,issuer,updated_at)
  VALUES($1,$2,$3,$4,$5,$6,now())
@@ -299,8 +333,8 @@ func (m *Manager) IssueCert(ctx context.Context, db *sql.DB, vault Vault, domain
   not_after=EXCLUDED.not_after,
   issuer=EXCLUDED.issuer,
   updated_at=now()`,
-		domainID, certPEM, nonce, ciphertext, notAfter, issuer); err != nil {
-		return fail(err)
+		domainID, string(issued.certPEM), nonce, ciphertext, notAfter, issuer); err != nil {
+		return DomainItem{}, err
 	}
 
 	row := tx.QueryRowContext(ctx, `UPDATE site_domains SET
@@ -313,16 +347,7 @@ func (m *Manager) IssueCert(ctx context.Context, db *sql.DB, vault Vault, domain
   updated_at=now()
  WHERE id=$1
  RETURNING `+domainColumns, domainID, notAfter, issuer)
-	updated, err := scanDomainRow(row)
-	if err != nil {
-		return fail(err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fail(err)
-	}
-
-	_ = m.Refresh(ctx, db, vault)
-	return updated, nil
+	return scanDomainRow(row)
 }
 
 func (m *Manager) authorizeDomainOrder(ctx context.Context, client *acme.Client, host string) (*acme.Order, error) {
@@ -451,18 +476,29 @@ func (m *Manager) loadOrCreateACMEClient(ctx context.Context, db *sql.DB, vault 
 		return nil, err
 	}
 
+	client, keyPEM, err := newACMEClient(ctx, httpClient, directory, email)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(keyPEM)
+	if err := saveACMEAccount(ctx, db, vault, directory, email, string(client.KID), keyPEM); err != nil {
+		return nil, err
+	}
+	return client, nil
+}
+
+func newACMEClient(ctx context.Context, httpClient *http.Client, directory, email string) (*acme.Client, []byte, error) {
 	// Create a new ECDSA P-256 ACME account key.
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	keyDER, err := x509.MarshalECPrivateKey(key)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer clear(keyDER)
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
-	defer clear(keyPEM)
 
 	client := &acme.Client{
 		Key:          key,
@@ -471,13 +507,20 @@ func (m *Manager) loadOrCreateACMEClient(ctx context.Context, db *sql.DB, vault 
 	}
 	acc, err := registerACMEAccount(ctx, client, email)
 	if err != nil {
-		return nil, err
+		clear(keyPEM)
+		return nil, nil, err
 	}
 	client.KID = acme.KeyID(acc.URI)
 
+	return client, keyPEM, nil
+}
+
+func saveACMEAccount(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, vault Vault, directory, email, accountURI string, keyPEM []byte) error {
 	newNonce, newCiphertext, err := vault.SealSecret("domain:acme:"+directory, keyPEM)
 	if err != nil {
-		return nil, errors.New("failed to seal ACME account key")
+		return errors.New("failed to seal ACME account key")
 	}
 
 	if _, err := db.ExecContext(ctx, `INSERT INTO acme_accounts(directory,email,account_uri,key_nonce,key_ciphertext,updated_at)
@@ -488,10 +531,10 @@ func (m *Manager) loadOrCreateACMEClient(ctx context.Context, db *sql.DB, vault 
   key_nonce=EXCLUDED.key_nonce,
   key_ciphertext=EXCLUDED.key_ciphertext,
   updated_at=now()`,
-		directory, email, acc.URI, newNonce, newCiphertext); err != nil {
-		return nil, err
+		directory, email, accountURI, newNonce, newCiphertext); err != nil {
+		return err
 	}
-	return client, nil
+	return nil
 }
 
 func registerACMEAccount(ctx context.Context, client *acme.Client, email string) (*acme.Account, error) {

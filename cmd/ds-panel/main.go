@@ -26,6 +26,7 @@ import (
 )
 
 var errRestartSelf = errors.New("restart requested")
+var newDomainManager = domains.NewManager
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -242,7 +243,7 @@ func runServe(ctx context.Context, store install.Store, initialBin, mode, listen
 		if err != nil {
 			return err
 		}
-		domainMgr := domains.NewManager(domCfg)
+		domainMgr := newDomainManager(domCfg)
 		upgMgr := recordServerMeta(readyzURL)
 		handler := httpapi.New(httpapi.Config{
 			WorkerContext: serveCtx,
@@ -287,7 +288,7 @@ func runServe(ctx context.Context, store install.Store, initialBin, mode, listen
 	if err != nil {
 		return err
 	}
-	domainMgr := domains.NewManager(domCfg)
+	domainMgr := newDomainManager(domCfg)
 	upgMgr := recordServerMeta(readyzURL)
 	err = serve(serveCtx, ln, httpapi.New(httpapi.Config{
 		WorkerContext: serveCtx,
@@ -380,9 +381,9 @@ func isPermissionError(err error) bool {
 
 func bindError(kind, addr string, err error) error {
 	if isPermissionError(err) {
-		return fmt.Errorf("cannot bind %s listener on %s: permission denied (binding privileged ports 80/443 requires Linux CAP_NET_BIND_SERVICE/root, Windows Administrator privileges, or custom non-privileged ports via --http-listen/--https-listen)", kind, addr)
+		return fmt.Errorf("无法监听 %s %s，请授予低端口权限。permission denied (binding privileged ports 80/443 requires Linux CAP_NET_BIND_SERVICE/root, Windows Administrator privileges, or custom non-privileged ports via --http-listen/--https-listen)", kind, addr)
 	}
-	return fmt.Errorf("cannot bind %s listener on %s: %w", kind, addr, err)
+	return fmt.Errorf("无法监听 %s %s，请检查端口是否已被占用。%w", kind, addr, err)
 }
 
 func newHTTPServer(handler http.Handler, tlsCfg *tls.Config) *http.Server {

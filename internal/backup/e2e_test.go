@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"ds-panel/internal/backup"
+	"ds-panel/internal/domains/acmetest"
 	httpapi "ds-panel/internal/http"
 	"ds-panel/internal/install"
 	"ds-panel/internal/platform"
@@ -136,8 +137,12 @@ func setupSite(t *testing.T) *siteFixture {
 		t.Fatal(err)
 	}
 	pw := "Owner!Pass-" + strings.ReplaceAll(pg.RuntimePassword[:10], "-", "a") + "xZ"
+	flow.Domains = acmetest.NewInstallManager(t)
+	if _, err := flow.BindDomain(t.Context(), sess, csrf, ref, acmetest.Host); err != nil {
+		t.Fatal(err)
+	}
 	review, err := flow.Prepare(t.Context(), sess, csrf, ref, install.SiteInput{
-		Settings: install.Settings{Name: "BackupSite", Origin: testOrigin, Timezone: "UTC", Currency: "CNY", Mode: "demo"},
+		Settings: install.Settings{Domain: acmetest.Host, Name: "BackupSite", Origin: testOrigin, Timezone: "UTC", Currency: "CNY", Mode: "demo"},
 		Email:    "owner@example.invalid", Password: pw, Confirm: pw,
 	})
 	if err != nil || flow.Submit(t.Context(), sess, csrf, review.RequestID) != nil {
@@ -367,7 +372,7 @@ func TestEncryptedBackupAndIsolatedRestore(t *testing.T) {
 	}
 
 	// Vault roundtrip under restored root key and Deployment.Current acceptance.
-	dep := &install.Deployment{Store: install.Store{Data: targetData, KeyFile: targetKey}, Origin: testOrigin}
+	dep := &install.Deployment{Store: install.Store{Data: targetData, KeyFile: targetKey}, Origin: "https://" + acmetest.Host}
 	defer dep.Close()
 	run, err := dep.Current(ctx)
 	if err != nil || run == nil || run.SiteID != manifest.SiteID {

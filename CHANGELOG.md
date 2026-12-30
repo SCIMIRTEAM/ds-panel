@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-31
+
+### 变更
+
+- 安装必须绑定域名。向导检查 A/AAAA 解析并自动签发 HTTPS 证书，失败可重试，完成后跳转到域名登录页。
+- Linux 一键安装默认监听 80/443。未完成向导的旧版原生安装可选 **3** 升级并切换监听端口。
+- root 可直接运行 `ds-panel reissue-code` 重签安装码。安装脚本不再显示安装码。
+
 ## [0.1.1] - 2026-12-31
 
 ### 新增
@@ -45,7 +53,8 @@
 - 加密备份与隔离恢复（口令或密钥文件加密、恢复隔离标记与一致性核对）。
 - 部署方式：Docker Compose（含镜像内许可证清单与健康检查）、Linux 原生安装与 systemd 部署脚本、Windows PowerShell 安装脚本。
 
-[Unreleased]: https://github.com/SCIMIRTEAM/ds-panel/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/SCIMIRTEAM/ds-panel/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/SCIMIRTEAM/ds-panel/releases/tag/v0.1.2
 [0.1.1]: https://github.com/SCIMIRTEAM/ds-panel/releases/tag/v0.1.1
 [0.1.0]: https://github.com/SCIMIRTEAM/ds-panel/releases/tag/v0.1.0
 [0.1.0-rc1]: https://github.com/SCIMIRTEAM/ds-panel/releases/tag/v0.1.0-rc1

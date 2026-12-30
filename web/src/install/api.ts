@@ -45,10 +45,10 @@ export type Settings = {
   origin: string
   timezone: string
   currency: string
-  domain?: string
+  domain: string
 }
 export type Review = { requestId: string; settings: Settings }
-export function post<T>(endpoint: 'database' | 'site' | 'submit', csrf: string, data: object) {
+export function post<T>(endpoint: 'database' | 'domain' | 'site' | 'submit', csrf: string, data: object) {
   return request<T>(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },

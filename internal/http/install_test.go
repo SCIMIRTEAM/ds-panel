@@ -207,7 +207,7 @@ func TestInstallBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := New(c)
-	for _, endpoint := range []string{"database", "site", "submit"} {
+	for _, endpoint := range []string{"database", "domain", "site", "submit"} {
 		r := local("POST", prefix+endpoint, "{}")
 		r.Header.Set("Content-Type", "application/json")
 		r.AddCookie(&http.Cookie{Name: cookieName, Value: cookie})
@@ -358,7 +358,7 @@ func TestRemoteHTTPWizardClaim(t *testing.T) {
 	if call(h, claim(code)).Code != 401 {
 		t.Fatal("accepted replay")
 	}
-	for _, endpoint := range []string{"checks", "database", "site", "submit"} {
+	for _, endpoint := range []string{"checks", "database", "domain", "site", "submit"} {
 		r := remoteInstallRequest("POST", prefix+endpoint, "")
 		r.AddCookie(cookie)
 		if w := call(h, r); w.Code != 403 || !strings.Contains(w.Body.String(), "session_required") {
@@ -395,4 +395,25 @@ func remoteClaim(t *testing.T) (http.Handler, func(string) *http.Request, string
 		return r
 	}
 	return h, claim, code
+}
+
+func TestAutoTLSWizardBeforeFirstCertificate(t *testing.T) {
+	c := config(t)
+	access, err := ParseAccessWithMode("https://panel.example.test", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Access = access
+	if _, err = c.Gate.Store.Init(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("GET", "http://203.0.113.10"+prefix+"status", nil)
+	r.RemoteAddr = "198.51.100.10:5555"
+	w := call(New(c), r)
+	if w.Code != 200 || len(w.Result().Cookies()) != 1 || w.Result().Cookies()[0].Secure {
+		t.Fatal("cannot claim from the direct HTTP wizard before ACME")
+	}
+	if !access.isSecureCookieRequest(r) {
+		t.Fatal("weakened secure cookies outside wizard")
+	}
 }

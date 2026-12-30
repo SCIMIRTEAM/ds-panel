@@ -9,9 +9,9 @@ import Segments from '../ui/Segments.vue'
 import { InstallError, post, type Review } from './api'
 
 const props = defineProps<{ external: boolean; origin: string; csrf: string }>()
-const emit = defineEmits<{ complete: [] }>()
 const step = defineModel<number>('step', { required: true })
-const canonical = new URL(props.origin).origin === location.origin
+const address = new URL(props.origin)
+const verifiedOrigin = ref('')
 const kind = ref('bundled')
 const database = reactive({
   host: '', port: '5432', name: '', schema: 'ds_panel', tls: 'verify-full',
@@ -22,7 +22,7 @@ const caName = ref('')
 watch(ca, () => { caName.value = '' })
 const site = reactive({
   mode: 'demo', name: '', origin: props.origin, timezone: 'Asia/Shanghai', currency: 'CNY',
-  domain: '', email: '', password: '', confirm: '',
+  domain: address.protocol === 'https:' ? address.hostname : '', email: '', password: '', confirm: '',
 })
 const review = ref<Review>()
 let databaseId = ''
@@ -31,8 +31,8 @@ const error = ref('')
 const title = ref<HTMLElement>()
 const errorField = ref('')
 const fields: Record<string, string> = {
-  bad_name: 'name', bad_email: 'email', bad_origin: 'origin', bad_timezone: 'timezone', bad_password: 'confirm',
-  bad_domain: 'domain',
+  bad_name: 'name', bad_email: 'email', bad_timezone: 'timezone', bad_password: 'confirm',
+
 }
 const sources = [{ value: 'bundled', label: '随包数据库' }, { value: 'external', label: '外部数据库' }]
 const modes = [{ value: 'demo', label: '演示' }, { value: 'production', label: '正式' }]
@@ -59,6 +59,21 @@ const errors: Record<string, string> = {
   runtime_privileges: '请撤销运行账号的建表、临时表、角色继承和管理权限。',
   environment: '环境检测出现阻断，请返回重新检测。',
   bad_origin: '请使用部署时设置的规范站点地址。',
+  tls_disabled: '请启用自动 HTTPS 并监听 80/443 端口后重试。',
+  domain_unverified: '请返回域名步骤，重新验证并签发证书。',
+  dns_missing: '未查到 A/AAAA 记录，请添加解析并等待生效后重试。',
+  public_ip_unknown: '无法确定本机公网 IP，请在服务配置中设置 DS_PUBLIC_IP 后重启。',
+  dns_mismatch: '解析不匹配，请将所有 A/AAAA 记录指向本机公网 IP，移除错误记录并关闭 CDN 代理。',
+  acme_account: 'ACME 账号注册失败，请检查联系邮箱和证书服务配置。',
+  acme_network: 'ACME 请求超时或连接失败，请检查网络及防火墙、云安全组的 TCP 80/443 规则。',
+  acme_challenge: '域名验证失败，请确认 80/443 未被其他服务占用，并在防火墙和云安全组放行。',
+  acme_rate_limit: '证书机构已限速，请稍后重试。',
+  acme_caa: 'CAA 记录禁止签发，请允许当前证书机构后重试。',
+  acme_rejected: '证书机构拒绝了该域名，请换用有效公网域名。',
+  acme_service: '证书机构暂时不可用，请稍后重试。',
+  acme_csr: '证书机构拒绝了签名请求，请核对域名后重试。',
+  acme_certificate: '证书签发或校验失败，请检查证书服务和系统时间后重试。',
+  https_unavailable: 'HTTPS 连接失败，请检查证书信任及防火墙和云安全组是否放行 TCP 443。',
   bad_domain: '请输入有效的域名，支持中文域名，请勿包含协议、端口或路径。',
   bad_name: '站点名称需为 1 至 80 个可见字符。',
   bad_timezone: '请输入有效时区，如 UTC。',
@@ -99,20 +114,29 @@ async function advance() {
       const result = await post<{ databaseId: string }>('database', props.csrf, data)
       databaseId = result.databaseId
     } else if (step.value === 4) {
-      const payload: Record<string, unknown> = { databaseId, ...site, domain: site.domain.trim() }
-      if (!payload.domain) delete payload.domain
-      review.value = await post<Review>('site', props.csrf, payload)
+      const { origin } = await post<{ origin: string }>('domain', props.csrf, { databaseId, domain: site.domain.trim() })
+      // Probe from the browser, since a local TCP check cannot see a cloud firewall.
+      try {
+        await fetch(origin + '/healthz', {
+          mode: 'no-cors', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(10000),
+        })
+      } catch {
+        throw new InstallError('https_unavailable')
+      }
+      verifiedOrigin.value = origin
+    } else if (step.value === 5) {
+      review.value = await post<Review>('site', props.csrf, { databaseId, ...site, domain: site.domain.trim() })
     } else {
       const result = await post<{ redirect: string }>('submit', props.csrf, { requestId: review.value?.requestId })
-      if (result.redirect === '/login') location.replace('/login')
-      else emit('complete')
+      if (result.redirect !== verifiedOrigin.value + '/login') throw new InstallError('https_unavailable')
+      location.replace(result.redirect)
       return
     }
     step.value++
     await focusStep()
   } catch (err) {
     errorField.value = err instanceof InstallError ? fields[err.message] || '' : ''
-    error.value = (err instanceof InstallError && errors[err.message]) || '结果未知，请核对安装状态。'
+    error.value = (err instanceof InstallError && errors[err.message]) || (step.value === 4 ? '检测中断，请检查网络后重试。' : '结果未知，请核对安装状态。')
   } finally {
     database.migrationPassword = database.runtimePassword = site.password = site.confirm = ''
     busy.value = false
@@ -161,18 +185,21 @@ async function advance() {
         </div>
       </template>
     </Card>
-    <template v-else-if="step === 4">
+    <Card v-else-if="step === 4" :entrance="0">
+      <template #title><Icon name="globe" module /><span ref="title" tabindex="-1">绑定域名并开启 HTTPS</span></template>
+      <Field v-model.trim="site.domain" label="站点域名" required :readonly="busy" maxlength="253"
+        placeholder="panel.example.com" autocomplete="off" spellcheck="false" autocapitalize="off" />
+      <p class="form-help">在 DNS 控制台添加 A 记录指向本机公网 IPv4，使用 IPv6 时添加 AAAA 记录。子域名填主机名（如 panel），根域名填 @。</p>
+      <p class="form-help">请确保 TCP 80/443 未被其他程序占用，并在防火墙和云安全组放行。解析通过后自动申请 ACME 证书。</p>
+      <p v-if="busy" role="status">正在检测解析、签发证书并验证 HTTPS…</p>
+    </Card>
+    <template v-else-if="step === 5">
       <Card :entrance="0">
         <template #title><Icon name="sliders" module /><span ref="title" tabindex="-1">站点设置</span></template>
         <Segments v-model="site.mode" label="环境模式" :options="modes" />
         <p class="warning">安装后无法切换环境，演示和正式站须使用独立数据库及根密钥。</p>
         <Field v-model="site.name" :error="errorField === 'name' ? error : undefined" label="站点名称" maxlength="80" required />
-        <Field v-model="site.origin" :error="errorField === 'origin' ? error : undefined" label="规范站点地址" required />
-        <div class="stack domain-field">
-          <Field v-model="site.domain" :error="errorField === 'domain' ? error : undefined" label="站点域名（可选）"
-            placeholder="panel.example.com" icon="globe" autocomplete="off" spellcheck="false" autocapitalize="off" />
-          <p class="form-help">留空则跳过域名绑定，安装后可随时在「域名与证书」中绑定并申请自动证书。</p>
-        </div>
+        <p class="form-help">HTTPS 已验证 · {{ verifiedOrigin }}</p>
         <div class="form-grid">
           <Field v-model.trim="site.timezone" :error="errorField === 'timezone' ? error : undefined" label="展示时区" required />
           <label>结算币种
@@ -205,12 +232,12 @@ async function advance() {
         </dl>
       </Card>
     </template>
-    <p v-if="error && !errorField" role="alert">{{ error }} <a v-if="step === 5 && canonical" href="/">查看首页</a></p>
+    <p v-if="error && !errorField" role="alert">{{ error }} <a v-if="step === 6" :href="verifiedOrigin + '/login'">前往登录</a></p>
     <div class="form-actions">
       <PillButton variant="secondary" :disabled="busy" @click="back">上一步</PillButton>
-      <PillButton type="submit" :icon="step === 5 ? 'check' : 'arrow'" :loading="busy"
-        :disabled="step === 3 && kind === 'external' && !external">
-        {{ step === 3 ? '验证并继续' : step === 4 ? '核对安装信息' : '确认并安装' }}
+      <PillButton type="submit" :icon="step === 6 ? 'check' : 'arrow'" :loading="busy"
+        :disabled="(step === 3 && kind === 'external' && !external) || (step === 4 && !site.domain.trim())">
+        {{ step === 3 ? '验证并继续' : step === 4 ? (error ? '重新检测并签发' : '检测并开启 HTTPS') : step === 5 ? '核对安装信息' : '确认并安装' }}
       </PillButton>
     </div>
   </form>
@@ -219,7 +246,7 @@ async function advance() {
 <style scoped>
 .field-label { font: var(--label) }
 .certificate { display: grid; gap: var(--field-gap) }
-.domain-field { gap: var(--field-gap) }
+
 .warning { color: var(--warning); font: var(--body-small) }
 [role=alert] { color: var(--danger) }
 a { color: var(--link) }

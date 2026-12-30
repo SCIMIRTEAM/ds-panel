@@ -24,7 +24,9 @@ jobs:
       - name: bash -n scripts/install.sh
         run: bash -n scripts/install.sh
       - name: shellcheck scripts/install.sh
-        run: shellcheck scripts/install.sh tests/install-apt.sh tests/install-upgrade.sh
+        run: shellcheck scripts/install.sh tests/install-*.sh deploy/prepare.sh
+      - name: Mandatory domain and TLS
+        run: bash tests/install-domain.sh
       - name: Offline wizard upgrade tests
         run: bash tests/install-upgrade.sh
       - name: APT fallback tests
@@ -165,7 +167,7 @@ jobs:
             printf '%s\n' '        if data:'
             printf '%s\n' '            buf += data'
             printf '%s\n' '            if buf.rstrip().endswith(b":"):'
-            printf '%s\n' '                os.write(fd, b"\n")'
+            printf '%s\n' '                os.write(fd, b"panel.example.test\n" if b"panel.example.com" in buf else b"\n")'
             printf '%s\n' '                buf = b""'
             printf '%s\n' 'if status is None:'
             printf '%s\n' '    try:'
@@ -337,13 +339,19 @@ jobs:
             --yes \
             --method native \
             --db local \
-            --port 18080 \
+            --domain panel.example.test \
             --no-systemd \
             --from-source \
             --source-dir "$PWD"
           test -x /opt/ds-panel/bin/ds-panel
           test ! -e /opt/ds-panel/ds-panel
           test -x /opt/ds-panel/run.sh
+          test -x /usr/local/bin/ds-panel
+          ds-panel version
+          grep -qx 'DS_TLS_MODE=auto' /etc/ds-panel/ds-panel.env
+          grep -qx 'DS_HTTP_LISTEN=:80' /etc/ds-panel/ds-panel.env
+          grep -qx 'DS_HTTPS_LISTEN=:443' /etc/ds-panel/ds-panel.env
+          grep -qx 'DS_ORIGIN=https://panel.example.test' /etc/ds-panel/ds-panel.env
           test -f /etc/ds-panel/ds-panel.env
           test -f /etc/ds-panel/db-migration.pass
           test -f /etc/ds-panel/db-runtime.pass
@@ -376,7 +384,7 @@ jobs:
 
           healthy="false"
           for _ in $(seq 1 30); do
-            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/healthz || true)"
+            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:80/healthz || true)"
             if [ "$code" = "200" ]; then
               healthy="true"
               break
@@ -389,7 +397,9 @@ jobs:
             exit 1
           fi
 
-          ready_code="$(curl -s -o /tmp/readyz.out -w '%{http_code}' http://127.0.0.1:18080/readyz || true)"
+          curl -fsS http://127.0.0.1/install >/dev/null
+          (exec 3<>/dev/tcp/127.0.0.1/443)
+          ready_code="$(curl -s -o /tmp/readyz.out -w '%{http_code}' http://127.0.0.1:80/readyz || true)"
           echo "/healthz=200 /readyz=${ready_code}"
           if [ "$ready_code" != "200" ] && [ "$ready_code" != "503" ]; then
             echo "Unexpected /readyz status: ${ready_code}" >&2
@@ -406,7 +416,7 @@ jobs:
             --yes \
             --method native \
             --db local \
-            --port 18080 \
+            --domain panel.example.test \
             --no-systemd \
             --from-source \
             --source-dir "$PWD" 2>&1)"
@@ -418,21 +428,27 @@ jobs:
           [ "$run_hash_before" = "$(sha256sum /opt/ds-panel/run.sh | awk '{print $1}')" ]
           [ "$bin_hash_before" = "$(sha256sum /opt/ds-panel/bin/ds-panel | awk '{print $1}')" ]
           [ "$key_inode_before" = "$(stat -c '%i' /etc/ds-panel/keys/backup.key)" ]
-          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/healthz)" = "200" ]
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:80/healthz)" = "200" ]
 
           # 模拟旧版布局且备份密钥缺失：repair 应迁移二进制、补齐密钥并重启原本正在运行的服务
           mv /opt/ds-panel/bin/ds-panel /opt/ds-panel/ds-panel
-          rm -f /etc/ds-panel/keys/backup.key
+          rm -f /etc/ds-panel/keys/backup.key /usr/local/bin/ds-panel
           bash scripts/install.sh repair --yes --no-systemd
           test -x /opt/ds-panel/bin/ds-panel
           test ! -e /opt/ds-panel/ds-panel
           test -x /opt/ds-panel/run.sh
+          test -x /usr/local/bin/ds-panel
+          ds-panel version
+          grep -qx 'DS_TLS_MODE=auto' /etc/ds-panel/ds-panel.env
+          grep -qx 'DS_HTTP_LISTEN=:80' /etc/ds-panel/ds-panel.env
+          grep -qx 'DS_HTTPS_LISTEN=:443' /etc/ds-panel/ds-panel.env
+          grep -qx 'DS_ORIGIN=https://panel.example.test' /etc/ds-panel/ds-panel.env
           test "$(stat -c '%a' /etc/ds-panel/ds-panel.env)" = "640"
           test "$(stat -c '%s' /etc/ds-panel/keys/backup.key)" = "32"
           test "$(stat -c '%a' /etc/ds-panel/keys/backup.key)" = "400"
           repaired_healthy="false"
           for _ in $(seq 1 30); do
-            if [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/healthz || true)" = "200" ]; then
+            if [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:80/healthz || true)" = "200" ]; then
               repaired_healthy="true"
               break
             fi
@@ -444,6 +460,7 @@ jobs:
           # 测试彻底卸载（--purge）：清理程序、配置、数据、升级备份与本机建库，但不卸载 PostgreSQL
           bash scripts/install.sh uninstall --yes --purge
           test ! -e /opt/ds-panel
+          test ! -e /usr/local/bin/ds-panel
           test ! -e /etc/ds-panel
           test ! -e /var/lib/ds-panel
           test ! -e /var/lib/ds-panel-backups
@@ -510,7 +527,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE"
-          common=(--yes --method native --db external --db-host 127.0.0.1 --port 18080 --no-systemd)
+          common=(--yes --method native --db external --db-host 127.0.0.1 --domain panel.example.test --no-systemd)
 
           if out="$(bash scripts/install.sh "${common[@]}" --no-source-fallback 2>&1)"; then
             echo "Expected --no-source-fallback to fail when Release is unavailable" >&2
@@ -541,7 +558,7 @@ jobs:
           DS_INSTALL_RELEASES_BASE_URL: http://127.0.0.1:9/releases-disabled
         run: |
           set -euo pipefail
-          args=(--yes --method native --db local --port 18080 --no-systemd)
+          args=(--yes --method native --db local --domain panel.example.test --no-systemd)
           if [ "${{ matrix.rebuild_frontend }}" = "true" ]; then
             args+=(--rebuild-frontend)
           fi
@@ -560,6 +577,12 @@ jobs:
           grep -q "独立 Go 工具链已安装到" /tmp/fallback-install.log
           test -x /opt/ds-panel/bin/ds-panel
           test -x /opt/ds-panel/run.sh
+          test -x /usr/local/bin/ds-panel
+          ds-panel version
+          grep -qx 'DS_TLS_MODE=auto' /etc/ds-panel/ds-panel.env
+          grep -qx 'DS_HTTP_LISTEN=:80' /etc/ds-panel/ds-panel.env
+          grep -qx 'DS_HTTPS_LISTEN=:443' /etc/ds-panel/ds-panel.env
+          grep -qx 'DS_ORIGIN=https://panel.example.test' /etc/ds-panel/ds-panel.env
           test -f /etc/ds-panel/ds-panel.env
           test -s /etc/ds-panel/keys/backup.key
 
@@ -594,7 +617,7 @@ jobs:
 
           healthy="false"
           for _ in $(seq 1 30); do
-            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/healthz || true)"
+            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:80/healthz || true)"
             if [ "$code" = "200" ]; then
               healthy="true"
               break
@@ -608,10 +631,10 @@ jobs:
           fi
 
           rerun_out="$(bash scripts/install.sh \
-            --yes --method native --db local --port 18080 --no-systemd 2>&1)"
+            --yes --method native --db local --domain panel.example.test --no-systemd 2>&1)"
           printf '%s\n' "$rerun_out"
           printf '%s\n' "$rerun_out" | grep -q "已安装"
-          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/healthz)" = "200" ]
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:80/healthz)" = "200" ]
 
           cleanup_app
           APP_PID=""
@@ -621,11 +644,13 @@ jobs:
             # 保留数据的卸载也应清理保留的工具链
             bash scripts/install.sh uninstall --yes
             test ! -e /opt/ds-panel
+            test ! -e /usr/local/bin/ds-panel
             test ! -e /opt/ds-panel/toolchain
             test -d /etc/ds-panel
           else
             bash scripts/install.sh uninstall --yes --purge
             test ! -e /opt/ds-panel
+            test ! -e /usr/local/bin/ds-panel
             test ! -e /etc/ds-panel
             test ! -e /var/lib/ds-panel
             test ! -e /opt/ds-panel/toolchain
@@ -664,7 +689,7 @@ jobs:
             --db-host 127.0.0.1 \
             --db-port 5432 \
             --db-name ds_panel \
-            --port 18080 \
+            --domain panel.example.test \
             --no-systemd \
             --from-source \
             --source-dir "$PWD"
@@ -692,7 +717,7 @@ jobs:
 
           healthy="false"
           for _ in $(seq 1 30); do
-            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/healthz || true)"
+            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:80/healthz || true)"
             if [ "$code" = "200" ]; then
               healthy="true"
               break
@@ -705,7 +730,9 @@ jobs:
             exit 1
           fi
 
-          ready_code="$(curl -s -o /tmp/readyz.out -w '%{http_code}' http://127.0.0.1:18080/readyz || true)"
+          curl -fsS http://127.0.0.1/install >/dev/null
+          (exec 3<>/dev/tcp/127.0.0.1/443)
+          ready_code="$(curl -s -o /tmp/readyz.out -w '%{http_code}' http://127.0.0.1:80/readyz || true)"
           echo "/healthz=200 /readyz=${ready_code}"
           [ "$ready_code" = "503" ]
           grep -q '"not_installed"' /tmp/readyz.out
@@ -717,7 +744,7 @@ jobs:
             --db-host 127.0.0.1 \
             --db-port 5432 \
             --db-name ds_panel \
-            --port 18080 \
+            --domain panel.example.test \
             --no-systemd \
             --from-source \
             --source-dir "$PWD" 2>&1)"
@@ -726,5 +753,6 @@ jobs:
 
           bash scripts/install.sh uninstall --yes --purge
           test ! -e /opt/ds-panel
+          test ! -e /usr/local/bin/ds-panel
           test ! -e /etc/ds-panel
           test ! -e /var/lib/ds-panel

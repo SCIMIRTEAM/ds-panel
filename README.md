@@ -36,7 +36,7 @@ bash <(wget -qO- https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scri
 
 原生安装优先下载 GitHub Release 并校验 SHA256。若 OpenSSL 支持 Ed25519，脚本还会验证官方清单签名，验签失败立即中止。没有可用的发行包时，脚本可自动准备 Go 和 Node.js 并从源码构建（可用 `--no-source-fallback` 关闭回退）。
 
-非交互参数、修复与卸载说明见[安装与配置](deploy/README.md)。默认原生部署可直接打开 `http://<公网IP>:8080/install`，输入终端显示的一次性安装码（15 分钟有效）。HTTP 不加密，建议在可信网络中操作，安装后绑定域名并开启 HTTPS。完成向导后公网 HTTP 入口关闭。
+先把域名的 A/AAAA 记录指向本机公网 IP，放行 TCP 80/443。非交互安装须传 `--domain panel.example.com`。部署后以 root 运行 `ds-panel reissue-code`，在可信网络打开 `http://<公网IP>/install`。向导验证解析并签发证书，完成后跳转到 `https://域名/login`。HTTP 明文传输，请优先使用 [SSH 隧道](deploy/README.md#安装向导)。
 
 ### 从源码手动构建（备选）
 
@@ -54,10 +54,10 @@ export DS_EXTERNAL_DB_NAME=ds_panel
 export DS_DATA_DIR="$HOME/.ds-panel/data"
 export DS_KEY_FILE="$HOME/.ds-panel/keys/root.key"
 ./bin/ds-panel init
-./bin/ds-panel serve
+./bin/ds-panel serve --tls-mode auto
 ```
 
-打开 [http://127.0.0.1:8080/install](http://127.0.0.1:8080/install)，输入 `init` 输出的一次性安装码。Docker Compose 和 Windows 的安装方式见[安装与配置](deploy/README.md)，这两种方式均为实验性功能。
+授予程序绑定 80/443 端口的权限后，打开 [http://127.0.0.1/install](http://127.0.0.1/install)，输入 `init` 输出的一次性安装码。Docker Compose 和 Windows 的安装方式见[安装与配置](deploy/README.md)，这两种方式均为实验性功能。
 
 ## 架构
 

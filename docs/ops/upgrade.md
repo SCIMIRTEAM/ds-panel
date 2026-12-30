@@ -6,7 +6,7 @@
 
 ## 原生部署尚未完成安装向导
 
-v0.1.0 已执行 `init` 但尚未提交安装时，后台不可用，`ds-panel upgrade` 缺少加密备份所需的运行配置，`migrate` 也会拒绝执行。此时 `/readyz` 返回 `not_installed` 属正常现象。
+旧版已执行 `init` 但尚未提交安装时，后台不可用，`ds-panel upgrade` 缺少加密备份所需的运行配置，`migrate` 也会拒绝执行。此时 `/readyz` 返回 `not_installed` 属正常现象。
 
 Linux 一键脚本原生安装已执行 `init`、尚未提交向导时，重新运行一键脚本，输入 **3** 升级到最新正式 Release。直接回车退出，选 **2** 只执行修复。非交互升级请以 root 或具备免密 sudo 权限的用户运行：
 
@@ -14,9 +14,11 @@ Linux 一键脚本原生安装已执行 `init`、尚未提交向导时，重新�
 bash <(curl -fsSL https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scripts/install.sh) upgrade-wizard --yes
 ```
 
-脚本要求 OpenSSL 支持 Ed25519 验签，校验官方签名和 SHA256 后只替换程序，保留配置、密钥、数据、用户和端口，不执行 `init` 或 `migrate`。运行中的 systemd/OpenRC 服务会重启并接受健康检查（需要 curl），替换或启动检查失败会回滚。已停止的服务保持停止，仅检查程序版本。手动启动的进程请先停止，升级后按原方式启动。
+升级前请将域名解析到本机公网 IP，腾出并放行 TCP 80/443。升级不需要 `--domain`。
 
-重启会结束安装会话，已使用或过期的安装码请[重新签发](../../deploy/README.md#安装码获取方式)。若提交中断，请先按[恢复指引](README.md#安装中断)核对安装状态。
+脚本用 OpenSSL 校验官方签名和 SHA256。v0.1.1 未完成向导的直连安装升级到 v0.1.2 后，原 8080/TLS=off 切换为 80/443 和自动 HTTPS，保留数据库配置、数据与密钥。运行中的 systemd/OpenRC 服务会重启，启动或健康检查失败会恢复原程序和监听配置。已停止的服务保持停止，手工启动的进程请先停服。
+
+以 root 运行 `ds-panel reissue-code`，在可信网络打开 `http://<公网IP>/install`。验证安装码和数据库后必须填写域名，解析通过并签发证书后才能完成安装。提交中断请先[恢复](README.md#安装中断)。
 
 ## 原生部署（已完成向导）
 

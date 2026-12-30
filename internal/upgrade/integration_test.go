@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"ds-panel/internal/domains/acmetest"
 	"ds-panel/internal/install"
 	"ds-panel/internal/testpg"
 	"ds-panel/internal/upgrade"
@@ -197,8 +198,12 @@ func setupUpgradeSite(t *testing.T) *upgradeSite {
 		t.Fatal(err)
 	}
 	pw := "Owner!Pass-" + strings.ReplaceAll(pg.RuntimePassword[:10], "-", "a") + "xZ"
+	flow.Domains = acmetest.NewInstallManager(t)
+	if _, err := flow.BindDomain(t.Context(), sess, csrf, ref, acmetest.Host); err != nil {
+		t.Fatal(err)
+	}
 	review, err := flow.Prepare(t.Context(), sess, csrf, ref, install.SiteInput{
-		Settings: install.Settings{Name: "UpgradeSite", Origin: "http://127.0.0.1:8080", Timezone: "UTC", Currency: "CNY", Mode: "demo"},
+		Settings: install.Settings{Domain: acmetest.Host, Name: "UpgradeSite", Origin: "http://127.0.0.1:8080", Timezone: "UTC", Currency: "CNY", Mode: "demo"},
 		Email:    "owner@example.invalid", Password: pw, Confirm: pw,
 	})
 	if err != nil || flow.Submit(t.Context(), sess, csrf, review.RequestID) != nil {

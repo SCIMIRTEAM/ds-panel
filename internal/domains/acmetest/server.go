@@ -574,7 +574,7 @@ func (s *Server) handleFinalize(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 	if s.FailFinalize {
-		s.writeProblem(w, http.StatusInternalServerError, "serverInternal", "simulated CA finalization error")
+		s.writeProblem(w, http.StatusBadRequest, "badCSR", "simulated CA finalization error")
 		return
 	}
 	var req struct {

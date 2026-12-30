@@ -1,3 +1,4 @@
+import { bindDomain, fixtureBuild, fixtureServe, secureLogin } from './install-domain'
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHmac, randomBytes } from 'node:crypto'
@@ -8,7 +9,7 @@ import { join } from 'node:path'
 import { createDiagnostics } from './diagnostics'
 
 // Keep transient installation credentials out of browser trace archives.
-test.use({ trace: 'off', reducedMotion: 'reduce' })
+test.use({ ignoreHTTPSErrors: true, trace: 'off', reducedMotion: 'reduce' })
 
 let root: string
 let binary: string
@@ -21,7 +22,7 @@ test.beforeAll(() => {
   const ext = process.platform === 'win32' ? '.exe' : ''
   binary = join(root, 'ds-panel' + ext)
   pgfixture = join(root, 'pgfixture' + ext)
-  execFileSync('go', ['build', '-o', binary, './cmd/ds-panel'], { cwd: '..', env })
+  execFileSync('go', [...fixtureBuild, binary, './cmd/ds-panel'], { cwd: '..', env })
   execFileSync('go', ['build', '-o', pgfixture, './tests/pgfixture'], { cwd: '..', env })
 })
 
@@ -31,7 +32,7 @@ async function site(page: Page, config: Record<string, string> = {}) {
   const cwd = mkdtempSync(join(root, 'site-'))
   let logs = ''
   function start(address: string) {
-    const child = spawn(binary, ['serve', '--listen', address], { cwd, env: { ...env, ...config } })
+    const child = spawn(binary, fixtureServe(address), { cwd, env: { ...env, ...config } })
     child.stdout.on('data', data => { logs += data })
     child.stderr.on('data', data => { logs += data })
     return child
@@ -237,6 +238,9 @@ for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger', '
           await page.route('**/*', async route => {
             const request = route.request()
             const url = new URL(request.url())
+            // Chromium blocks public HTTP to a loopback subresource. Other journeys probe real TLS.
+            if (url.hostname === 'panel.example.test' && url.pathname === '/healthz') return route.fulfill({ json: { ok: true } })
+            if (url.hostname === 'panel.example.test') return route.continue()
             if (url.origin !== publicOrigin) return route.abort()
             const response = await route.fetch({
               url: app.origin + url.pathname + url.search,
@@ -246,10 +250,10 @@ for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger', '
             await route.fulfill({ response })
           })
           await page.goto(publicOrigin + '/install')
-          await expect(page.getByText(/建议安装后绑定域名并开启 HTTPS/)).toBeVisible()
+          await expect(page.getByText(/当前为明文 HTTP/)).toBeVisible()
         } else {
           await page.goto(app.origin)
-          await expect(page.getByText(/建议安装后绑定域名并开启 HTTPS/)).toHaveCount(0)
+          await expect(page.getByText(/当前为明文 HTTP/)).toHaveCount(0)
         }
         await field('一次性安装码').fill(code)
         await button('验证并检测环境').click()
@@ -269,8 +273,8 @@ for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger', '
         }
         await checkView()
         await button('验证并继续').click()
+        await bindDomain(page)
         await field('站点名称').fill('星空站点')
-        await expect(field('规范站点地址')).toHaveValue(app.origin)
         if (external || source === 'commerce') await field('正式').check()
         await field('管理员邮箱').fill(email)
         await field('管理员密码').fill(password)
@@ -289,12 +293,15 @@ for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger', '
 
         if (source === 'remote') {
           await button('确认并安装').click()
-          await expect(page.getByRole('heading', { name: '安装完成' })).toBeVisible({ timeout: 20_000 })
-          await expect(page).toHaveURL(publicOrigin + '/install')
+          await expect(page).toHaveURL(secureLogin, { timeout: 20_000 })
+          await field('邮箱').fill(email)
+          await field('密码').fill(password)
+          await button('登录').click()
+          await expect(page).toHaveURL(/\/home$/)
           for (const path of ['/install', '/api/v1/install/status', '/mode.js', '/login', '/']) {
-            expect(await page.evaluate(async path => (await fetch(path)).status, path)).toBe(403)
+            const response = await page.request.get(app.origin + path, { headers: { host: new URL(publicOrigin).host } })
+            expect(response.status()).toBe(403)
           }
-          expect((await page.request.get(app.origin + '/login')).status()).toBe(200)
           return
         }
 
@@ -324,9 +331,10 @@ for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger', '
           await expect.poll(() => statuses.slice().sort(), { timeout: 20_000 }).toEqual([201, 409])
           if (statuses[0] === 409) {
             await expect(page.getByRole('alert')).toContainText('确认信息已失效')
-            await page.getByRole('link', { name: '查看首页' }).click()
+            await page.getByRole('link', { name: '前往登录' }).click()
           }
-          await expect(page).toHaveURL(app.origin + '/login')
+          await expect(page).toHaveURL(secureLogin)
+          await page.goto(app.origin + '/login')
           expect((await other.goto(app.origin + '/install'))?.status()).toBe(404)
         } finally {
           await second.close()

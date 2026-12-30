@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"ds-panel/internal/backup"
+	"ds-panel/internal/domains/acmetest"
 	"ds-panel/internal/install"
 	"ds-panel/internal/platform"
 	"ds-panel/internal/testpg"
@@ -66,8 +67,12 @@ func bmInstall(t *testing.T, mode string, demoTopUp bool) *bmHarness {
 		t.Fatal(err)
 	}
 	b := &browser{t: t, email: "owner@example.invalid", password: rand.Text() + "#a8B"}
+	f.Domains = acmetest.NewInstallManager(t)
+	if _, err := f.BindDomain(t.Context(), s, csrf, ref, acmetest.Host); err != nil {
+		t.Fatal(err)
+	}
 	review, err := f.Prepare(t.Context(), s, csrf, ref, install.SiteInput{
-		Settings: install.Settings{Name: "monitor-test", Mode: mode, Currency: "CNY", Origin: origin, Timezone: "UTC"},
+		Settings: install.Settings{Domain: acmetest.Host, Name: "monitor-test", Mode: mode, Currency: "CNY", Origin: origin, Timezone: "UTC"},
 		Email:    b.email, Password: b.password, Confirm: b.password,
 	})
 	if err != nil || f.Submit(t.Context(), s, csrf, review.RequestID) != nil {
@@ -165,7 +170,7 @@ func TestRestorePausedIsolationWorkersCallbacksAndMetrics(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := backup.Restore(ctx, backup.RestoreOptions{
-		ArchivePath: archive, DataDir: targetData, TargetKeyFile: targetKey, PassphraseFile: passFile,
+		ArchivePath: archive, Origin: origin, DataDir: targetData, TargetKeyFile: targetKey, PassphraseFile: passFile,
 		DB: backup.DBTarget{
 			Address: pg2.Address, Name: pg2.Name, Schema: "ds_panel",
 			User: pg2.Migration, Password: pg2.MigrationPassword,

@@ -68,7 +68,7 @@ func (c Config) claim(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.SetCookie(w, &http.Cookie{
 			Name: cookieName, Value: id, Path: prefix, MaxAge: int(install.Lifetime.Seconds()),
-			HttpOnly: true, Secure: c.Access.isSecureCookieRequest(r), SameSite: http.SameSiteLaxMode,
+			HttpOnly: true, Secure: c.Access.secureInstallCookie(r), SameSite: http.SameSiteLaxMode,
 		})
 		respond(w, 200, map[string]string{"phase": "checking", "csrf": csrf})
 	}
@@ -91,7 +91,7 @@ func (c Config) register(mux *http.ServeMux, onInstalled func(context.Context)) 
 		response := map[string]string{"phase": phase}
 		if phase == install.Ready {
 			anonymous := identity.Token()
-			http.SetCookie(w, &http.Cookie{Name: cookieName, Value: anonymous, Path: prefix, HttpOnly: true, Secure: c.Access.isSecureCookieRequest(r), SameSite: http.SameSiteLaxMode, MaxAge: 900})
+			http.SetCookie(w, &http.Cookie{Name: cookieName, Value: anonymous, Path: prefix, HttpOnly: true, Secure: c.Access.secureInstallCookie(r), SameSite: http.SameSiteLaxMode, MaxAge: 900})
 			response["claimCsrf"] = pre.csrf(anonymous)
 		}
 		if csrf != "" {
@@ -130,7 +130,7 @@ func (c Config) register(mux *http.ServeMux, onInstalled func(context.Context)) 
 		respond(w, 200, map[string]any{"checks": checks, "external": external, "origin": c.Access.origin})
 	}))
 
-	flow := &install.Flow{Gate: c.Gate, Origin: c.Access.origin, Bundled: c.Database, External: c.External}
+	flow := &install.Flow{Gate: c.Gate, Origin: c.Access.origin, Bundled: c.Database, External: c.External, Domains: c.Domains}
 	mux.HandleFunc("POST "+prefix+"database", c.protected(func(w http.ResponseWriter, r *http.Request) {
 		var in install.DatabaseInput
 		if !decode(w, r, &in, 96<<10) {
@@ -142,6 +142,23 @@ func (c Config) register(mux *http.ServeMux, onInstalled func(context.Context)) 
 			return
 		}
 		respond(w, 200, map[string]string{"databaseId": ref})
+	}))
+	mux.HandleFunc("POST "+prefix+"domain", c.protected(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			DatabaseID string `json:"databaseId"`
+			Domain     string `json:"domain"`
+		}
+		if !decode(w, r, &in, 2048) {
+			return
+		}
+		// ACME may wait for multiple CA polls. Limit this extension to this protected operation.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(100 * time.Second))
+		origin, err := flow.BindDomain(r.Context(), session(r), r.Header.Get("X-CSRF-Token"), in.DatabaseID, in.Domain)
+		if err != nil {
+			installFailure(w, err)
+			return
+		}
+		respond(w, 200, map[string]string{"origin": origin})
 	}))
 	mux.HandleFunc("POST "+prefix+"site", c.protected(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
@@ -173,11 +190,13 @@ func (c Config) register(mux *http.ServeMux, onInstalled func(context.Context)) 
 		if onInstalled != nil {
 			onInstalled(r.Context())
 		}
-		http.SetCookie(w, &http.Cookie{Name: cookieName, Path: prefix, MaxAge: -1, HttpOnly: true, Secure: c.Access.isSecureCookieRequest(r), SameSite: http.SameSiteLaxMode})
-		redirect := ""
-		if c.Access.allowed(r) {
-			redirect = "/login"
+		http.SetCookie(w, &http.Cookie{Name: cookieName, Path: prefix, MaxAge: -1, HttpOnly: true, Secure: c.Access.secureInstallCookie(r), SameSite: http.SameSiteLaxMode})
+		host := c.Domains.Snapshot().PrimaryHost
+		if host == "" {
+			reject(w, 503, "https_unavailable")
+			return
 		}
+		redirect := httpsRedirectURL(host, c.Domains.HTTPSListen(), "/login")
 		respond(w, 201, map[string]string{"redirect": redirect})
 	}))
 }

@@ -13,7 +13,6 @@ import * as api from './api'
 
 const phase = ref<api.Status['phase'] | 'waiting' | 'error'>('waiting')
 const remoteHTTP = location.protocol === 'http:' && !/^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/i.test(location.hostname)
-const complete = ref(false)
 const code = ref('')
 const message = ref('')
 const busy = ref(false)
@@ -24,7 +23,7 @@ let csrf = ''
 const step = ref(1)
 const external = ref(false)
 const origin = ref('')
-const labels = ['验证安装码', '环境检测', '数据库', '站点设置', '确认安装']
+const labels = ['验证安装码', '环境检测', '数据库', '域名与 HTTPS', '站点设置', '确认安装']
 
 const unavailable = {
   closed: ['安装入口未开启', '确认数据目录为空后，在本机执行初始化命令。'],
@@ -106,8 +105,8 @@ onMounted(() => {
         <PillButton v-else variant="ghost" size="small" icon="refresh" :loading="busy" @click="runChecks">重新检测</PillButton>
       </template>
     </PageHeader>
-    <p v-if="remoteHTTP" class="form-help">当前使用明文 HTTP，建议安装后绑定域名并开启 HTTPS。</p>
-    <div v-if="!complete" class="stack">
+    <p v-if="remoteHTTP" class="form-help">当前为明文 HTTP，请使用可信网络或 SSH 隧道。安装前必须绑定域名并启用 HTTPS。</p>
+    <div class="stack">
       <ol class="stepper" aria-label="安装进度">
         <li v-for="(label, i) in labels" :key="label" :aria-current="step === i + 1 ? 'step' : undefined"
           :class="{ done: step > i + 1, current: step === i + 1 }">
@@ -124,11 +123,7 @@ onMounted(() => {
       </p>
     </div>
 
-    <Card v-if="complete" role="status">
-      <template #title><Icon name="check" module />安装完成</template>
-      <p>安装入口已关闭。请通过已配置的 HTTPS 地址或 SSH 隧道登录。</p>
-    </Card>
-    <Card v-else-if="phase === 'waiting'"><LoadState state="loading" /></Card>
+    <Card v-if="phase === 'waiting'"><LoadState state="loading" /></Card>
     <template v-else-if="phase === 'ready'">
       <Card paper class="intro">
         <div class="stack">
@@ -156,7 +151,7 @@ onMounted(() => {
       </Card>
     </template>
     <template v-else-if="phase === 'checking'">
-      <SetupSteps v-if="step >= 3" v-model:step="step" :external="external" :origin="origin" :csrf="csrf" @complete="complete = true" />
+      <SetupSteps v-if="step >= 3" v-model:step="step" :external="external" :origin="origin" :csrf="csrf" />
       <template v-else>
         <p v-if="message" class="error" role="alert">{{ message }}</p>
         <Card v-if="busy && !checks.length"><LoadState state="loading" /></Card>
@@ -189,7 +184,7 @@ onMounted(() => {
 .step { font: var(--code) }
 .stepper {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: var(--space-sm);
   list-style: none;
   margin: 0;

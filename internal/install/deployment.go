@@ -138,6 +138,15 @@ type Runtime struct {
 	DataDir  string
 }
 
+// The configured listener origin may be loopback while the site origin is
+// the verified HTTPS domain. Legacy configurations have only the latter field.
+func (c runtimeConfig) matchesOrigin(origin string) bool {
+	if c.DeploymentOrigin != "" {
+		return c.DeploymentOrigin == origin
+	}
+	return c.Settings.Origin == origin
+}
+
 type Deployment struct {
 	Store       Store
 	Origin      string
@@ -175,7 +184,7 @@ func (d *Deployment) Current(ctx context.Context) (*Runtime, error) {
 		return nil, ErrMaintenance
 	}
 	c, b, err := s.readConfig(configFile)
-	if err != nil || c.Settings.Origin != d.Origin {
+	if err != nil || !c.matchesOrigin(d.Origin) {
 		return nil, ErrMaintenance
 	}
 	marker, _ := json.Marshal(c.Marker)
@@ -253,7 +262,7 @@ func (d *Deployment) NeedsMigration(ctx context.Context) bool {
 		return false
 	}
 	c, _, err := s.readConfig(configFile)
-	if err != nil || c.Settings.Origin != d.Origin {
+	if err != nil || !c.matchesOrigin(d.Origin) {
 		return false
 	}
 	marker, _ := json.Marshal(c.Marker)

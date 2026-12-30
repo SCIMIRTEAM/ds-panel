@@ -36,7 +36,7 @@ The Chinese-language interactive wizard lets you choose native (systemd/OpenRC) 
 
 Native installs verify the GitHub Release archive with SHA256. When OpenSSL supports Ed25519, the installer also verifies the official checksum signature and stops if verification fails. If no release is available, it can fetch Go and Node.js and build from source. Pass `--no-source-fallback` to disable this fallback.
 
-See [Installation and configuration](deploy/README.md) (in Chinese) for non-interactive options, repair, and uninstall. For a default native install, open `http://<public-IP>:8080/install` and enter the one-time code (valid for 15 minutes). HTTP is unencrypted. Use a trusted network and configure a domain with HTTPS after setup. Direct HTTP access to the wizard closes when setup finishes.
+Point your domain’s A/AAAA records at the server’s public IP and allow TCP 80 and 443. Unattended installs require `--domain panel.example.com`. Run `ds-panel reissue-code` as root and open `http://<public-IP>/install` over a trusted network or [SSH tunnel](deploy/README.md#安装向导). The wizard verifies DNS and obtains a certificate before redirecting to `https://<domain>/login`.
 
 ### Manual build from source (alternative)
 
@@ -54,10 +54,10 @@ export DS_EXTERNAL_DB_NAME=ds_panel
 export DS_DATA_DIR="$HOME/.ds-panel/data"
 export DS_KEY_FILE="$HOME/.ds-panel/keys/root.key"
 ./bin/ds-panel init
-./bin/ds-panel serve
+./bin/ds-panel serve --tls-mode auto
 ```
 
-Open [http://127.0.0.1:8080/install](http://127.0.0.1:8080/install) and enter the one-time installation code printed by `init`. See [Installation and configuration](deploy/README.md) for Docker Compose and Windows, both of which are experimental.
+Allow the binary to bind ports 80 and 443. Open [http://127.0.0.1/install](http://127.0.0.1/install) and enter the one-time installation code printed by `init`. See [Installation and configuration](deploy/README.md) for Docker Compose and Windows, both of which are experimental.
 
 ## Architecture
 

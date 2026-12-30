@@ -126,12 +126,14 @@ jobs:
       - name: bash -n
         run: |
           set -euo pipefail
-          for file in scripts/*.sh; do
+          for file in scripts/*.sh tests/install-*.sh deploy/prepare.sh; do
             bash -n "$file"
             echo "bash -n OK: $file"
           done
       - name: shellcheck
-        run: shellcheck scripts/*.sh
+        run: shellcheck scripts/*.sh tests/install-*.sh deploy/prepare.sh
+      - name: Offline installation and rollback checks
+        run: bash tests/install-domain.sh && bash tests/install-upgrade.sh
       - name: PowerShell syntax parse
         shell: pwsh
         run: |

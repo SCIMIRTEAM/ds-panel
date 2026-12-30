@@ -272,7 +272,9 @@ test('admin domain page covers binding, DNS, primary, certs, settings and respon
   await nonAdmin.close()
 })
 
-test('install wizard sends optional domain only when provided and shows it in review', async ({ page }) => {
+test('install wizard requires domain and retries ACME before review', async ({ page }) => {
+  let attempts = 0
+  await page.route('https://panel.example.test/healthz', route => route.fulfill({ json: { ok: true } }))
   await page.route('**/api/v1/install/**', async route => {
     const path = new URL(route.request().url()).pathname.slice('/api/v1/install/'.length)
     if (path === 'status') return route.fulfill({ json: { phase: 'checking', csrf: 'install-csrf' } })
@@ -282,6 +284,10 @@ test('install wizard sends optional domain only when provided and shows it in re
       ] } })
     }
     if (path === 'database') return route.fulfill({ json: { databaseId: 'db-1' } })
+    if (path === 'domain') {
+      if (!attempts++) return route.fulfill({ status: 422, json: { error: 'acme_challenge' } })
+      return route.fulfill({ json: { origin: 'https://panel.example.test' } })
+    }
     if (path === 'site') {
       const body = route.request().postDataJSON()
       return route.fulfill({ json: { requestId: 'req-1', settings: { ...body, domain: body.domain || undefined } } })
@@ -292,9 +298,13 @@ test('install wizard sends optional domain only when provided and shows it in re
   await page.goto('/install')
   await page.getByRole('button', { name: '配置数据库' }).click()
   await page.getByRole('button', { name: '验证并继续' }).click()
-  const domainField = page.getByLabel('站点域名（可选）', { exact: true })
+  const domainField = page.getByLabel('站点域名', { exact: true })
   await expect(domainField).toBeVisible()
+  await expect(page.getByRole('button', { name: '检测并开启 HTTPS' })).toBeDisabled()
   await domainField.fill('安装.example.com')
+  await page.getByRole('button', { name: '检测并开启 HTTPS' }).click()
+  await expect(page.getByRole('alert')).toContainText('防火墙和云安全组')
+  await page.getByRole('button', { name: '重新检测并签发' }).click()
   await page.getByLabel('站点名称', { exact: true }).fill('域名安装站')
   await page.getByLabel('管理员邮箱', { exact: true }).fill('owner@example.com')
   await page.getByLabel('管理员密码', { exact: true }).fill('Password123!x')

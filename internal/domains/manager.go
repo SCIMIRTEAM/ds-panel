@@ -33,7 +33,8 @@ type Manager struct {
 	renewBefore        time.Duration
 	now                func() time.Time
 
-	snap atomic.Pointer[Snapshot]
+	snap       atomic.Pointer[Snapshot]
+	installing atomic.Pointer[InstallBinding]
 
 	certMu sync.RWMutex
 	certs  map[string]*tls.Certificate

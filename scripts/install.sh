@@ -30,6 +30,7 @@ readonly INSTALL_DIR="/opt/ds-panel"
 readonly BIN_DIR="/opt/ds-panel/bin"
 readonly BIN_PATH="/opt/ds-panel/bin/ds-panel"
 readonly LEGACY_BIN_PATH="/opt/ds-panel/ds-panel"
+readonly CLI_PATH="/usr/local/bin/ds-panel"
 readonly RUN_SCRIPT="/opt/ds-panel/run.sh"
 readonly CONFIG_DIR="/etc/ds-panel"
 readonly ENV_FILE="/etc/ds-panel/ds-panel.env"
@@ -95,10 +96,6 @@ PURGE_MODE="${DS_INSTALL_PURGE:-unset}"
 # 标记哪些关键选项已由命令行或环境变量显式指定（交互模式下跳过重复询问）
 METHOD_EXPLICIT="false"
 DB_MODE_EXPLICIT="false"
-PORT_EXPLICIT="false"
-LISTEN_EXPLICIT="false"
-DOMAIN_EXPLICIT="false"
-TLS_EXPLICIT="false"
 FIREWALL_EXPLICIT="false"
 VERSION_EXPLICIT="false"
 SOURCE_FALLBACK_CONFIRMED="false"
@@ -132,7 +129,6 @@ LOCAL_PG_SERVICE=""
 LOCAL_PG_PORT="5432"
 LOCAL_PG_CLUSTER=""
 LOCAL_DB_PROVISIONED="false"
-INIT_EXECUTED="false"
 SERVICE_MANAGER="none"
 
 # ---------------------------------------------------------------- 颜色与日志工具
@@ -536,14 +532,14 @@ usage() {
   --db-schema NAME         Schema 名称（默认 ds_panel）
   --db-admin-user USER     外部库管理员账号（提供时由脚本代建库与角色，走随包模式）
   --db-admin-password PWD  外部库管理员口令（建议改用环境变量 DS_INSTALL_DB_ADMIN_PASSWORD）
-  --port, --app-port PORT  应用监听端口（默认 8080）
-  --listen-addr ADDR       监听地址：0.0.0.0（默认）或 127.0.0.1
-  --domain DOMAIN          站点域名（可选）
-  --tls, --tls-mode MODE   TLS 模式：off（默认）或 auto（自动 HTTPS，占用 80/443）
+  --port, --app-port PORT  旧版参数，不改变自动 HTTPS 端口
+  --listen-addr ADDR       旧版参数，不改变自动 HTTPS 监听地址
+  --domain DOMAIN          必填，先将域名解析到本机公网 IP
+  --tls, --tls-mode MODE   新安装仅允许 auto（自动 HTTPS，监听 80/443）
   --acme-email EMAIL       ACME 联系邮箱（自动 HTTPS 模式建议填写）
   --http-listen ADDR       自动 HTTPS 的 HTTP 监听地址（默认 :80）
   --https-listen ADDR      自动 HTTPS 的 HTTPS 监听地址（默认 :443）
-  --trusted-proxy CIDR     反向代理可信 IP/CIDR（--tls off 且配置域名时默认 127.0.0.1）
+  --trusted-proxy CIDR     旧版参数，新安装请使用直连
   --version VER            安装版本/标签（默认 latest；指定后不回退其他版本或源码）
   --from-source            使用 Go 从源码构建（跳过 GitHub Release 下载）
   --no-source-fallback     Release 不存在或下载/校验失败时不回退源码构建（默认自动回退）
@@ -665,10 +661,6 @@ parse_args() {
   # 检查环境变量是否已显式设置
   [ -n "$METHOD" ] && METHOD_EXPLICIT="true"
   [ -n "$DB_MODE" ] && DB_MODE_EXPLICIT="true"
-  [ -n "$APP_PORT" ] && PORT_EXPLICIT="true"
-  [ -n "$LISTEN_ADDR" ] && LISTEN_EXPLICIT="true"
-  [ -n "$DOMAIN" ] && DOMAIN_EXPLICIT="true"
-  [ -n "$TLS_MODE" ] && TLS_EXPLICIT="true"
   [ "$OPEN_FIREWALL" != "auto" ] && FIREWALL_EXPLICIT="true"
   if [ -n "${DS_INSTALL_VERSION:-}" ]; then VERSION_EXPLICIT="true"; fi
 
@@ -759,7 +751,6 @@ parse_args() {
       --port | --app-port)
         [ "$#" -ge 2 ] || die "$1 需要一个端口号"
         APP_PORT="$2"
-        PORT_EXPLICIT="true"
         shift 2
         ;;
       --pg-port)
@@ -770,19 +761,16 @@ parse_args() {
       --listen-addr)
         [ "$#" -ge 2 ] || die "--listen-addr 需要一个监听地址（如 0.0.0.0 或 127.0.0.1）"
         LISTEN_ADDR="$2"
-        LISTEN_EXPLICIT="true"
         shift 2
         ;;
       --domain)
         [ "$#" -ge 2 ] || die "--domain 需要一个域名"
         DOMAIN="$2"
-        DOMAIN_EXPLICIT="true"
         shift 2
         ;;
       --tls | --tls-mode)
         [ "$#" -ge 2 ] || die "$1 需要值：off 或 auto"
         TLS_MODE="$(to_lower "$2")"
-        TLS_EXPLICIT="true"
         shift 2
         ;;
       --acme-email)
@@ -947,6 +935,14 @@ parse_args() {
   esac
 }
 
+valid_install_domain() {
+  local name
+  name="$(to_lower "${1%.}")"
+  # 一键脚本写入可被 shell 读取的环境文件。国际化域名可用 Punycode。
+  [[ "${#name}" -le 253 && "$name" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$ ]] &&
+    [[ "$name" != *.local && "$name" != *.localhost ]]
+}
+
 apply_defaults() {
   METHOD="${METHOD:-native}"
   DB_MODE="${DB_MODE:-local}"
@@ -962,16 +958,15 @@ apply_defaults() {
       LISTEN_ADDR="0.0.0.0"
     fi
   fi
-  TLS_MODE="${TLS_MODE:-off}"
+  valid_install_domain "$DOMAIN" || die "首次安装必须提供有效域名。用法：bash scripts/install.sh --yes --domain panel.example.com"
+  DOMAIN="$(to_lower "${DOMAIN%.}")"
+  TLS_MODE="${TLS_MODE:-auto}"
   HTTP_LISTEN="${HTTP_LISTEN:-:80}"
   HTTPS_LISTEN="${HTTPS_LISTEN:-:443}"
-
-  if [ "$TLS_MODE" = "auto" ]; then
-    local hp sp
-    hp="$(extract_port_from_listen "$HTTP_LISTEN")"
-    sp="$(extract_port_from_listen "$HTTPS_LISTEN")"
-    valid_port "$hp" || die "--http-listen 端口无效：$HTTP_LISTEN"
-    valid_port "$sp" || die "--https-listen 端口无效：$HTTPS_LISTEN"
+  [[ "$TLS_MODE" = auto && -z "$TRUSTED_PROXY" ]] || die "新安装必须直连并开启自动 HTTPS，请移除 --tls off 和 --trusted-proxy。"
+  [[ "$HTTP_LISTEN" = :80 && "$HTTPS_LISTEN" = :443 ]] || die "新安装需要监听 :80 和 :443，请移除自定义监听地址。"
+  if [ -n "$ACME_EMAIL" ] && ! [[ "$ACME_EMAIL" =~ ^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+$ ]]; then
+    die "ACME 联系邮箱格式无效。"
   fi
 
   if [ "$START_SERVICE" = "auto" ]; then
@@ -1299,6 +1294,7 @@ install_base_deps() {
   case "$PKG_MGR" in
     apt)
       local pkgs=""
+      command -v setcap >/dev/null 2>&1 || pkgs="$pkgs libcap2-bin"
       [ -s /etc/ssl/certs/ca-certificates.crt ] || pkgs="$pkgs ca-certificates"
       [ "$need_curl" = "true" ] && pkgs="$pkgs curl"
       [ "$need_tar" = "true" ] && pkgs="$pkgs tar"
@@ -1317,6 +1313,7 @@ install_base_deps() {
       [ "$need_tar" = "true" ] && pkgs="$pkgs tar"
       [ "$need_openssl" = "true" ] && pkgs="$pkgs openssl"
       [ "$need_find" = "true" ] && pkgs="$pkgs findutils"
+      command -v setcap >/dev/null 2>&1 || pkgs="$pkgs libcap"
       command -v useradd >/dev/null 2>&1 || pkgs="$pkgs shadow-utils"
       if [ -n "$pkgs" ]; then
         # shellcheck disable=SC2086
@@ -1330,6 +1327,7 @@ install_base_deps() {
       [ "$need_tar" = "true" ] && pkgs="$pkgs tar"
       [ "$need_openssl" = "true" ] && pkgs="$pkgs openssl"
       [ "$need_find" = "true" ] && pkgs="$pkgs findutils"
+      command -v setcap >/dev/null 2>&1 || pkgs="$pkgs libcap-progs"
       command -v useradd >/dev/null 2>&1 || pkgs="$pkgs shadow"
       if [ -n "$pkgs" ]; then
         run_root zypper --non-interactive --quiet --gpg-auto-import-keys refresh || true
@@ -1344,6 +1342,7 @@ install_base_deps() {
       [ "$need_tar" = "true" ] && pkgs="$pkgs tar"
       [ "$need_openssl" = "true" ] && pkgs="$pkgs openssl"
       [ "$need_find" = "true" ] && pkgs="$pkgs findutils"
+      command -v setcap >/dev/null 2>&1 || pkgs="$pkgs libcap"
       if [ -n "$pkgs" ]; then
         # shellcheck disable=SC2086
         run_root pacman -Sy --noconfirm --needed $pkgs
@@ -1356,6 +1355,7 @@ install_base_deps() {
       [ "$need_tar" = "true" ] && pkgs="$pkgs tar"
       [ "$need_openssl" = "true" ] && pkgs="$pkgs openssl"
       [ "$need_find" = "true" ] && pkgs="$pkgs findutils"
+      command -v setcap >/dev/null 2>&1 || pkgs="$pkgs libcap-setcap"
       command -v su-exec >/dev/null 2>&1 || pkgs="$pkgs su-exec"
       if [ -n "$pkgs" ]; then
         # shellcheck disable=SC2086
@@ -2936,44 +2936,6 @@ install_binary_files() {
   done
 }
 
-compute_effective_origin_and_proxy() {
-  # 与 cmd/ds-panel/main.go 及 internal/http/access.go 规则保持一致，确保服务正常启动：
-  # - auto TLS：支持 https://<domain>；无域名时可留空（程序回退到回环 HTTP 并在安装阶段放行直连）
-  # - off TLS：无代理时 DS_ORIGIN 必须是回环 http://；有域名时设为 https://<domain> + DS_TRUSTED_PROXY
-  local out_origin="" out_proxy="$TRUSTED_PROXY"
-
-  if [ "$TLS_MODE" = "auto" ]; then
-    if [ -n "$DOMAIN" ]; then
-      local sp
-      sp="$(extract_port_from_listen "$HTTPS_LISTEN")"
-      if [ "$sp" = "443" ]; then
-        out_origin="https://${DOMAIN}"
-      else
-        out_origin="https://${DOMAIN}:${sp}"
-      fi
-    fi
-  else
-    if [ -n "$DOMAIN" ]; then
-      out_origin="https://${DOMAIN}"
-      if [ -z "$out_proxy" ]; then
-        out_proxy="127.0.0.1"
-      fi
-    elif [ -n "$out_proxy" ]; then
-      out_origin="https://localhost"
-    else
-      # off 且无域名：必须提供回环 HTTP origin，避免 DS_LISTEN=0.0.0.0:port 被 ParseAccess 拒绝
-      if [ "$LISTEN_ADDR" = "::1" ] || [ "$LISTEN_ADDR" = "[::1]" ]; then
-        out_origin="http://[::1]:${APP_PORT}"
-      else
-        out_origin="http://127.0.0.1:${APP_PORT}"
-      fi
-    fi
-  fi
-
-  COMPUTED_ORIGIN="$out_origin"
-  COMPUTED_PROXY="$out_proxy"
-}
-
 is_safe_backup_dir() {
   local dir="$1"
   case "$dir" in
@@ -3097,10 +3059,6 @@ write_native_env_file() {
   listen_val="$(format_host_port "$LISTEN_ADDR" "$APP_PORT")"
   db_addr_val="$(format_host_port "$DB_IP" "$DB_PORT")"
 
-  COMPUTED_ORIGIN=""
-  COMPUTED_PROXY=""
-  compute_effective_origin_and_proxy
-
   (
     umask 077
     {
@@ -3111,12 +3069,7 @@ write_native_env_file() {
       printf 'DS_UPGRADE_BACKUP_DIR=%s\n' "$UPGRADE_BACKUP_DIR"
       printf 'DS_SYSTEMD_SERVICE=ds-panel.service\n'
       printf 'DS_LISTEN=%s\n' "$listen_val"
-      if [ -n "$COMPUTED_ORIGIN" ]; then
-        printf 'DS_ORIGIN=%s\n' "$COMPUTED_ORIGIN"
-      fi
-      if [ -n "$COMPUTED_PROXY" ]; then
-        printf 'DS_TRUSTED_PROXY=%s\n' "$COMPUTED_PROXY"
-      fi
+      printf 'DS_ORIGIN=https://%s\n' "$DOMAIN"
       printf 'DS_TLS_MODE=%s\n' "$TLS_MODE"
       if [ "$TLS_MODE" = "auto" ]; then
         printf 'DS_HTTP_LISTEN=%s\n' "$HTTP_LISTEN"
@@ -3416,24 +3369,58 @@ configure_firewall() {
   fi
 }
 
-run_native_init_if_tty() {
-  INIT_EXECUTED="false"
-  # 仅在 stdout 是终端且数据目录为空、密钥未生成时执行 init，绝不重定向或写入日志
-  if [ ! -t 1 ]; then
-    log "当前标准输出非交互终端，已跳过自动执行 ds-panel init（请安装后在终端手动运行以获取安装码）。"
-    return 0
+# 只有操作员显式在终端运行重签命令时才显示安装码。
+install_cli() {
+  ensure_tmp_dir
+  local wrapper="$TMP_DIR/ds-panel-cli"
+  if run_root test -e "$CLI_PATH" || run_root test -L "$CLI_PATH"; then
+    if run_root test -L "$CLI_PATH" || ! run_root grep -qx '# DS-Panel managed CLI' "$CLI_PATH"; then
+      die "$CLI_PATH 已被其他程序占用，请移走后重试。"
+    fi
   fi
-  if run_root test -e "$KEY_FILE" || [ -n "$(run_root ls -A "$DATA_DIR" 2>/dev/null || true)" ]; then
-    warn "数据目录非空或根密钥已存在，跳过 ds-panel init。"
-    return 0
+  cat >"$wrapper" <<'EOF'
+#!/bin/sh
+# DS-Panel managed CLI
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin
+export PATH
+case "${1:-}" in
+  init|reissue-code) [ -t 1 ] || { echo "请在本机交互终端执行，禁止重定向安装码。" >&2; exit 1; } ;;
+esac
+EOF
+  if [ "$METHOD" = docker ]; then
+    cat >>"$wrapper" <<'EOF'
+if [ "$#" -ne 1 ] || [ "$1" != reissue-code ]; then
+  echo "用法：ds-panel reissue-code" >&2
+  exit 1
+fi
+dir=$(sed -n 's/^DEPLOY_DIR=//p' /etc/ds-panel/install.meta | tail -n 1)
+if [ -z "$dir" ] || [ ! -d "$dir" ]; then
+  echo "未找到部署目录。" >&2
+  exit 1
+fi
+cd "$dir"
+exec docker compose run --rm --no-deps setup reissue-code
+EOF
+  else
+    cat >>"$wrapper" <<'EOF'
+if [ "$(id -un)" = ds-panel ]; then
+  set -a
+  . /etc/ds-panel/ds-panel.env
+  set +a
+  exec /opt/ds-panel/bin/ds-panel "$@"
+fi
+[ "$(id -u)" = 0 ] || { echo "请以 root 运行。" >&2; exit 1; }
+if command -v runuser >/dev/null 2>&1; then
+  exec runuser -u ds-panel -- /usr/local/bin/ds-panel "$@"
+elif command -v su-exec >/dev/null 2>&1; then
+  exec su-exec ds-panel /usr/local/bin/ds-panel "$@"
+else
+  exec su -s /bin/sh ds-panel -c 'exec /usr/local/bin/ds-panel "$@"' -- sh "$@"
+fi
+EOF
   fi
-
-  step "初始化站点并签发一次性安装码"
-  printf '%s==================================================================%s\n' "$C_YELLOW" "$C_RESET"
-  printf '%s一次性安装码（%s 分钟内有效，仅显示一次，请勿保存或泄露）：%s\n' "$C_BOLD$C_YELLOW" "$CODE_TTL_MINUTES" "$C_RESET"
-  run_as_user "$SERVICE_USER" /bin/sh -c 'set -a; . /etc/ds-panel/ds-panel.env; set +a; exec /opt/ds-panel/bin/ds-panel init'
-  printf '%s==================================================================%s\n' "$C_YELLOW" "$C_RESET"
-  INIT_EXECUTED="true"
+  run_root install -D -m 0755 -o root -g root "$wrapper" "$CLI_PATH"
 }
 
 wait_for_native_health() {
@@ -3482,85 +3469,25 @@ check_native_ports() {
 
   if [ -n "$busy" ]; then
     die "端口已被占用：${busy}。" \
-      "请停止占用进程，或通过 --port / --http-listen / --https-listen 指定其它端口后重试。"
+      "请先停止占用进程，再放行防火墙和云安全组的 TCP 80/443。"
   fi
 }
 
+print_wizard_access() {
+  printf '  安装向导：http://<公网IP>/install（请使用可信网络或 SSH 隧道）\n'
+  printf '  请放行防火墙和云安全组 TCP 80/443。域名解析到本机后，在向导中签发 HTTPS 证书。\n'
+  printf '  请以 root 在本机终端获取安装码（%s 分钟有效，旧码与会话失效）：ds-panel reissue-code\n' "$CODE_TTL_MINUTES"
+}
+
 print_native_summary() {
-  local display_ip access_url extra_access=""
-  display_ip="$(detect_local_ip)"
-
-  if [ "$TLS_MODE" = "auto" ]; then
-    if [ -n "$DOMAIN" ]; then
-      local sp
-      sp="$(extract_port_from_listen "$HTTPS_LISTEN")"
-      if [ "$sp" = "443" ]; then
-        access_url="https://${DOMAIN}/install"
-      else
-        access_url="https://${DOMAIN}:${sp}/install"
-      fi
-    else
-      local hp
-      hp="$(extract_port_from_listen "$HTTP_LISTEN")"
-      if [ "$hp" = "80" ]; then
-        access_url="http://${display_ip}/install"
-      else
-        access_url="http://${display_ip}:${hp}/install"
-      fi
-    fi
-  elif [ -n "$DOMAIN" ]; then
-    access_url="https://${DOMAIN}/install"
-    extra_access="反向代理请转发至 http://127.0.0.1:${APP_PORT}，并传递 Host 与 X-Forwarded-Proto: https。"
-  elif [ -n "$TRUSTED_PROXY" ]; then
-    access_url="https://localhost/install"
-    extra_access="请通过已配置的可信 HTTPS 反向代理访问。"
-  elif is_loopback_addr "$LISTEN_ADDR"; then
-    local loopback="127.0.0.1"
-    if [ "$LISTEN_ADDR" = "::1" ] || [ "$LISTEN_ADDR" = "[::1]" ]; then
-      loopback="[::1]"
-    fi
-    access_url="http://${loopback}:${APP_PORT}/install"
-    extra_access="远程访问请使用 SSH 隧道：ssh -N -L ${APP_PORT}:${loopback}:${APP_PORT} <用户>@${display_ip}"
-  else
-    case "$LISTEN_ADDR" in
-      0.0.0.0 | :: | '[::]' | '') ;;
-      *) display_ip="$LISTEN_ADDR" ;;
-    esac
-    access_url="http://$(format_host_port "$display_ip" "$APP_PORT")/install"
-    # 云主机可能只显示内网地址，同时给出公网入口，不调用外部 IP 查询服务。
-    extra_access="公网访问：http://<公网IP>:${APP_PORT}/install（请替换为服务器公网 IP）。安装后请绑定域名并开启 HTTPS。"
-  fi
-
-  printf '\n%s==================================================================%s\n' "$C_GREEN" "$C_RESET"
-  printf '%sDS-Panel 安装完成！%s\n' "$C_BOLD$C_GREEN" "$C_RESET"
-  printf '%s==================================================================%s\n\n' "$C_GREEN" "$C_RESET"
-
-  printf '%s访问地址：%s\n' "$C_BOLD" "$C_RESET"
-  printf '  %s\n' "$access_url"
-  if [ -n "$extra_access" ]; then
-    printf '  %s\n' "$extra_access"
-  fi
-
+  printf '\n%sDS-Panel 部署完成，请继续网页安装。%s\n' "$C_BOLD$C_GREEN" "$C_RESET"
+  print_wizard_access
   printf '\n%s安装向导数据库选项：%s\n' "$C_BOLD" "$C_RESET"
   if [ "$DB_EFFECTIVE_MODE" = "bundled" ]; then
     printf '  请在向导中选择「随包数据库」，无需手动填写数据库账号口令。\n'
   else
     printf '  请在向导中选择「外部数据库」，填写已准备的迁移账号与运行账号凭据。\n'
   fi
-
-  printf '\n%s一次性安装码（有效期 %s 分钟）：%s\n' "$C_BOLD" "$CODE_TTL_MINUTES" "$C_RESET"
-  local as_service="sudo -u ${SERVICE_USER} bash -c"
-  if ! command -v sudo >/dev/null 2>&1; then
-    as_service="su -s /bin/bash ${SERVICE_USER} -c"
-  fi
-  if [ "$INIT_EXECUTED" = "true" ]; then
-    printf '  初始安装码已在上方终端显示。\n'
-  else
-    printf '  若尚未初始化，请先在交互终端执行以下命令获取安装码：\n'
-    printf "    %s 'set -a; . %s; set +a; %s init'\n" "$as_service" "$ENV_FILE" "$BIN_PATH"
-  fi
-  printf '  已初始化但尚未完成向导时，可在交互终端用 ds-panel reissue-code 获取新安装码（旧码及会话失效）：\n'
-  printf "    %s 'set -a; . %s; set +a; %s reissue-code'\n" "$as_service" "$ENV_FILE" "$BIN_PATH"
 
   printf '\n%s配置文件与目录（口令与密钥不在此回显）：%s\n' "$C_BOLD" "$C_RESET"
   printf '  程序文件：%s\n' "$BIN_PATH"
@@ -3675,18 +3602,19 @@ install_native_mode() {
   apply_selinux_contexts
   configure_firewall
 
-  # 初始化一次性安装码（仅交互终端且数据目录为空时）
-  run_native_init_if_tty
+  install_cli
+  # init 自行拒绝已有数据。丢弃初始码，操作员仅在本机终端显式重签。
+  run_as_user "$SERVICE_USER" /bin/sh -c 'set -a; . /etc/ds-panel/ds-panel.env; set +a; exec /opt/ds-panel/bin/ds-panel init' >/dev/null
 
   # 启动服务与健康检查
   if is_true "$START_SERVICE" && [ "$SERVICE_MANAGER" != "none" ]; then
     step "启动 DS-Panel 服务"
     if [ "$SERVICE_MANAGER" = "systemd" ]; then
       run_root systemctl restart ds-panel
-      wait_for_native_health || true
+      wait_for_native_health || die "请检查 80/443 端口占用与监听权限。"
     elif [ "$SERVICE_MANAGER" = "openrc" ] && is_openrc_running; then
       run_root rc-service ds-panel restart
-      wait_for_native_health || true
+      wait_for_native_health || die "请检查 80/443 端口占用与监听权限。"
     fi
   fi
 
@@ -3841,10 +3769,6 @@ install_docker_mode() {
   fi
   [ -z "$busy" ] || die "端口已被占用：${busy}。"
 
-  COMPUTED_ORIGIN=""
-  COMPUTED_PROXY=""
-  compute_effective_origin_and_proxy
-
   # 写入 deploy/.env
   ensure_tmp_dir
   local tmp_dotenv="${TMP_DIR}/compose.env"
@@ -3855,12 +3779,7 @@ install_docker_mode() {
     printf 'DS_HTTP_LISTEN=%s\n' "$HTTP_LISTEN"
     printf 'DS_HTTPS_LISTEN=%s\n' "$HTTPS_LISTEN"
     printf 'DS_ACME_EMAIL=%s\n' "$ACME_EMAIL"
-    if [ -n "$COMPUTED_ORIGIN" ]; then
-      printf 'DS_ORIGIN=%s\n' "$COMPUTED_ORIGIN"
-    fi
-    if [ -n "$COMPUTED_PROXY" ]; then
-      printf 'DS_TRUSTED_PROXY=%s\n' "$COMPUTED_PROXY"
-    fi
+    printf 'DS_ORIGIN=https://%s\n' "$DOMAIN"
   } >"$tmp_dotenv"
   run_root install -m 0600 -o root -g root "$tmp_dotenv" "${DEPLOY_DIR}/.env"
   rm -f "$tmp_dotenv"
@@ -3875,16 +3794,8 @@ install_docker_mode() {
     log "复用已存在的镜像 ${DOCKER_IMAGE}。"
   fi
 
-  if [ -t 1 ]; then
-    step "初始化随机数据库凭据并签发一次性安装码"
-    printf '%s==================================================================%s\n' "$C_YELLOW" "$C_RESET"
-    (cd "$DEPLOY_DIR" && run_root docker compose run --rm --no-deps setup init)
-    printf '%s==================================================================%s\n' "$C_YELLOW" "$C_RESET"
-    INIT_EXECUTED="true"
-  else
-    INIT_EXECUTED="false"
-    log "当前标准输出非交互终端，跳过 setup init。请在终端运行：cd ${DEPLOY_DIR} && docker compose run --rm --no-deps setup init"
-  fi
+  step "初始化站点和数据库凭据"
+  (cd "$DEPLOY_DIR" && run_root docker compose run --rm -T --no-deps setup bootstrap)
 
   if is_true "$START_SERVICE"; then
     step "启动 Docker Compose 服务"
@@ -3906,25 +3817,9 @@ install_docker_mode() {
   write_install_meta
   configure_firewall
 
-  local display_ip
-  display_ip="$(detect_local_ip)"
-  printf '\n%s==================================================================%s\n' "$C_GREEN" "$C_RESET"
-  printf '%sDS-Panel（Docker Compose）部署完成！%s\n' "$C_BOLD$C_GREEN" "$C_RESET"
-  printf '%s==================================================================%s\n\n' "$C_GREEN" "$C_RESET"
-  printf '  部署目录：%s\n' "$DEPLOY_DIR"
-  if [ "$TLS_MODE" = "auto" ] && [ -n "$DOMAIN" ]; then
-    printf '  访问地址：https://%s/install\n' "$DOMAIN"
-  elif is_loopback_addr "$LISTEN_ADDR"; then
-    printf '  访问地址：http://127.0.0.1:%s/install\n' "$APP_PORT"
-    printf '  远程转发：ssh -N -L %s:127.0.0.1:%s <用户>@%s\n' "$APP_PORT" "$APP_PORT" "$display_ip"
-  else
-    printf '  访问地址：http://%s:%s/install\n' "$display_ip" "$APP_PORT"
-  fi
-  if [ "$INIT_EXECUTED" = "true" ]; then
-    printf '  重签安装码：cd %s && docker compose run --rm --no-deps setup reissue-code\n' "$DEPLOY_DIR"
-  else
-    printf '  获取安装码：cd %s && docker compose run --rm --no-deps setup init\n' "$DEPLOY_DIR"
-  fi
+  install_cli
+  printf '\nDS-Panel（Docker Compose）部署完成，部署目录为 %s\n' "$DEPLOY_DIR"
+  print_wizard_access
   printf '  安装完成后请执行：cd %s && docker compose up -d --force-recreate db app\n' "$DEPLOY_DIR"
   printf '  查看日志：cd %s && docker compose logs -f app\n' "$DEPLOY_DIR"
   printf '  卸载程序：install.sh uninstall（保留卷）或 install.sh uninstall --purge（删除卷）\n\n'
@@ -4007,18 +3902,71 @@ wait_for_wizard() {
   return 1
 }
 
+# 仅处理已停服且再次确认未提交的旧向导。保留数据库、密钥路径和其他自定义项。
+enable_wizard_https() {
+  local mode origin
+  mode="$(read_env_value "$ENV_FILE" DS_TLS_MODE)"
+  if [ "$mode" = auto ] &&
+     [ "$(read_env_value "$ENV_FILE" DS_HTTP_LISTEN)" = :80 ] &&
+     [ "$(read_env_value "$ENV_FILE" DS_HTTPS_LISTEN)" = :443 ]; then
+    return 0
+  fi
+  [ -z "$(read_env_value "$ENV_FILE" DS_TRUSTED_PROXY)" ] ||
+    die "检测到可信代理配置，无法安全自动切换。请先为内置 HTTPS 腾出 TCP 80/443 并调整代理配置。"
+  TLS_MODE=auto
+  HTTP_LISTEN=:80
+  HTTPS_LISTEN=:443
+  check_native_ports
+  log "未完成向导，将切换为内置 HTTPS，监听 TCP 80/443。"
+  run_root cp -p "$ENV_FILE" "$upgrade_dir/env"
+  origin="$(read_env_value "$ENV_FILE" DS_ORIGIN)"
+  # 旧版回环地址包含旧端口。省略后程序按实际 HTTP 监听端口生成本机地址。
+  (
+    umask 077
+    run_root sed -E '/^[[:space:]]*DS_(TLS_MODE|HTTP_LISTEN|HTTPS_LISTEN|ORIGIN|LISTEN)=/d' "$ENV_FILE"
+    printf '\n'
+    case "$origin" in
+      https://*) printf 'DS_ORIGIN=%s\n' "$origin" ;;
+    esac
+    printf 'DS_LISTEN=0.0.0.0:80\nDS_TLS_MODE=auto\nDS_HTTP_LISTEN=:80\nDS_HTTPS_LISTEN=:443\n'
+  ) >"$TMP_DIR/https.env"
+  upgrade_env_changed=true
+  run_root install -m 0640 -o root -g "$SERVICE_GROUP" "$TMP_DIR/https.env" "$ENV_FILE"
+  if [ "$SERVICE_MANAGER" = systemd ]; then
+    # 原单元启用 NoNewPrivileges，文件能力不足以让服务绑定低端口。
+    if [ -e "$upgrade_dropin" ] || [ -L "$upgrade_dropin" ]; then
+      die "低端口权限配置已存在，请检查 $upgrade_dropin。"
+    fi
+    printf '[Service]\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\n' >"$TMP_DIR/bind.conf"
+    upgrade_cap_changed=true
+    run_root install -D -m 0644 -o root -g root "$TMP_DIR/bind.conf" "$upgrade_dropin"
+    run_root systemctl daemon-reload
+  elif ! command -v setcap >/dev/null 2>&1; then
+    die "绑定 80/443 需要 setcap，请安装 libcap 工具后重试。"
+  fi
+}
+
 # EXIT 同时覆盖命令失败、显式 die 和 INT/TERM。旧文件硬链接保留权限、标签和能力。
 finish_wizard_upgrade() {
   trap '' INT TERM HUP
   if [ "$upgrade_committed" != true ]; then
     if [ "$upgrade_replacing" = true ]; then
-      if [ "$upgrade_restart" = true ]; then wizard_service stop || warn "停止新版本失败。"; fi
+      if [ "$upgrade_started" = true ]; then wizard_service stop || warn "停止新版本失败。"; fi
       if ! run_root test "$upgrade_dir/old" -ef "$BIN_PATH" &&
          ! run_root mv -fT "$upgrade_dir/old" "$BIN_PATH"; then
         warn "回滚失败，旧程序保留在 $upgrade_dir/old。"
         return 1
       fi
-      warn "已恢复旧程序。"
+      if [ "$upgrade_env_changed" = true ]; then
+        run_root cp -p "$upgrade_dir/env" "$ENV_FILE" || { warn "请从 $upgrade_dir/env 恢复配置。"; return 1; }
+      fi
+      if [ "$upgrade_cap_changed" = true ]; then
+        if ! run_root rm -f "$upgrade_dropin" || ! run_root systemctl daemon-reload; then
+          warn "恢复低端口权限配置失败。"
+        fi
+        run_root rmdir "${SYSTEMD_UNIT}.d" 2>/dev/null || true
+      fi
+      warn "已恢复旧程序和监听配置。"
     fi
     if [ "$upgrade_restart" = true ]; then
       if ! wizard_service start || ! wait_for_wizard; then
@@ -4046,8 +3994,12 @@ upgrade_wizard() {
   upgrade_dir="$INSTALL_DIR/.wizard-upgrade"
   run_root mkdir -m 0700 "$upgrade_dir" || die "无法创建升级目录 $upgrade_dir，请检查是否有升级未结束。"
   upgrade_restart=false
+  upgrade_started=false
   upgrade_replacing=false
   upgrade_committed=false
+  upgrade_env_changed=false
+  upgrade_cap_changed=false
+  upgrade_dropin="${SYSTEMD_UNIT}.d/50-ds-panel-bind.conf"
   trap 'finish_wizard_upgrade || true; cleanup' EXIT
   trap 'exit 129' HUP
 
@@ -4056,7 +4008,8 @@ upgrade_wizard() {
   VERSION="$(resolve_latest_release_tag)"
   [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "未找到最新正式 Release。"
   if [[ "$current" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && version_ge "${current#v}" "${VERSION#v}"; then
-    log "当前版本 $current 已不低于最新正式版 $VERSION，无需升级。"
+    install_cli
+    log "当前版本 $current 已不低于最新正式版 $VERSION，无需升级。重签安装码请运行 ds-panel reissue-code。"
     return 0
   fi
   ensure_tmp_dir
@@ -4083,16 +4036,20 @@ upgrade_wizard() {
   check_wizard_state
   run_root ln "$BIN_PATH" "$upgrade_dir/old"
   upgrade_replacing=true
+  enable_wizard_https
   place_binary_in_bin_dir "$TMP_DIR/upgrade/ds-panel"
   [ "$(run_as_user "$SERVICE_USER" "$BIN_PATH" version | awk '{print $2}')" = "$VERSION" ] ||
     die "新程序版本检查失败。"
   if [ "$upgrade_restart" = true ]; then
+    upgrade_started=true
     if ! wizard_service start || ! wait_for_wizard; then
-      die "新服务启动或向导健康检查失败。"
+      die "新服务启动或向导健康检查失败，请检查 80/443 端口占用与监听权限。"
     fi
   fi
+  install_cli
   upgrade_committed=true
-  ok "已升级至 $VERSION，保留原服务启停状态。请继续访问 /install，安装码过期或已使用时请执行 reissue-code。"
+  ok "已升级至 $VERSION，保留原服务启停状态。"
+  print_wizard_access
 }
 
 handle_existing_installation() {
@@ -4182,6 +4139,7 @@ do_repair() {
 
   # 重新生成 run.sh 与服务单元
   write_run_script
+  install_cli
   TLS_MODE="$(read_env_value "$ENV_FILE" "DS_TLS_MODE")"
   TLS_MODE="${TLS_MODE:-off}"
   HTTP_LISTEN="$(read_env_value "$ENV_FILE" "DS_HTTP_LISTEN")"
@@ -4375,7 +4333,8 @@ do_uninstall() {
     run_root systemctl disable ds-panel 2>/dev/null || true
   fi
   if run_root test -f "$SYSTEMD_UNIT"; then
-    run_root rm -f "$SYSTEMD_UNIT"
+    run_root rm -f "$SYSTEMD_UNIT" "${SYSTEMD_UNIT}.d/50-ds-panel-bind.conf"
+    run_root rmdir "${SYSTEMD_UNIT}.d" 2>/dev/null || true
     if command -v systemctl >/dev/null 2>&1 && is_systemd_running; then
       run_root systemctl daemon-reload 2>/dev/null || true
     fi
@@ -4393,6 +4352,9 @@ do_uninstall() {
   # 停止可能以前台方式运行的进程
   stop_running_ds_panel_processes
 
+  if run_root test -f "$CLI_PATH" && ! run_root test -L "$CLI_PATH" && run_root grep -qx '# DS-Panel managed CLI' "$CLI_PATH"; then
+    run_root rm -f "$CLI_PATH"
+  fi
   # 删除程序目录
   run_root rm -rf "$INSTALL_DIR"
   if [ -n "$TOOLCHAIN_DIR" ] && [ "$TOOLCHAIN_DIR" != "/" ] && [ "$TOOLCHAIN_DIR" != "$INSTALL_DIR" ]; then
@@ -4500,53 +4462,13 @@ run_interactive_wizard() {
     fi
   fi
 
-  # 3. 域名与自动 HTTPS
-  if [ "$DOMAIN_EXPLICIT" != "true" ]; then
-    printf '\n%s3. 站点域名与 HTTPS（可选）：%s\n' "$C_BOLD" "$C_RESET" >/dev/tty
-    DOMAIN="$(prompt_read "站点域名（留空跳过，如 panel.example.com）" "")"
-  fi
-
-  if [ "$TLS_EXPLICIT" != "true" ]; then
-    if [ -n "$DOMAIN" ]; then
-      if prompt_yes_no "是否开启内置自动 HTTPS（ACME 自动签发证书，直接监听 80/443）？" "y"; then
-        TLS_MODE="auto"
-      else
-        TLS_MODE="off"
-      fi
-    else
-      if prompt_yes_no "是否开启内置自动 HTTPS（监听 80/443）？" "n"; then
-        TLS_MODE="auto"
-      else
-        TLS_MODE="off"
-      fi
-    fi
-  fi
-
-  if [ "$TLS_MODE" = "auto" ] && [ -z "$ACME_EMAIL" ]; then
-    ACME_EMAIL="$(prompt_read "ACME 联系邮箱（可选，建议填写用于证书到期通知）" "")"
-  fi
-
-  # 4. 监听端口与地址
-  if [ "$TLS_MODE" != "auto" ]; then
-    if [ "$PORT_EXPLICIT" != "true" ]; then
-      printf '\n%s4. 应用监听配置：%s\n' "$C_BOLD" "$C_RESET" >/dev/tty
-      while true; do
-        APP_PORT="$(prompt_read "应用监听端口" "8080")"
-        valid_port "$APP_PORT" && break
-        printf '端口必须是 1-65535 之间的数字。\n' >/dev/tty
-      done
-    fi
-    if [ "$LISTEN_EXPLICIT" != "true" ]; then
-      printf '   监听范围：1) 对外开放（0.0.0.0）  2) 仅本机回环（127.0.0.1，推荐配合反向代理或 SSH 转发）\n' >/dev/tty
-      local l_default="1"
-      [ "$METHOD" = "docker" ] && l_default="2"
-      local l_choice
-      l_choice="$(prompt_read "请选择" "$l_default")"
-      case "$l_choice" in
-        2 | 127.0.0.1) LISTEN_ADDR="127.0.0.1" ;;
-        *)             LISTEN_ADDR="0.0.0.0" ;;
-      esac
-    fi
+  printf '\n3. 请先在 DNS 控制台将 A / AAAA 记录指向本机公网 IPv4 / IPv6，放行 TCP 80/443。\n' >/dev/tty
+  while ! valid_install_domain "$DOMAIN"; do
+    DOMAIN="$(prompt_read "站点域名（必填，如 panel.example.com）" "")"
+    valid_install_domain "$DOMAIN" || printf '请输入有效域名，中文域名请使用 Punycode。\n' >/dev/tty
+  done
+  if [ -z "$ACME_EMAIL" ]; then
+    ACME_EMAIL="$(prompt_read "ACME 联系邮箱（可选）" "")"
   fi
 
   # 应用剩余默认值以供摘要显示
@@ -4667,6 +4589,10 @@ main() {
       ;;
   esac
 
+  if is_true "$ASSUME_YES" && [ -z "$DOMAIN" ]; then
+    die "缺少 --domain。请先将域名解析到本机公网 IP。用法：bash scripts/install.sh --yes --domain panel.example.com"
+  fi
+
   # 原生模式幂等检测（若已安装，绝不覆盖数据或重新初始化）
   if [ "${METHOD:-native}" = "native" ] && detect_existing_native_install; then
     handle_existing_installation
@@ -4682,7 +4608,7 @@ main() {
     if ! has_tty; then
       die "未检测到交互终端（/dev/tty 不可用）。" \
         "请使用 --yes / -y 参数以非交互模式运行，例如：" \
-        "  bash scripts/install.sh --yes --method native --db local" \
+        "  bash scripts/install.sh --yes --method native --db local --domain panel.example.com" \
         "使用 --help 查看全部非交互参数与 DS_INSTALL_* 环境变量。"
     fi
     run_interactive_wizard

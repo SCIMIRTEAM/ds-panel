@@ -33,8 +33,8 @@
 | `GET /metrics` | Prometheus 指标 |
 
 ```sh
-./bin/ds-panel health --listen 127.0.0.1:8080
-curl -s http://127.0.0.1:8080/readyz
+ds-panel health
+curl -s http://127.0.0.1/readyz
 
 # Compose, from deploy/
 docker compose ps
@@ -73,15 +73,7 @@ docker compose exec app ds-panel health
 
 ### 安装码过期或丢失
 
-安装码和安装会话在 15 分钟后过期。重新签发安装码并刷新向导：
-
-```sh
-# Native
-./bin/ds-panel reissue-code --data "$HOME/.ds-panel/data" --key-file "$HOME/.ds-panel/keys/root.key"
-
-# Compose, from deploy/
-docker compose run --rm --no-deps setup reissue-code
-```
+安装码和安装会话各有效 15 分钟。一键安装后以 root 在本机终端运行 `ds-panel reissue-code`，刷新向导。旧码和会话立即失效。
 
 执行 `init` 之前，根页面显示组件演示，`/install` 不接受安装码。安装完成后，安装程序会永久关闭。
 
@@ -112,7 +104,7 @@ docker compose exec app ds-panel recover
 
 ### 端口被占用
 
-使用 `ss -ltn` 查看监听端口。如需更换端口，在 `deploy/.env` 中设置 `DS_LISTEN` 和 `DS_PG_PORT`；原生部署可修改 `--listen`。如果 DS-Panel 已经安装，请启动已有站点，不要重新安装。
+使用 `ss -ltn` 查看 TCP 80/443 等监听端口，停止占用进程后再启动服务，并确认防火墙和云安全组已放行 80/443。Compose 的数据库端口可在 `deploy/.env` 中修改 `DS_PG_PORT`。如果 DS-Panel 已经安装，请启动已有站点，不要重新安装。
 
 ### 镜像构建失败
 

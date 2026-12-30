@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"crypto/rand"
+	"ds-panel/internal/domains/acmetest"
 	"ds-panel/internal/install"
 	"ds-panel/internal/testpg"
 	"encoding/json"
@@ -49,6 +50,7 @@ func TestLiveInstallAndLogin(t *testing.T) {
 		return path
 	}
 	c := config(t)
+	c.Domains = acmetest.NewInstallManager(t)
 	c.Database = install.Database{Address: pg.Address, Name: pg.Name, User: pg.Migration, RuntimeUser: pg.Runtime,
 		PasswordFile: file(pg.MigrationPassword), RuntimePasswordFile: file(pg.RuntimePassword)}
 	code, err := c.Gate.Store.Init(time.Now())
@@ -87,7 +89,8 @@ func TestLiveInstallAndLogin(t *testing.T) {
 	db := post(prefix+"database", map[string]string{"kind": "bundled"}, 200)
 	password := rand.Text() + "!1Az"
 	email := "Admin@example.invalid"
-	site := post(prefix+"site", map[string]string{"databaseId": field(db, "databaseId"), "name": "DS", "email": email, "password": password, "confirm": password,
+	post(prefix+"domain", map[string]string{"databaseId": field(db, "databaseId"), "domain": acmetest.Host}, 200)
+	site := post(prefix+"site", map[string]string{"databaseId": field(db, "databaseId"), "domain": acmetest.Host, "name": "DS", "email": email, "password": password, "confirm": password,
 		"mode": "production", "currency": "CNY", "timezone": "UTC", "origin": origin}, 200)
 	for _, secret := range []string{email, password, pg.Migration, pg.Runtime, pg.RuntimePassword, pg.MigrationPassword} {
 		if strings.Contains(db.Body.String()+site.Body.String(), secret) {
@@ -110,7 +113,7 @@ func TestLiveInstallAndLogin(t *testing.T) {
 	}
 	c.Database = install.Database{}
 	h = New(c) // restarted, without any migration configuration
-	for _, path := range []string{"/install", "/install/", prefix + "status", prefix + "checks", prefix + "claim", prefix + "database", prefix + "site"} {
+	for _, path := range []string{"/install", "/install/", prefix + "status", prefix + "checks", prefix + "claim", prefix + "database", prefix + "domain", prefix + "site"} {
 		if call(h, local("GET", path, "")).Code != 404 {
 			t.Fatal("open install route")
 		}

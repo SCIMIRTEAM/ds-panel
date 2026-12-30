@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"ds-panel/internal/domains/acmetest"
 	"ds-panel/internal/install"
 	"ds-panel/internal/testpg"
 )
@@ -137,7 +138,11 @@ func configuredSiteWithVault(t *testing.T, mode string, demoTopUp bool) (*browse
 		t.Fatal(err)
 	}
 	b := &browser{t: t, email: "owner@example.invalid", password: rand.Text() + "#a8B"}
-	review, err := f.Prepare(t.Context(), s, csrf, ref, install.SiteInput{Settings: install.Settings{Name: "test", Mode: mode, Currency: "CNY", Origin: origin, Timezone: "UTC"}, Email: b.email, Password: b.password, Confirm: b.password})
+	f.Domains = acmetest.NewInstallManager(t)
+	if _, err := f.BindDomain(t.Context(), s, csrf, ref, acmetest.Host); err != nil {
+		t.Fatal(err)
+	}
+	review, err := f.Prepare(t.Context(), s, csrf, ref, install.SiteInput{Settings: install.Settings{Domain: acmetest.Host, Name: "test", Mode: mode, Currency: "CNY", Origin: origin, Timezone: "UTC"}, Email: b.email, Password: b.password, Confirm: b.password})
 	if err != nil || f.Submit(t.Context(), s, csrf, review.RequestID) != nil {
 		t.Fatal("fixture install")
 	}

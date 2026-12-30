@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"ds-panel/internal/domains/acmetest"
 	"ds-panel/internal/testpg"
 )
 
@@ -38,7 +39,11 @@ func reviewClaim(t *testing.T, f *Flow, code string, target target) (string, str
 		t.Fatal(err)
 	}
 	password := rand.Text() + "!8xZ"
-	review, err := f.Prepare(t.Context(), session, csrf, ref, SiteInput{Settings: Settings{Name: "Test", Origin: f.Origin, Timezone: "UTC", Currency: "USD", Mode: "demo"}, Email: "Admin@example.invalid", Password: password, Confirm: password})
+	f.Domains = acmetest.NewInstallManager(t)
+	if _, err := f.BindDomain(t.Context(), session, csrf, ref, acmetest.Host); err != nil {
+		t.Fatal(err)
+	}
+	review, err := f.Prepare(t.Context(), session, csrf, ref, SiteInput{Settings: Settings{Domain: acmetest.Host, Name: "Test", Origin: f.Origin, Timezone: "UTC", Currency: "USD", Mode: "demo"}, Email: "Admin@example.invalid", Password: password, Confirm: password})
 	if err != nil {
 		t.Fatal(err)
 	}

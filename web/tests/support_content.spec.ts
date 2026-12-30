@@ -1,3 +1,4 @@
+import { bindDomain, fixtureBuild, fixtureServe, secureLogin } from './install-domain'
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -6,7 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-test.use({ trace: 'off', reducedMotion: 'reduce' })
+test.use({ ignoreHTTPSErrors: true, trace: 'off', reducedMotion: 'reduce' })
 
 let root: string
 let binary: string
@@ -17,7 +18,7 @@ test.beforeAll(() => {
   test.setTimeout(120_000)
   root = mkdtempSync(join(tmpdir(), 'ds-panel-stage11-'))
   binary = join(root, process.platform === 'win32' ? 'ds-panel.exe' : 'ds-panel')
-  execFileSync('go', ['build', '-o', binary, './cmd/ds-panel'], { cwd: '..', env: baseEnv })
+  execFileSync('go', [...fixtureBuild, binary, './cmd/ds-panel'], { cwd: '..', env: baseEnv })
 })
 
 test.afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -64,7 +65,7 @@ async function bootSite(mode: 'demo' | 'production', extraEnv: Record<string, st
 
   const cwd = mkdtempSync(join(root, 'site-'))
   let logs = ''
-  const child = spawn(binary, ['serve', '--listen', '127.0.0.1:0'], { cwd, env: { ...baseEnv, ...db, ...extraEnv } })
+  const child = spawn(binary, fixtureServe(), { cwd, env: { ...baseEnv, ...db, ...extraEnv } })
   child.stdout.on('data', data => { logs += data })
   child.stderr.on('data', data => { logs += data })
   await expect.poll(() => logs.includes('HTTP listening on'), { timeout: 20_000 }).toBe(true)
@@ -83,6 +84,7 @@ async function bootSite(mode: 'demo' | 'production', extraEnv: Record<string, st
       await button('验证并检测环境').click()
       await button('配置数据库').click()
       await button('验证并继续').click()
+      await bindDomain(page)
       await field('站点名称').fill(mode === 'demo' ? 'DS-Panel 客服演示站' : 'DS-Panel 公告正式站')
       if (mode === 'production') await field('正式').check()
       await field('管理员邮箱').fill(email)
@@ -90,7 +92,8 @@ async function bootSite(mode: 'demo' | 'production', extraEnv: Record<string, st
       await field('确认密码').fill(password)
       await button('核对安装信息').click()
       await button('确认并安装').click()
-      await expect(page).toHaveURL(origin + '/login')
+      await expect(page).toHaveURL(secureLogin)
+      await page.goto(origin + '/login')
       await field('邮箱').fill(email)
       await field('密码').fill(password)
       await button('登录').click()

@@ -12,7 +12,7 @@ export default defineConfig({
   use: {
     baseURL,
     channel: process.env.CHROMIUM_PATH || existsSync(chromium.executablePath()) ? undefined : 'chrome',
-    launchOptions: { executablePath: process.env.CHROMIUM_PATH },
+    launchOptions: { args: ['--host-resolver-rules=MAP panel.example.test 127.0.0.1'], executablePath: process.env.CHROMIUM_PATH },
     trace: 'retain-on-failure',
   },
   webServer: {

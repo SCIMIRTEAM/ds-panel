@@ -7,6 +7,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"ds-panel/internal/domains"
 )
 
 const conflict = ErrInput("conflict")
@@ -32,6 +34,7 @@ func (s Store) blockOccupied(claim string) error {
 // Only the current claim can edit or submit it.
 type Flow struct {
 	Gate       *Gate
+	Domains    *domains.Manager
 	Bundled    Database
 	External   ExternalTarget
 	Origin     string
@@ -46,6 +49,8 @@ type draft struct {
 	db                   target
 	review               Review
 	admin                owner
+	binding              *domains.InstallBinding
+	verified             bool
 }
 type Review struct {
 	RequestID string   `json:"requestId"`
@@ -74,6 +79,7 @@ func (f *Flow) CheckDatabase(ctx context.Context, session, csrf string, in Datab
 	if err != nil {
 		return "", err
 	}
+	f.draft.binding.Close()
 	f.draft = draft{}
 	db, err := f.Bundled.resolve(in, f.External)
 	if err != nil {
@@ -95,10 +101,43 @@ func (f *Flow) CheckDatabase(ctx context.Context, session, csrf string, in Datab
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if f.draft.ref == ref {
+			f.draft.binding.Close()
 			f.draft = draft{}
 		}
 	})
 	return ref, nil
+}
+
+func (f *Flow) BindDomain(ctx context.Context, session, csrf, ref, raw string) (string, error) {
+	if !f.mu.TryLock() {
+		return "", conflict
+	}
+	defer f.mu.Unlock()
+	claim, _, err := f.permit(session, csrf)
+	d := &f.draft
+	if err != nil || d.claim != claim || ref != d.ref {
+		return "", conflict
+	}
+	d.review = Review{}
+	d.verified = false
+	host, _, err := domains.NormalizeHost(raw)
+	if err != nil {
+		return "", ErrInput("bad_domain")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	var reason string
+	d.binding, reason = f.Domains.BindInstall(ctx, host, d.binding)
+	if reason != "" {
+		return "", ErrInput(reason)
+	}
+	if _, _, err = f.permit(session, csrf); err != nil {
+		d.binding.Close()
+		d.binding = nil
+		return "", conflict
+	}
+	d.verified = true
+	return d.binding.Origin(), nil
 }
 
 func (f *Flow) Prepare(ctx context.Context, session, csrf, ref string, in SiteInput) (Review, error) {
@@ -111,10 +150,18 @@ func (f *Flow) Prepare(ctx context.Context, session, csrf, ref string, in SiteIn
 		return Review{}, conflict
 	}
 	f.draft.review = Review{}
+	host, _, err := domains.NormalizeHost(in.Domain)
+	if err != nil {
+		return Review{}, ErrInput("bad_domain")
+	}
+	if !f.draft.verified || !f.draft.binding.ValidFor(host) {
+		return Review{}, ErrInput("domain_unverified")
+	}
 	settings, admin, err := in.prepare(ctx, f.Origin)
 	if err != nil {
 		return Review{}, err
 	}
+	settings.Origin = f.draft.binding.Origin()
 	f.draft.admin = admin
 	f.draft.review = Review{newUUID(), settings}
 	return f.draft.review, nil
@@ -152,6 +199,14 @@ func (f *Flow) Submit(ctx context.Context, session, csrf, requestID string) erro
 	if err != nil || claim != d.claim || requestID == "" || requestID != d.review.RequestID {
 		return conflict
 	}
+	host, _, err := domains.NormalizeHost(d.review.Settings.Domain)
+	if err != nil || !d.verified || !d.binding.ValidFor(host) {
+		return ErrInput("domain_unverified")
+	}
+	if reason := d.binding.CheckDNS(ctx); reason != "" {
+		return ErrInput(reason)
+	}
+	defer d.binding.Close()
 	f.draft = draft{}
 	f.timer.Stop()
 	g := f.Gate
@@ -180,7 +235,7 @@ func (f *Flow) Submit(ctx context.Context, session, csrf, requestID string) erro
 				return ErrMaintenance
 			}
 			defer clear(key)
-			cfg = runtimeConfig{Marker{r.SiteID, newUUID(), id, now.UTC().Truncate(time.Microsecond)}, d.db.runtime, d.review.Settings, d.claim}
+			cfg = runtimeConfig{Marker{r.SiteID, newUUID(), id, now.UTC().Truncate(time.Microsecond)}, d.db.runtime, d.review.Settings, d.claim, f.Origin}
 			sealed, err = seal(key, cfg)
 			if err != nil || s.atomic(pendingFile, sealed) != nil {
 				return ErrMaintenance
@@ -190,6 +245,9 @@ func (f *Flow) Submit(ctx context.Context, session, csrf, requestID string) erro
 				return ErrRecovery
 			}
 			if err = migrate(ctx, tx, cfg, d.admin, requestID); err != nil {
+				return ErrRecovery
+			}
+			if err = d.binding.Save(ctx, tx, Vault{s, r.SiteID}); err != nil {
 				return ErrRecovery
 			}
 			return f.stopAt("beforeCommit")

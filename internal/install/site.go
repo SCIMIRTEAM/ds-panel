@@ -55,6 +55,7 @@ func (s Settings) validate(origin string) error {
 	if s.Mode != "demo" && s.Mode != "production" {
 		return ErrInput("bad_mode")
 	}
+	// Existing sealed installations may predate domain binding.
 	if s.Domain != "" {
 		if _, _, err := domains.NormalizeHost(s.Domain); err != nil {
 			return ErrInput("bad_domain")
@@ -64,14 +65,11 @@ func (s Settings) validate(origin string) error {
 }
 func (s SiteInput) prepare(ctx context.Context, origin string) (Settings, owner, error) {
 	s.Name = strings.TrimSpace(s.Name)
-	s.Domain = strings.TrimSpace(s.Domain)
-	if s.Domain != "" {
-		_, display, err := domains.NormalizeHost(s.Domain)
-		if err != nil {
-			return Settings{}, owner{}, ErrInput("bad_domain")
-		}
-		s.Domain = display
+	_, display, err := domains.NormalizeHost(s.Domain)
+	if err != nil {
+		return Settings{}, owner{}, ErrInput("bad_domain")
 	}
+	s.Domain = display
 	if err := s.Settings.validate(origin); err != nil {
 		return Settings{}, owner{}, err
 	}

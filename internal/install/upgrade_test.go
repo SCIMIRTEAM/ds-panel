@@ -29,7 +29,7 @@ func testUpgrade(t *testing.T, version int) {
 		t.Fatal(err)
 	}
 	d := f.draft
-	c := runtimeConfig{Marker{r.SiteID, newUUID(), d.identity, time.Now().UTC().Truncate(time.Microsecond)}, d.db.runtime, d.review.Settings, r.ClaimID}
+	c := runtimeConfig{Marker{r.SiteID, newUUID(), d.identity, time.Now().UTC().Truncate(time.Microsecond)}, d.db.runtime, d.review.Settings, r.ClaimID, f.Origin}
 	ctx := t.Context()
 	if _, err := d.db.validated(ctx, func(tx *sql.Tx, _ string) error {
 		if err := migrateInitial(ctx, tx, c, d.admin, d.review.RequestID); err != nil {

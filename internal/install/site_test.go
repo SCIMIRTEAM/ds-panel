@@ -29,12 +29,15 @@ func TestSettings(t *testing.T) {
 			t.Fatal("accepted invalid settings")
 		}
 	}
-	in := SiteInput{Settings: valid, Password: rand.Text(), Email: "test@example.invalid"}
+	in := SiteInput{Settings: withDomain, Password: rand.Text(), Email: "test@example.invalid"}
 	if _, _, err := in.prepare(t.Context(), origin); err != ErrInput("bad_password") {
 		t.Fatal("confirmation not checked")
 	}
 	badDomain := SiteInput{Settings: valid, Password: rand.Text() + "!1Aa", Email: "test@example.invalid"}
 	badDomain.Confirm = badDomain.Password
+	if _, _, err := badDomain.prepare(t.Context(), origin); err != ErrInput("bad_domain") {
+		t.Fatal("accepted missing domain")
+	}
 	badDomain.Domain = "localhost"
 	if _, _, err := badDomain.prepare(t.Context(), origin); err != ErrInput("bad_domain") {
 		t.Fatalf("expected bad_domain, got %v", err)
