@@ -1,36 +1,51 @@
-<div align="center">
-
 # DS-Panel
-
-自托管的云服务销售面板，集商品销售、实例交付与客户支持于一体。
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-[![CI](https://github.com/SCIMIRTEAM/ds-panel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/SCIMIRTEAM/ds-panel/actions/workflows/ci.yml)
-[![Go 1.27](https://img.shields.io/badge/Go-1.27-007D9C?logo=go&logoColor=white)](go.mod)
-[![Vue 3](https://img.shields.io/badge/Vue-3-237A58?logo=vuedotjs&logoColor=white)](web/package.json)
-[![PostgreSQL 15+](https://img.shields.io/badge/PostgreSQL-15%2B-4169E1?logo=postgresql&logoColor=white)](deploy/README.md#原生数据库与反代)
-[![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-344563)](LICENSE)
+DS-Panel 是一个自托管的云服务器销售与管理面板，包含用户端、管理后台、计费、服务开通和客户支持。
+
+服务端使用 Go，内嵌 Vue 3 前端，数据库使用 PostgreSQL。当前版本：预发布版（0.1.0-rc1）。
+
+- 商品、报价、订单和复式记账的余额账本
+- 服务开通、续费、暂停和终止
+- 支持私有附件的工单，以及定时公告
+- 角色、多因素认证和审计日志
+- 签名 WASM 插件、主题和插件市场
 
 ![管理后台概览](docs/screenshots/admin-overview.png)
 
-[功能](#功能) · [界面预览](#界面预览) · [快速开始](#快速开始) · [架构](#架构) · [插件开发](#插件开发) · [文档](#文档) · [路线图](#路线图)
+## 快速开始
 
-</div>
+需要 Go 1.27、Node.js 24、npm 和 PostgreSQL 15+。先按[数据库说明](deploy/README.md#database)创建空数据库。
 
-> **v0.1.0-rc1 · 发布候选版**
->
-> Linux 原生构建和 PostgreSQL 测试已通过。Compose 容器启动、Windows 真机运行和一键安装脚本全流程仍待实测。
+```sh
+git clone https://github.com/SCIMIRTEAM/ds-panel.git
+cd ds-panel
 
-## 功能
+(cd web && npm ci && npm run build)
+go build -trimpath -o bin/ds-panel ./cmd/ds-panel
 
-| 模块 | 能力 |
-| --- | --- |
-| 商品与订单 | 按周期定价，下单前确认报价快照，后续调价不影响已有订单。 |
-| 余额与账单 | 以整数最小货币单位记账，核对复式账本，排查晚到款和重复收款。 |
-| 服务实例 | 支持开通、续费、暂停、恢复和终止。上游结果不明时可先核对再重试。 |
-| 客户支持 | 在共享队列处理工单，区分私有附件与内部备注，按受众定时发布公告。 |
-| 站点管理 | 管理角色、会话、多因素认证和审计记录，预览主题，启用插件前审核权限。 |
+export DS_EXTERNAL_DB_ADDR=127.0.0.1:5432
+export DS_EXTERNAL_DB_NAME=ds_panel
+export DS_DATA_DIR="$HOME/.ds-panel/data"
+export DS_KEY_FILE="$HOME/.ds-panel/keys/root.key"
+./bin/ds-panel init
+./bin/ds-panel serve
+```
+
+打开 [http://127.0.0.1:8080/install](http://127.0.0.1:8080/install)，输入 `init` 输出的一次性安装码。Docker Compose 和 Windows 的安装方式见[安装与配置](deploy/README.md)，这两种方式均为实验性功能。
+
+## 架构
+
+```text
+浏览器 → DS-Panel（Go）
+           ├── 内嵌 Vue 3 前端、HTTP API、后台任务 → PostgreSQL
+           ├── 上游适配器 → Mock、通用 REST
+           ├── 支付提供方 → 收银、回调、退款
+           └── 插件宿主 → wazero（WASM）
+```
+
+支付与服务开通相互独立。服务端在同一事务中记录资金交易和后续任务，再由后台任务将任务交给上游提供方执行。
 
 ## 界面预览
 
@@ -87,116 +102,31 @@
 </tr>
 </table>
 
-## 快速开始
 
-克隆仓库后，为新站点**任选一种**安装方式。除特别说明外，命令均从仓库根目录执行。
-
-```sh
-git clone https://github.com/SCIMIRTEAM/ds-panel.git
-cd ds-panel
-```
-
-### Linux 原生构建
-
-准备 Go 1.27、Node.js 24、npm 和 PostgreSQL 15+（CI 使用 17）。先按[数据库授权说明](deploy/README.md#原生数据库与反代)准备 UTF-8 空库、迁移账号和运行账号。示例授权本机数据库，向导中选择外部数据库。
-
-```sh
-(cd web && npm ci && npm run build)
-go build -trimpath -o bin/ds-panel ./cmd/ds-panel
-
-export DS_EXTERNAL_DB_ADDR=127.0.0.1:5432
-export DS_EXTERNAL_DB_NAME=ds_panel
-export DS_DATA_DIR="$HOME/.ds-panel/data"
-export DS_KEY_FILE="$HOME/.ds-panel/keys/root.key"
-./bin/ds-panel init
-./bin/ds-panel serve
-```
-
-保持服务运行。后续启动沿用相同路径与服务账号，安装完成后只执行 `serve`。
-
-### Linux · 手动 Docker Compose（实验性）
-
-需要 Docker Engine 和 Compose v2。确保本机回环端口 8080（应用）和 55432（PostgreSQL 17）空闲。
-
-```sh
-cd deploy
-docker compose build app
-docker compose run --rm --no-deps setup init
-docker compose -f docker-compose.yml -f install.yml up -d db app
-docker compose ps
-```
-
-### Linux · Compose 安装脚本（实验性）
-
-环境要求同上。脚本检查端口、构建镜像、初始化卷并启动两个服务。
-
-```sh
-bash scripts/install.sh
-```
-
-### Windows · PowerShell 安装脚本（实验性）
-
-使用管理员权限的 Windows PowerShell 5.1，构建工具和数据库要求同原生 Linux。示例使用计划任务模式，启动前请在任务可读取的系统环境变量中配置[数据库目标](deploy/README.md#原生数据库与反代)。
-
-```powershell
-Push-Location web
-npm ci
-npm run build
-Pop-Location
-go build -trimpath -o ds-panel.exe ./cmd/ds-panel
-.\scripts\install.ps1 -Source .\ds-panel.exe -ServiceMode Task
-& 'C:\Program Files\DS-Panel\ds-panel.exe' init --data 'C:\ProgramData\DS-Panel\data' --key-file 'C:\ProgramData\DS-Panel\keys\root.key'
-Start-ScheduledTask -TaskName 'DS-Panel'
-```
-
-### 在浏览器中完成安装
-
-1. 打开[本机向导](http://127.0.0.1:8080/install)，在 15 分钟内输入一次性安装码。请勿记录终端输出。过期后可[重新签发](docs/ops/troubleshooting.md#安装码过期或丢失)。远程部署使用 SSH 隧道或[可信 HTTPS 反代](deploy/README.md#原生数据库与反代)。
-2. 完成环境检测。Compose 选择随包数据库，原生示例选择已授权的外部库，然后配置站点和首位管理员。
-3. 要体验 Mock 上游和演示收银，请选择 **demo**。安装后环境固定，正式交易需分别验证支付渠道与上游交付配置。
-4. 安装成功后，**两种 Compose 方式**都需在 `deploy/` 目录执行以下命令，移除首次安装挂载。
-
-```sh
-docker compose up -d --force-recreate db app
-```
-
-## 架构
-
-Go 模块化单体在同一进程运行内嵌 Vue 3 应用、同源 API 和后台任务。PostgreSQL 保存订单、账本、任务租约和事件发件箱，私有附件存放在本地磁盘。
-
-```text
-Browser ── HTTP(S) ── DS-Panel (Go)
-                      ├── Vue 3 + API + workers ── PostgreSQL
-                      ├── Upstream interface ───── Mock / Generic REST
-                      ├── Payment interface ────── Checkout / Query / Refund
-                      └── Plugin host ──────────── wazero (WASM)
-```
-
-[支付插件契约](internal/payments/contract.go)涵盖收银、回调验证、查询和退款。[上游接口](internal/upstream/contract.go)提供 Mock 和通用 REST 两种适配器。核心分别记录支付与交付状态。宿主校验 Ed25519 签名，通过 wazero 运行仅获授权能力的 WASM 插件。主题使用声明式资源。
-
-## 插件开发
-
-从 [v1 SDK](sdk/v1/types.go)、[示例包](extensions/samples/)和[主题样例](extensions/samples/theme.json)入手。授权前请阅读[插件宿主与沙箱](deploy/README.md#插件宿主信任根与-webassembly-沙箱)。[示例打包工具](extensions/samples/cmd/mkbundle/)仅供本地测试。
 
 ## 文档
 
-- [部署与接口说明](deploy/README.md) · [前端开发](web/README.md)
-- [运维索引](docs/ops/README.md) · [升级](docs/ops/upgrade.md) · [备份与恢复](docs/ops/backup-restore.md)
-- [监测](docs/ops/monitoring.md) · [故障排查](docs/ops/troubleshooting.md) · [设计与规划](docs/PLAN.md)
+以下文档为英文，英文版 [README](README.md) 是主文档。
+
+| 文档 | 内容 |
+| --- | --- |
+| [安装与配置](deploy/README.md) | Linux、Docker Compose、Windows、数据库和反向代理 |
+| [运维](docs/ops/README.md) | 命令、监控和故障排查 |
+| [升级](docs/ops/upgrade.md) | 数据库迁移和回退 |
+| [备份与恢复](docs/ops/backup-restore.md) | 加密备份和隔离恢复 |
+| [插件与主题](docs/PLUGINS.md) | 插件 API、钩子、主题和市场 |
+| [上游与支付](docs/INTEGRATIONS.md) | 适配器接口和 REST 协议 |
+| [HTTP API](docs/API.md) | 网页界面使用的 API |
+| [参与贡献](CONTRIBUTING.md) | 开发环境、前端和测试 |
+| [安全](SECURITY.md) | 报告漏洞 |
 
 ## 路线图
 
-- **rc1 已实现** · 浏览器安装、下单、记账、实例管理、工单、签名扩展、迁移和隔离恢复。
-- **正式发布前** · 验证 Compose 和 Windows 全新安装，实测两套安装脚本全流程，并按[验收计划](docs/PLAN.md#11-分阶段开发计划与验收)完成升级与恢复演练。
-
-## 参与贡献
-
-本地测试、提交规范与 DCO 签署方式见[贡献指南](CONTRIBUTING.md)。
-
-## 安全
-
-请按[安全策略](SECURITY.md)私下报告漏洞，移除凭据与用户数据。
+- 使 Docker Compose 和 Windows 部署脱离实验状态。
+- 准备发布 0.1.0 稳定版。
 
 ## 许可证
 
-[Apache License 2.0](LICENSE) · [NOTICE](NOTICE) · [第三方许可](THIRD_PARTY_LICENSES)
+[Apache License 2.0](LICENSE) · [NOTICE](NOTICE) · [第三方许可证](THIRD_PARTY_LICENSES)
+
+独立分发的插件和主题自行声明许可证。

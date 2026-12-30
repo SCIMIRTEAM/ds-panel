@@ -1,53 +1,95 @@
-# 贡献指南
+# Contributing
 
-感谢参与 DS-Panel。本文件说明开发环境、本地验证命令、提交规范、代码风格与来源声明。
+## Architecture
 
-## 开发环境
+DS-Panel is a modular Go monolith. A single process serves the embedded Vue application and the API, and runs background workers. DS-Panel is designed for one site per deployment.
 
-| 组件 | 版本 | 说明 |
-| --- | --- | --- |
-| Go | 1.27 | 服务端、插件宿主与测试 |
-| Node.js（含 npm） | 24 | 前端构建与 Playwright |
-| PostgreSQL 与客户端工具 | 17 | 一次性集群，备份恢复测试还需 `pg_dump` 和 `pg_restore` |
-| Docker 与 Compose v2 | 可选 | 验证 Compose 部署与安装脚本 |
-| Windows PowerShell | 5.1 | 编写与检查 `scripts/install.ps1` |
-| shellcheck | 任意近期版本 | 检查 `scripts/*.sh` |
+| Path | Contents |
+| --- | --- |
+| `cmd/ds-panel/` | Server and maintenance commands |
+| `internal/http/` | HTTP API and request authorization |
+| `internal/install/` | Installation wizard, configuration and migrations |
+| `internal/identity/`, `internal/access/` | Accounts, sessions, MFA and permissions |
+| `internal/catalog/`, `internal/orders/` | Products, quotes and orders |
+| `internal/ledger/`, `internal/payments/` | Double-entry ledger, payments and refunds |
+| `internal/services/`, `internal/upstream/` | Service lifecycle and upstream adapters |
+| `internal/extensions/`, `sdk/v1/` | Plugin host, themes, marketplace and SDK types |
+| `internal/platform/` | Transactional outbox and restricted outbound HTTP |
+| `internal/support/`, `internal/content/` | Tickets, attachments and announcements |
+| `internal/backup/`, `internal/monitor/` | Backup, restore, health checks and metrics |
+| `db/migrations/` | Embedded PostgreSQL migrations |
+| `web/` | Vue 3 and TypeScript frontend |
+| `extensions/samples/` | Example plugins and themes |
+| `deploy/`, `scripts/` | Docker Compose and installation scripts |
 
-仓库结构与模块依赖方向见 [技术方案中的目录结构](docs/PLAN.md#2-目录结构)。
+PostgreSQL stores business data, background jobs and the event outbox. Ledger entries, outbox events and related jobs are written in the same transaction; workers call external providers outside database transactions. Private attachments and the plugin files are stored on disk.
 
-## 本地验证
+## Development setup
 
-命令从仓库根目录执行。要覆盖真实数据库用例，请在运行 Go 和 Playwright 测试前，按[数据库测试配置](deploy/README.md#本地验证)设置 `DS_TEST_PG_DSN`。Windows 交叉编译只验证构建，真机运行仍待实测。
-
-仅使用可丢弃的本地测试集群，不要将连接配置写入仓库。未设置该变量时会跳过相关用例。
-
-前端构建产物会被服务端内嵌，修改 `web/` 后需要重新构建：
+Use Go 1.27, Node.js 24 with npm, and PostgreSQL. Build the frontend before the Go server:
 
 ```sh
 cd web
 npm ci
 npm run build
 cd ..
+go build -trimpath -o bin/ds-panel ./cmd/ds-panel
 ```
 
-后端与跨平台编译：
+To run a complete site, follow [Native Linux](deploy/README.md#native-linux).
+
+## Frontend
 
 ```sh
+cd web
+npm run dev
+```
+
+The Vite development server shows a component demo and does not serve the API. Use the Go server to test the installer, customer portal or admin pages.
+
+| Path | Contents |
+| --- | --- |
+| `web/src/install/` | Installation wizard |
+| `web/src/portal/` | Customer pages, login and account recovery |
+| `web/src/admin/` | Administration pages |
+| `web/src/ui/` | Shared components and formatting |
+| `web/src/themes/`, `web/theme/` | Design tokens, light and dark modes, theme contract |
+| `web/src/demo/` | Component demo |
+| `web/tests/` | Playwright tests |
+
+The built frontend in `web/dist/` is tracked in Git and embedded by [web/embed.go](web/embed.go). When changing the frontend, rebuild it and include the updated `web/dist/` files.
+
+## Tests
+
+Set `DS_TEST_PG_DSN` to a disposable loopback PostgreSQL cluster. The test user must be able to create databases and roles; tests create and drop isolated databases and roles. Database tests are skipped if this variable is unset. Do not commit connection credentials.
+
+```sh
+export DS_TEST_PG_DSN='postgres://<user>@127.0.0.1:5432/postgres?sslmode=disable'
+
+gofmt -w .
 go vet ./...
 go test -race ./...
 GOOS=windows GOARCH=amd64 go build ./...
 ```
 
-前端端到端测试（会重新构建并启动真实服务）：
+Optional test variables:
+
+- `DS_TEST_DB_ADDR`, `DS_TEST_DB_USER` and `DS_TEST_DB_PASSWORD_FILE`: additional database connection checks against the `postgres` database.
+- `DS_TEST_PG_CA_FILE` and `DS_TEST_PG_TLS_NAME`: TLS checks with a private CA.
+
+Backup and restore tests require `pg_dump` and `pg_restore`.
+
+Browser tests:
 
 ```sh
 cd web
 npx playwright install --with-deps chromium
 npm test
-cd ..
 ```
 
-脚本与许可证：
+`npm test` rebuilds the frontend first. Playwright also starts a Vite server on port 4173 (`PLAYWRIGHT_PORT`) and runs the actual server for integration tests. Set `CHROMIUM_PATH` to use an existing Chromium binary.
+
+Scripts and licenses:
 
 ```sh
 for file in scripts/*.sh; do bash -n "$file"; done
@@ -55,37 +97,22 @@ shellcheck scripts/*.sh
 ./scripts/check-licenses.sh --check
 ```
 
-`scripts/install.ps1` 必须能在 Windows PowerShell 5.1 下运行：不要使用 `&&`、`||`、三元运算符、`??`、`?.` 等 PowerShell 7 语法，语句用分号或换行分隔。
+Pass `--strict` to the license check to fail if a license cannot be found locally.
 
-## 提交规范
+## Guidelines
 
-使用 [Conventional Commits](https://www.conventionalcommits.org/) 提交信息，格式为 `<类型>(<作用域>): <描述>`：
+- Use parameterized SQL and allowlists for dynamic filters and sorting. Do not put credentials in errors or logs.
+- Reuse the frontend components and theme tokens. Support both light and dark modes, responsive layouts, keyboard navigation and reduced motion.
+- Handle money as integer minor units; use decimal strings in frontend code.
+- Do not load external fonts or CDN resources on initial page load.
+- Add database changes as a new numbered migration. Do not edit migrations that have been released.
+- Keep `scripts/install.ps1` compatible with Windows PowerShell 5.1.
+- Keep `README.md` and `README.zh-CN.md` in sync. Use `example.invalid` for example domains.
 
-| 类型 | 用途 |
-| --- | --- |
-| `feat` | 新功能 |
-| `fix` | 缺陷修复 |
-| `docs` | 文档 |
-| `test` | 测试 |
-| `refactor` | 不改变行为的重构 |
-| `build` | 构建与依赖 |
-| `ci` | 工作流与流水线 |
-| `chore` | 其它维护性改动 |
+## Pull requests
 
-作用域示例：`scripts`、`deploy`、`web`、`http`、`db`、`ops`。一次提交只做一件事；提交前用 `git add` 精确指定文件，不要使用 `git add -A`，也不要把 `web/dist` 的构建产物改动提交进仓库。
+Use [Conventional Commits](https://www.conventionalcommits.org/), such as `feat(web): add order filters` or `fix(http): reject expired sessions`. Keep each commit focused.
 
-## 代码风格
+Sign off commits with `git commit -s`. By contributing, you confirm that you have the right to submit the work under the [Apache License 2.0](LICENSE).
 
-- **Go**：通过 `gofmt` 与 `go vet`；错误信息不包含凭据；数据库访问使用参数化查询，动态排序与筛选字段使用允许列表。
-- **前端**：Vue 3 单文件组件 + TypeScript；复用 `web/src/ui/` 与 `web/src/themes/` 的语义令牌和组件；首屏不请求外部字体或 CDN；金额使用最小单位字符串处理。
-- **安全与日志**：日志只记录关联号、结果码、耗时与脱敏引用，不记录请求原文、认证头、安装码或敏感 URL；写操作校验同源、会话与 CSRF。
-- **界面**：深浅色主题、键盘操作、文字放大与减少动效都要覆盖；不要只改一个主题。
-- **文档**：项目名一律写 DS-Panel；示例域名使用 `example.invalid`；不要写入真实密钥、口令、令牌或私有项目信息。
-
-## 来源声明与 DCO
-
-- 提交贡献即表示你有权以 Apache License 2.0 提交该内容，并同意按项目许可发布。
-- 请在提交时附加 DCO 签名：`git commit -s`，即在提交信息末尾加入 `Signed-off-by: 姓名 <邮箱>`。
-- 引入第三方代码或资源时，必须注明来源与许可证，并同步更新 `THIRD_PARTY_LICENSES` 与 `NOTICE`（运行 `./scripts/check-licenses.sh` 重新生成）。
-- 不要引入 GPL、AGPL、SSPL 等与 Apache-2.0 不兼容的依赖；弱互惠许可证（如 LGPL、MPL-2.0）需要先在议题中说明用途并获得确认。
-- 独立插件与主题在各自包内声明许可与维护者，不默认纳入主项目许可。
+When adding a dependency, check its license and run `./scripts/check-licenses.sh` to update `THIRD_PARTY_LICENSES` and `NOTICE`. Do not add GPL, AGPL or SSPL dependencies. Discuss weak copyleft dependencies, such as LGPL or MPL-2.0, in an issue before adding them.

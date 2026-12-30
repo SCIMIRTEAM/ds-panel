@@ -1,36 +1,21 @@
-# 安全策略
+# Security policy
 
-## 报告漏洞
+## Reporting a vulnerability
 
-请通过**私密渠道**报告，不要在公开议题、讨论区或社交媒体发布细节。
+Report vulnerabilities privately through the repository's **Security → Report a vulnerability** page. If private reporting is unavailable, contact the maintainers through the private contact listed on the repository home page.
 
-1. 首选：本仓库托管平台提供的私密安全报告入口（仓库页面 → Security → Report a vulnerability）。
-2. 若该入口不可用：请通过维护者在仓库主页列出的私密联系方式取得联系，并说明「DS-Panel 安全报告」。
+Include the affected version or commit, steps to reproduce, impact and any known mitigation. Do not include real credentials or customer data. Wait for a fix before disclosing the issue publicly.
 
-报告内容建议包含：受影响版本或提交、复现步骤、影响范围、是否有可用的缓解措施。请**不要**在报告中粘贴真实凭据、用户数据或生产安装码；使用占位值描述即可。
+## Supported versions
 
-请说明是否希望匿名，以及可用于私下跟进的联系方式。请在修复发布前不要公开披露细节。
+Security fixes are provided for the latest release. DS-Panel is currently a pre-release (0.1.0 release candidate).
 
-## 支持版本
+## Deployment hardening
 
-| 版本 | 安全修复 |
-| --- | --- |
-| 当前发布候选 `v0.1.0-rc1` | 支持 |
-| 早期阶段快照与历史提交 | 不再单独修复，请升级到最新发布候选 |
-
-DS-Panel 首版面向单站点部署，不承诺多机高可用；升级应用不隐式跨数据库主版本。
-
-## 部署安全建议
-
-- **只暴露必要入口**：应用默认只绑定回环地址；数据库端口仅绑定 `127.0.0.1`，不要发布到公网，也不要通过端口转发暴露给浏览器以外的环境。
-- **在可信反代上终止 TLS**：设置 `DS_ORIGIN` 为规范外部地址、`DS_TRUSTED_PROXY` 为反代来源；反代须覆盖 `Host` 与 `X-Forwarded-Proto`，保留浏览器 `Origin`，并禁止记录请求体、Cookie 与令牌。
-- **保护根密钥**：根密钥放在数据目录之外，由独立挂载或系统凭据设施提供；Linux 使用 0600 或 0400，Windows 使用仅服务账户可读的 ACL。密钥与数据库备份分开离线保管。
-- **最小权限数据库账号**：迁移账号只在安装与升级期间提供，运行账号不得拥有对象、管理权限、`CREATE` 或 `TEMP` 权限；不要把数据库管理员凭据交给应用。
-- **安装完成后收起凭据**：移除首次安装挂载（Compose 在 `deploy/` 执行 `docker compose up -d --force-recreate db app`），卸载不再需要的数据库口令文件与环境变量。
-- **启用多因素认证**：首位所有者登录后立即绑定验证器并离线保存恢复码；确保至少保留一位可用的所有者账号。
-- **隔离演示与正式环境**：两者使用独立数据库、密钥与数据目录；演示适配器不能被正式站启用。
-- **谨慎授权出站目标**：上游与支付只访问管理员批准的 HTTPS 目标；正式环境拒绝回环、私网与元数据地址。
-- **插件来源**：只导入已签名、能力声明明确的插件；插件能力按最小授权原则授予。
-- **备份与恢复**：按[备份与恢复指南](docs/ops/backup-restore.md)每日加密备份数据库、站点配置、私有附件与插件清单，另行离线保存站点根密钥；升级前另做一致性备份；恢复演练在隔离环境进行，演练期间禁用出站、回调与调度。
-- **日志与监测**：不要记录请求原文、完整认证头、安装码或敏感 URL；关注待交付订单年龄、队列积压、款项差异、回调失败与备份年龄等指标。
-- **不要用破坏性手段排障**：不要删除安装标记、数据卷或根密钥来“修复”故障；按 `docs/ops/troubleshooting.md` 与 `docs/ops/backup-restore.md` 处理。
+- Expose the application only through an HTTPS [reverse proxy](deploy/README.md#reverse-proxy). Keep PostgreSQL bound to loopback or a private network.
+- Store the root key outside the data directory and keep an offline copy separate from backups.
+- Use separate migration and runtime database roles. Remove installation and migration credentials after use.
+- Enable MFA for the first owner and store the recovery codes offline.
+- Use separate databases, keys and data directories for demo and production sites.
+- Install only plugins from trusted publishers and grant the minimum required permissions.
+- Take regular [encrypted backups](docs/ops/backup-restore.md) and test restores in isolation.
