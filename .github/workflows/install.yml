@@ -116,6 +116,16 @@ jobs:
             maybe_cleanup_toolchain >/dev/null 2>&1 && [ -e "$tc/marker" ]
           }
 
+          case_existing_install_noninteractive_no_change() {
+            local marker="$TMP_DIR_TEST/existing-mutated" out
+            source "$SCRIPT"; parse_args --yes --method native
+            for fn in do_repair prepare_native_upgrade_support write_run_script write_systemd_unit write_openrc_service require_root_or_sudo apply_selinux_contexts ensure_service_user; do
+              eval "$fn() { echo '$fn' >> '$marker'; }"
+            done
+            out="$(handle_existing_installation 2>&1)"
+            [ ! -e "$marker" ] && printf '%s' "$out" | grep -q "install.sh repair"
+          }
+
           export TMP_DIR_TEST="$TEST_TMP"
           run_case "default non-interactive auto fallback" case_default_fallback
           run_case "--no-source-fallback disables fallback" case_no_fallback_flag
@@ -125,6 +135,7 @@ jobs:
           run_case "Release preferred when available" case_release_preferred
           run_case "--from-source skips Release" case_from_source_skips_release
           run_case "toolchain cleanup / keep options" case_toolchain_cleanup_options
+          run_case "existing install non-interactive exit changes nothing" case_existing_install_noninteractive_no_change
 
           {
             printf '%s\n' 'import os, pty, select, sys, time'
@@ -168,6 +179,55 @@ jobs:
             printf '%s\n' 'print("PASS: interactive prompt Enter defaults to source fallback")'
           } > "$TEST_TMP/pty_test.py"
           python3 "$TEST_TMP/pty_test.py" "$SCRIPT" "$TEST_TMP/wizard-source"
+
+          {
+            printf '%s\n' 'import os, pty, select, sys, time'
+            printf '%s\n' 'script, marker, choice = sys.argv[1], sys.argv[2], sys.argv[3]'
+            printf '%s\n' 'cmd = ("export MARKER_FILE=\"$2\"; source \"$1\"; ASSUME_YES=false; "'
+            printf '%s\n' '       "do_repair(){ echo repair >> \"$MARKER_FILE\"; }; prepare_native_upgrade_support(){ echo prep >> \"$MARKER_FILE\"; }; "'
+            printf '%s\n' '       "write_run_script(){ echo run >> \"$MARKER_FILE\"; }; write_systemd_unit(){ echo unit >> \"$MARKER_FILE\"; }; "'
+            printf '%s\n' '       "require_root_or_sudo(){ echo root >> \"$MARKER_FILE\"; }; "'
+            printf '%s\n' '       "handle_existing_installation")'
+            printf '%s\n' 'pid, fd = pty.fork()'
+            printf '%s\n' 'if pid == 0:'
+            printf '%s\n' '    os.execvp("bash", ["bash", "-c", cmd, "bash", script, marker])'
+            printf '%s\n' 'buf = b""'
+            printf '%s\n' 'sent = False'
+            printf '%s\n' 'deadline = time.time() + 20'
+            printf '%s\n' 'status = None'
+            printf '%s\n' 'while time.time() < deadline:'
+            printf '%s\n' '    done, st = os.waitpid(pid, os.WNOHANG)'
+            printf '%s\n' '    if done:'
+            printf '%s\n' '        status = st'
+            printf '%s\n' '        break'
+            printf '%s\n' '    r, _, _ = select.select([fd], [], [], 0.2)'
+            printf '%s\n' '    if r:'
+            printf '%s\n' '        try:'
+            printf '%s\n' '            data = os.read(fd, 4096)'
+            printf '%s\n' '        except OSError:'
+            printf '%s\n' '            data = b""'
+            printf '%s\n' '        buf += data'
+            printf '%s\n' '        if not sent and b"\xe8\xaf\xb7\xe8\xbe\x93\xe5\x85\xa5\xe9\x80\x89\xe9\xa1\xb9" in buf and buf.endswith(b": "):'
+            printf '%s\n' '            os.write(fd, (choice + "\n").encode())'
+            printf '%s\n' '            sent = True'
+            printf '%s\n' 'if status is None:'
+            printf '%s\n' '    try:'
+            printf '%s\n' '        done, st = os.waitpid(pid, os.WNOHANG)'
+            printf '%s\n' '        if done: status = st'
+            printf '%s\n' '    except ChildProcessError: status = 0'
+            printf '%s\n' 'if status is None:'
+            printf '%s\n' '    os.kill(pid, 9); os.waitpid(pid, 0); raise SystemExit("existing-install prompt timed out")'
+            printf '%s\n' 'assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, ("exit", status, buf[-500:])'
+            printf '%s\n' 'print(buf.decode(errors="replace"))'
+          } > "$TEST_TMP/existing_pty.py"
+          : > "$TEST_TMP/existing-enter.log"
+          python3 "$TEST_TMP/existing_pty.py" "$SCRIPT" "$TEST_TMP/existing-enter.log" "" > "$TEST_TMP/enter.out"
+          [ ! -s "$TEST_TMP/existing-enter.log" ]
+          grep -q "install.sh repair" "$TEST_TMP/enter.out"
+          echo "PASS: existing install interactive Enter exits without changes"
+          python3 "$TEST_TMP/existing_pty.py" "$SCRIPT" "$TEST_TMP/existing-2.log" "2" > /dev/null
+          [ "$(cat "$TEST_TMP/existing-2.log")" = "repair" ]
+          echo "PASS: existing install interactive option 2 only runs repair"
 
   install:
     name: Native local-db (${{ matrix.image }})
@@ -329,8 +389,11 @@ jobs:
             exit 1
           fi
 
-          # 测试重复运行：应提示已安装且不破坏现有配置或运行中服务
+          # 测试重复运行：默认退出不得修改任何配置、启动脚本、二进制或运行中服务
           env_hash_before="$(sha256sum /etc/ds-panel/ds-panel.env | awk '{print $1}')"
+          run_hash_before="$(sha256sum /opt/ds-panel/run.sh | awk '{print $1}')"
+          bin_hash_before="$(sha256sum /opt/ds-panel/bin/ds-panel | awk '{print $1}')"
+          key_inode_before="$(stat -c '%i' /etc/ds-panel/keys/backup.key)"
           rerun_out="$(bash scripts/install.sh \
             --yes \
             --method native \
@@ -341,16 +404,34 @@ jobs:
             --source-dir "$PWD" 2>&1)"
           printf '%s\n' "$rerun_out"
           printf '%s\n' "$rerun_out" | grep -q "已安装"
+          printf '%s\n' "$rerun_out" | grep -q "install.sh repair"
           env_hash_after="$(sha256sum /etc/ds-panel/ds-panel.env | awk '{print $1}')"
           [ "$env_hash_before" = "$env_hash_after" ]
+          [ "$run_hash_before" = "$(sha256sum /opt/ds-panel/run.sh | awk '{print $1}')" ]
+          [ "$bin_hash_before" = "$(sha256sum /opt/ds-panel/bin/ds-panel | awk '{print $1}')" ]
+          [ "$key_inode_before" = "$(stat -c '%i' /etc/ds-panel/keys/backup.key)" ]
           [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/healthz)" = "200" ]
 
-          # 测试修复命令
+          # 模拟旧版布局且备份密钥缺失：repair 应迁移二进制、补齐密钥并重启原本正在运行的服务
+          mv /opt/ds-panel/bin/ds-panel /opt/ds-panel/ds-panel
+          rm -f /etc/ds-panel/keys/backup.key
           bash scripts/install.sh repair --yes --no-systemd
           test -x /opt/ds-panel/bin/ds-panel
+          test ! -e /opt/ds-panel/ds-panel
           test -x /opt/ds-panel/run.sh
           test "$(stat -c '%a' /etc/ds-panel/ds-panel.env)" = "640"
-          test -s /etc/ds-panel/keys/backup.key
+          test "$(stat -c '%s' /etc/ds-panel/keys/backup.key)" = "32"
+          test "$(stat -c '%a' /etc/ds-panel/keys/backup.key)" = "400"
+          repaired_healthy="false"
+          for _ in $(seq 1 30); do
+            if [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/healthz || true)" = "200" ]; then
+              repaired_healthy="true"
+              break
+            fi
+            sleep 1
+          done
+          [ "$repaired_healthy" = "true" ] || { cat /var/log/ds-panel/ds-panel.log >&2 || true; exit 1; }
+          APP_PID=""
 
           # 测试彻底卸载（--purge）：清理程序、配置、数据、升级备份与本机建库，但不卸载 PostgreSQL
           bash scripts/install.sh uninstall --yes --purge

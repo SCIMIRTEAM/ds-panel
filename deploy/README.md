@@ -46,7 +46,7 @@ bash <(wget -qO- https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scri
 
 原生安装开箱支持管理后台「系统升级」一键签名升级、重启与失败回滚：安装时已生成专用备份加密密钥并在 `ds-panel.env` 中配置 `DS_BACKUP_KEY_FILE` 与 `DS_UPGRADE_BACKUP_DIR`，systemd 单元在 `ProtectSystem=strict` 下仅额外放开数据目录、`/opt/ds-panel/bin` 和备份目录。服务仍以 `ds-panel` 用户运行；`run.sh`、systemd 单元、OpenRC 脚本与 `ds-panel.env` 均归 root 所有，服务用户无法替换或篡改 root 可能执行的文件。备份密钥 `keys/backup.key` 请另行离线保存，用于日后解密升级前备份。
 
-对于旧版本安装脚本部署的站点，重新运行 `install.sh` 会非破坏地补齐备份密钥与目录配置、将旧位置 `/opt/ds-panel/ds-panel` 迁移到 `/opt/ds-panel/bin/ds-panel` 并刷新启动脚本与服务单元（保留已有数据和自定义密钥配置；旧 systemd 单元需重启或执行 `repair` 后生效）。也可直接运行 `sudo bash scripts/install.sh repair --yes` 一次性修复并重启服务。若外部数据库站点未在主机环境文件中配置独立迁移凭据（`DS_DB_USER` / `DS_DB_PASSWORD_FILE`），在线升级会跳过自动迁移并按提示给出 `migrate` 指引。Docker 部署保持容器镜像升级方式，不在容器内替换二进制。
+对于旧版本安装脚本部署的站点，重新运行 `install.sh` 检测到已有安装时只显示提示，选择退出（默认）不会修改任何文件或服务。选择「执行修复」或直接运行 `sudo bash scripts/install.sh repair --yes` 才会将旧位置 `/opt/ds-panel/ds-panel` 迁移到 `/opt/ds-panel/bin/ds-panel`、补齐备份密钥与目录配置并刷新启动脚本与服务单元（保留已有数据和自定义密钥配置），同时重启原本正在运行的服务。若外部数据库站点未在主机环境文件中配置独立迁移凭据（`DS_DB_USER` / `DS_DB_PASSWORD_FILE`），在线升级会跳过自动迁移并按提示给出 `migrate` 指引。Docker 部署保持容器镜像升级方式，不在容器内替换二进制。
 
 数据库模式说明：
 

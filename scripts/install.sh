@@ -2749,9 +2749,49 @@ prepare_native_directories() {
   run_root chmod 0700 "$DATA_DIR"
 }
 
+apply_selinux_label_to_binary() {
+  local file="$1"
+  if command -v getenforce >/dev/null 2>&1 \
+    && [ "$(getenforce 2>/dev/null || true)" = "Enforcing" ] \
+    && command -v chcon >/dev/null 2>&1; then
+    run_root chcon -t bin_t "$file" 2>/dev/null || true
+  fi
+}
+
+# 在 root 专用 0700 暂存目录内完成复制/移动、属主、权限与标签设置，再用 mv -fT 原子替换目标；
+# mv 替换符号链接本身而不跟随目标，且不在服务用户可写的 BIN_DIR 内做二次 chmod/chown/setcap/chcon。
+apply_cap_to_staged_binary() {
+  local staged="$1"
+  if needs_privileged_port_cap "$ENV_FILE"; then
+    if ! command -v setcap >/dev/null 2>&1 && [ "$PKG_MGR" = "apk" ]; then
+      run_root apk add --no-cache libcap-setcap >/dev/null 2>&1 || true
+    fi
+    if command -v setcap >/dev/null 2>&1; then
+      run_root setcap 'cap_net_bind_service=+ep' "$staged" 2>/dev/null \
+        || warn "未能对 ${BIN_PATH} 设置 cap_net_bind_service（在 systemd 中将由 AmbientCapabilities 提供）。"
+    fi
+  fi
+}
+
+place_binary_in_bin_dir() {
+  local src="$1" work_dir staged
+  work_dir="$(run_root mktemp -d "${INSTALL_DIR}/.bin-stage.XXXXXX" 2>/dev/null || true)"
+  [ -n "$work_dir" ] || die "无法创建程序暂存目录。"
+  run_root chown root:root "$work_dir"
+  run_root chmod 0700 "$work_dir"
+  staged="${work_dir}/ds-panel"
+  run_root mv -f "$src" "$staged" 2>/dev/null || run_root cp "$src" "$staged" || { run_root rm -rf "$work_dir"; die "暂存程序文件失败。"; }
+  run_root chown "${SERVICE_USER}:${SERVICE_GROUP}" "$staged"
+  run_root chmod 0755 "$staged"
+  apply_cap_to_staged_binary "$staged"
+  apply_selinux_label_to_binary "$staged"
+  run_root mv -fT "$staged" "$BIN_PATH" || { run_root rm -rf "$work_dir"; die "写入程序二进制失败。"; }
+  run_root rmdir "$work_dir" 2>/dev/null || true
+}
+
 install_binary_files() {
   local stage_dir="$1"
-  run_root install -m 0755 -o "$SERVICE_USER" -g "$SERVICE_GROUP" "${stage_dir}/ds-panel" "$BIN_PATH"
+  place_binary_in_bin_dir "${stage_dir}/ds-panel"
   local lic
   for lic in LICENSE NOTICE THIRD_PARTY_LICENSES; do
     if [ -f "${stage_dir}/${lic}" ]; then
@@ -2855,20 +2895,23 @@ effective_upgrade_backup_dir() {
   printf '%s' "$dir"
 }
 
-# 非破坏地为已有安装补齐在线升级所需的二进制目录、备份密钥与备份目录配置。
+# 仅在 repair 流程中调用：非破坏地为已有安装补齐在线升级所需的二进制目录、备份密钥与备份目录配置。
 # 保留管理员已配置的自定义备份密钥/口令文件；环境文件改为 root:ds-panel 0640，避免 root 执行服务用户可写的脚本内容。
 prepare_native_upgrade_support() {
   run_root chown root:root "$INSTALL_DIR"
   run_root chmod 0755 "$INSTALL_DIR"
-  run_root mkdir -p "$BIN_DIR"
-  if ! run_root test -x "$BIN_PATH" && run_root test -f "$LEGACY_BIN_PATH" && ! run_root test -L "$LEGACY_BIN_PATH"; then
-    run_root mv "$LEGACY_BIN_PATH" "$BIN_PATH"
-    if run_root test -f "${LEGACY_BIN_PATH}.prev"; then
-      run_root mv "${LEGACY_BIN_PATH}.prev" "${BIN_PATH}.prev" || true
-    fi
+  if run_root test -L "$BIN_DIR"; then
+    run_root rm -f "$BIN_DIR"
   fi
-  run_root chown -R "${SERVICE_USER}:${SERVICE_GROUP}" "$BIN_DIR"
+  run_root mkdir -p "$BIN_DIR"
+  run_root chown "${SERVICE_USER}:${SERVICE_GROUP}" "$BIN_DIR"
   run_root chmod 0755 "$BIN_DIR"
+  if ! run_root test -x "$BIN_PATH" && run_root test -f "$LEGACY_BIN_PATH" && ! run_root test -L "$LEGACY_BIN_PATH"; then
+    place_binary_in_bin_dir "$LEGACY_BIN_PATH"
+  fi
+  if run_root test -L "$LEGACY_BIN_PATH"; then
+    run_root rm -f "$LEGACY_BIN_PATH"
+  fi
 
   local key_val pass_val bdir_val sysd_val
   key_val="$(read_env_value "$ENV_FILE" "DS_BACKUP_KEY_FILE")"
@@ -3137,17 +3180,33 @@ EOF
 }
 
 apply_bind_capabilities() {
-  if needs_privileged_port_cap "$ENV_FILE"; then
-    if command -v setcap >/dev/null 2>&1; then
-      run_root setcap 'cap_net_bind_service=+ep' "$BIN_PATH" 2>/dev/null \
-        || warn "未能对 ${BIN_PATH} 设置 cap_net_bind_service（在 systemd 中将由 AmbientCapabilities 提供）。"
-    elif [ "$PKG_MGR" = "apk" ]; then
-      run_root apk add --no-cache libcap-setcap >/dev/null 2>&1 || true
-      if command -v setcap >/dev/null 2>&1; then
-        run_root setcap 'cap_net_bind_service=+ep' "$BIN_PATH" 2>/dev/null || true
-      fi
+  if ! needs_privileged_port_cap "$ENV_FILE"; then
+    return 0
+  fi
+  if ! command -v setcap >/dev/null 2>&1 && [ "$PKG_MGR" = "apk" ]; then
+    run_root apk add --no-cache libcap-setcap >/dev/null 2>&1 || true
+  fi
+  if ! command -v setcap >/dev/null 2>&1; then
+    return 0
+  fi
+  local work_dir staged
+  work_dir="$(run_root mktemp -d "${INSTALL_DIR}/.bin-stage.XXXXXX" 2>/dev/null || true)"
+  [ -n "$work_dir" ] || return 0
+  run_root chown root:root "$work_dir"
+  run_root chmod 0700 "$work_dir"
+  staged="${work_dir}/ds-panel"
+  # 以服务用户身份读取源二进制，避免符号链接竞态导致 root 读取其他文件；setcap 在 root 暂存目录内完成后再原子替换
+  if run_root test -f "$BIN_PATH" && run_as_user "$SERVICE_USER" cat "$BIN_PATH" 2>/dev/null | run_root tee "$staged" >/dev/null; then
+    run_root chown "${SERVICE_USER}:${SERVICE_GROUP}" "$staged"
+    run_root chmod 0755 "$staged"
+    if run_root setcap 'cap_net_bind_service=+ep' "$staged" 2>/dev/null; then
+      apply_selinux_label_to_binary "$staged"
+      run_root mv -fT "$staged" "$BIN_PATH" || warn "未能替换 ${BIN_PATH} 以应用端口能力。"
+    else
+      warn "未能对 ${BIN_PATH} 设置 cap_net_bind_service（在 systemd 中将由 AmbientCapabilities 提供）。"
     fi
   fi
+  run_root rm -rf "$work_dir" 2>/dev/null || true
 }
 
 apply_selinux_contexts() {
@@ -3169,11 +3228,13 @@ apply_selinux_contexts() {
     run_root semanage fcontext -a -t var_lib_t "${DATA_DIR}(/.*)?" 2>/dev/null \
       || run_root semanage fcontext -m -t var_lib_t "${DATA_DIR}(/.*)?" 2>/dev/null || true
   elif command -v chcon >/dev/null 2>&1; then
-    run_root chcon -t bin_t "$BIN_PATH" 2>/dev/null || true
+    run_root chcon -t bin_t "$BIN_DIR" 2>/dev/null || true
   fi
 
   if command -v restorecon >/dev/null 2>&1; then
-    run_root restorecon -Rv "$INSTALL_DIR" "$CONFIG_DIR" "$DATA_DIR" >/dev/null 2>&1 || true
+    # BIN_DIR 内文件在 root 暂存目录中打标后原子移入，此处仅对目录本身（非递归）执行 restorecon，避免跟随服务用户可替换的符号链接
+    run_root restorecon -v "$INSTALL_DIR" "$BIN_DIR" "$RUN_SCRIPT" >/dev/null 2>&1 || true
+    run_root restorecon -Rv "$CONFIG_DIR" "$DATA_DIR" >/dev/null 2>&1 || true
     if [ -f "$SYSTEMD_UNIT" ]; then
       run_root restorecon -v "$SYSTEMD_UNIT" >/dev/null 2>&1 || true
     fi
@@ -3738,39 +3799,13 @@ handle_existing_installation() {
   [ -f "$OPENRC_SCRIPT" ] && printf '  - OpenRC：  %s\n' "$OPENRC_SCRIPT"
   printf '\n'
   log "为保护现有数据，安装脚本绝不会重新初始化或覆盖已有配置/数据目录。"
-
-  # 对已有原生安装做非破坏的在线升级兼容补齐（不覆盖已有口令、自定义密钥或数据）
-  if run_root test -f "$ENV_FILE"; then
-    require_root_or_sudo
-    ensure_service_user
-    prepare_native_upgrade_support
-    write_run_script
-    local unit_refreshed="false"
-    if run_root test -f "$SYSTEMD_UNIT"; then
-      write_systemd_unit
-      unit_refreshed="true"
-      if is_systemd_running; then
-        run_root systemctl daemon-reload
-      fi
-    fi
-    if run_root test -f "$OPENRC_SCRIPT"; then
-      write_openrc_service
-    fi
-    apply_selinux_contexts
-    if [ "$unit_refreshed" = "true" ] && is_systemd_running; then
-      log "已补齐在线升级所需的权限与加密备份配置（服务单元已更新，重启服务后完全生效；也可运行 install.sh repair 自动重启）。"
-    else
-      log "已补齐在线升级所需的权限与加密备份配置（未改动数据与已有密钥）。"
-    fi
-  fi
-
+  log "旧版本安装如需启用后台在线升级，请选择「执行修复」或运行：install.sh repair（会迁移配置并重启原本正在运行的服务）。"
   log "如需升级版本，可优先通过管理后台在线升级，或备份后替换二进制并按 docs/ops/upgrade.md 执行 ds-panel migrate。"
-  log "如需修复服务文件、权限并重启服务，请运行：install.sh repair"
 
   if ! is_true "$ASSUME_YES" && has_tty; then
     printf '\n请选择后续操作：\n' >/dev/tty
     printf '  1) 退出（默认）\n' >/dev/tty
-    printf '  2) 执行修复（重写服务文件、修正权限并重启）\n' >/dev/tty
+    printf '  2) 执行修复（重写服务文件、修正权限并重启服务）\n' >/dev/tty
     local choice
     choice="$(prompt_read "请输入选项" "1")"
     if [ "$choice" = "2" ]; then
@@ -3794,6 +3829,15 @@ do_repair() {
   run_root test -f "$ENV_FILE" || die "缺少环境配置文件 ${ENV_FILE}，无法自动修复。"
   if ! run_root test -x "$BIN_PATH" && ! run_root test -x "$LEGACY_BIN_PATH"; then
     die "缺少可执行文件 ${BIN_PATH}，请重新安装或恢复程序文件。"
+  fi
+
+  local was_running="false"
+  if is_systemd_running && run_root systemctl is-active --quiet ds-panel >/dev/null 2>&1; then
+    was_running="true"
+  elif command -v rc-service >/dev/null 2>&1 && run_root rc-service ds-panel status >/dev/null 2>&1; then
+    was_running="true"
+  elif ds_panel_process_running; then
+    was_running="true"
   fi
 
   ensure_service_user
@@ -3857,17 +3901,41 @@ do_repair() {
   apply_bind_capabilities
   apply_selinux_contexts
 
-  if is_true "$START_SERVICE" && [ "$SERVICE_MANAGER" != "none" ]; then
-    if [ "$SERVICE_MANAGER" = "systemd" ]; then
+  if [ "$SERVICE_MANAGER" = "systemd" ]; then
+    if is_true "$START_SERVICE" || [ "$was_running" = "true" ]; then
       run_root systemctl restart ds-panel
       wait_for_native_health || true
-    elif [ "$SERVICE_MANAGER" = "openrc" ] && is_openrc_running; then
+    fi
+  elif [ "$SERVICE_MANAGER" = "openrc" ] && is_openrc_running; then
+    if is_true "$START_SERVICE" || [ "$was_running" = "true" ]; then
       run_root rc-service ds-panel restart
       wait_for_native_health || true
     fi
+  elif [ "$was_running" = "true" ]; then
+    stop_running_ds_panel_processes
+    run_root mkdir -p "$LOG_DIR"
+    run_root chown "${SERVICE_USER}:${SERVICE_GROUP}" "$LOG_DIR"
+    run_root chmod 0750 "$LOG_DIR"
+    # shellcheck disable=SC2016
+    run_root sh -c 'nohup "$1" </dev/null >>"$2" 2>&1 &' sh "$RUN_SCRIPT" "$LOG_DIR/ds-panel.log"
+    wait_for_native_health || true
   fi
 
   ok "DS-Panel 修复完成。"
+}
+
+ds_panel_process_running() {
+  local pid_dir pid cmdline
+  for pid_dir in /proc/[0-9]*; do
+    [ -r "${pid_dir}/cmdline" ] || continue
+    pid="${pid_dir#/proc/}"
+    [ "$pid" != "$$" ] || continue
+    cmdline="$(tr '\0' ' ' <"${pid_dir}/cmdline" 2>/dev/null || true)"
+    case "$cmdline" in
+      *"${BIN_PATH}"* | *"${LEGACY_BIN_PATH}"*) return 0 ;;
+    esac
+  done
+  return 1
 }
 
 stop_running_ds_panel_processes() {
