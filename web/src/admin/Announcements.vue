@@ -2,18 +2,21 @@
 import { onMounted, ref } from 'vue'
 import Card from '../ui/Card.vue'
 import Field from '../ui/Field.vue'
+import HintIcon from '../ui/HintIcon.vue'
 import Icon from '../ui/Icon.vue'
 import LoadState from '../ui/LoadState.vue'
+import PageHeader from '../ui/PageHeader.vue'
 import PillButton from '../ui/PillButton.vue'
 import Sheet from '../ui/Sheet.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
 import { api, message } from '../portal/api'
 import { localDate } from '../portal/commerce'
 import {
-  announcementAudiences, announcementBadge, announcementStates,
+  announcementBadge, announcementStates,
   localInputToRFC3339, toLocalDateTimeInput, type Announcement,
 } from '../portal/support'
 
+const audiences = { public: '所有人', authenticated: '已登录用户' }
 const list = ref<Announcement[]>()
 const stateFilter = ref('')
 const audienceFilter = ref('')
@@ -105,10 +108,10 @@ async function save() {
     })
     open.value = false
     notice.value = res.announcement.state === 'scheduled'
-      ? '定时公告已安排上线。'
+      ? '已设置定时发布。'
       : res.announcement.state === 'published'
-        ? '公告已发布生效。'
-        : '公告草稿已保存。'
+        ? '公告已发布。'
+        : '草稿已保存。'
   } catch (err) {
     error.value = message(err)
   } finally {
@@ -124,7 +127,7 @@ async function publishNow(item: Announcement) {
   notice.value = ''
   try {
     await api('admin/announcements/publish', { id: item.id, version: item.version })
-    notice.value = '公告已立即发布。'
+    notice.value = '公告已发布。'
   } catch (err) {
     failure.value = message(err)
   } finally {
@@ -140,7 +143,7 @@ async function withdraw(item: Announcement) {
   notice.value = ''
   try {
     await api('admin/announcements/withdraw', { id: item.id, version: item.version })
-    notice.value = '公告已立即撤回下线。'
+    notice.value = '公告已撤回。'
   } catch (err) {
     failure.value = message(err)
   } finally {
@@ -153,146 +156,145 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-header">
-    <div class="titles">
-      <h1>公告管理</h1>
-      <p>按受众隔离展示，支持草稿、立即发布与定时上线</p>
-    </div>
-    <div class="action-row">
-      <PillButton variant="ghost" icon="refresh" :disabled="busy" @click="load(offset)">刷新</PillButton>
-      <PillButton icon="inbox" :disabled="busy" @click="openEditor()">新建公告</PillButton>
-    </div>
-  </div>
-
-  <form class="toolbar ann-filters" @submit.prevent="load(0)">
-    <Field v-model="queryText" label="搜索标题或正文" />
-    <label class="filter">状态
-      <select v-model="stateFilter">
-        <option value="">全部状态</option>
-        <option v-for="(label, key) in announcementStates" :key="key" :value="key">{{ label }}</option>
-      </select>
-    </label>
-    <label class="filter">受众范围
-      <select v-model="audienceFilter">
-        <option value="">全部受众</option>
-        <option v-for="(label, key) in announcementAudiences" :key="key" :value="key">{{ label }}</option>
-      </select>
-    </label>
-    <label class="filter">排序
-      <select v-model="sortKey">
-        <option value="updated_at">按更新时间</option>
-        <option value="publish_at">按发布时间</option>
-        <option value="created_at">按创建时间</option>
-      </select>
-    </label>
-    <label class="filter">方向
-      <select v-model="direction">
-        <option value="desc">降序</option>
-        <option value="asc">升序</option>
-      </select>
-    </label>
-    <PillButton type="submit" variant="secondary" :disabled="busy">筛选</PillButton>
-  </form>
-
-  <p v-if="notice" role="status" class="notice">{{ notice }}</p>
-  <Card v-if="failure || !list">
-    <LoadState :state="failure ? 'error' : 'loading'" :title="failure" @retry="load(offset)" />
-  </Card>
-  <Card v-else-if="!list.length">
-    <LoadState state="empty" title="暂无公告" description="可创建草稿、立即发布或安排定时发布公告，并按公开或已登录受众隔离展示。" />
-  </Card>
-  <div v-else class="card-grid">
-    <Card v-for="(a, i) in list" :key="a.id" :entrance="i">
-      <template #title><Icon name="megaphone" module />{{ a.title }}</template>
-      <template #action>
-        <StatusBadge :status="announcementBadge(a.state)" :label="announcementStates[a.state] ?? a.state" />
+  <div class="page stack">
+    <PageHeader title="公告管理">
+      <template #actions>
+        <PillButton variant="ghost" icon="refresh" :disabled="busy" @click="load(offset)">刷新</PillButton>
+        <PillButton icon="plus" :disabled="busy" @click="openEditor()">新建公告</PillButton>
       </template>
-      <div class="row wrap">
-        <StatusBadge v-if="a.pinned" status="checking" label="置顶" icon="pin" />
-        <StatusBadge status="suspended" :label="announcementAudiences[a.audience] ?? a.audience" />
-      </div>
-      <p class="plain-text small">{{ a.body }}</p>
-      <dl class="facts">
-        <div><dt>发布时间</dt><dd>{{ a.publishAt ? localDate(a.publishAt) : '尚未设置' }}</dd></div>
-        <div v-if="a.expireAt"><dt>到期时间</dt><dd>{{ localDate(a.expireAt) }}</dd></div>
-        <div v-if="a.withdrawnAt"><dt>撤回时间</dt><dd>{{ localDate(a.withdrawnAt) }}</dd></div>
-      </dl>
-      <template #footer>
-        <PillButton variant="secondary" icon="edit" @click="openEditor(a)">编辑</PillButton>
-        <PillButton v-if="a.state === 'draft' || a.state === 'scheduled' || a.state === 'withdrawn'" variant="ghost" icon="megaphone" :disabled="busy" @click="publishNow(a)">立即发布</PillButton>
-        <PillButton v-if="a.state === 'published' || a.state === 'scheduled'" variant="outline" icon="close" :disabled="busy" @click="withdraw(a)">撤回下线</PillButton>
-      </template>
-    </Card>
-  </div>
+    </PageHeader>
 
-  <div v-if="offset || list?.length === 50" class="row spread">
-    <PillButton variant="secondary" :disabled="!offset || busy" @click="load(offset - 50)">上一页</PillButton>
-    <PillButton variant="secondary" :disabled="list?.length !== 50 || busy" @click="load(offset + 50)">下一页</PillButton>
-  </div>
-
-  <Sheet v-model="open" :title="editingId ? '编辑公告' : '新建公告'">
-    <form class="trade stack" @submit.prevent="save">
-      <Field v-model="title" label="公告标题" required maxlength="160" placeholder="输入简明清晰的标题" />
-      <Field v-model="body" type="multiline" label="公告正文（纯文本安全渲染）" required maxlength="16000" placeholder="仅纯文本展示，不会执行 HTML 或脚本" />
-      <div class="pair">
-        <label class="stack">受众范围
-          <select v-model="audience">
-            <option value="public">公开（含未登录访客）</option>
-            <option value="authenticated">仅已登录用户</option>
-          </select>
-        </label>
-        <label class="stack">发布方式
-          <select v-model="actionMode">
-            <option value="draft">保存草稿</option>
-            <option value="publish">立即发布</option>
-            <option value="schedule">定时发布</option>
-          </select>
-        </label>
-      </div>
-      <label class="row check-row">
-        <input v-model="pinned" type="checkbox" />
-        <span>置顶公告（在同受众有效公告中优先展示）</span>
+    <form class="filter-bar" @submit.prevent="load(0)">
+      <Field v-model="queryText" label="搜索公告" placeholder="标题或正文" icon="search" />
+      <label>状态
+        <select v-model="stateFilter">
+          <option value="">全部状态</option>
+          <option v-for="(label, key) in announcementStates" :key="key" :value="key">{{ label }}</option>
+        </select>
       </label>
-      <div class="pair">
-        <label class="stack small">发布时间{{ actionMode === 'schedule' ? '（必填）' : '（可选）' }}
-          <input v-model="publishLocal" class="dt-input" type="datetime-local" :required="actionMode === 'schedule'" />
-        </label>
-        <label class="stack small">到期时间（可选，须晚于发布时间）
-          <input v-model="expireLocal" class="dt-input" type="datetime-local" />
-        </label>
-      </div>
-      <p v-if="error" role="alert">{{ error }}</p>
-      <PillButton type="submit" icon="check" size="large" :loading="busy" :disabled="!title.trim() || !body.trim()">
-        {{ actionMode === 'draft' ? '保存草稿' : actionMode === 'schedule' ? '保存定时发布' : '立即发布公告' }}
-      </PillButton>
+      <label>受众范围
+        <select v-model="audienceFilter">
+          <option value="">全部受众</option>
+          <option v-for="(label, key) in audiences" :key="key" :value="key">{{ label }}</option>
+        </select>
+      </label>
+      <label>排序
+        <select v-model="sortKey">
+          <option value="updated_at">更新时间</option>
+          <option value="publish_at">发布时间</option>
+          <option value="created_at">创建时间</option>
+        </select>
+      </label>
+      <label>顺序
+        <select v-model="direction">
+          <option value="desc">降序</option>
+          <option value="asc">升序</option>
+        </select>
+      </label>
+      <PillButton type="submit" icon="sliders" :disabled="busy">筛选</PillButton>
     </form>
-  </Sheet>
+
+    <p v-if="notice" role="status" class="form-help">{{ notice }}</p>
+    <Card v-if="failure || !list">
+      <LoadState :state="failure ? 'error' : 'loading'" :title="failure" @retry="load(offset)" />
+    </Card>
+    <Card v-else-if="!list.length">
+      <LoadState state="empty" title="暂无公告" />
+    </Card>
+    <div v-else class="card-grid">
+      <Card v-for="(a, i) in list" :key="a.id" class="announcement" :entrance="i">
+        <template #title><Icon name="megaphone" module /><span class="title">{{ a.title }}</span></template>
+        <div class="row">
+          <StatusBadge :status="announcementBadge(a.state)" :label="announcementStates[a.state] ?? '未知状态'" />
+          <StatusBadge v-if="a.pinned" status="checking" label="置顶" icon="pin" />
+          <StatusBadge status="suspended" :label="audiences[a.audience] ?? '未知受众'" />
+        </div>
+        <p class="plain-text small">{{ a.body }}</p>
+        <dl class="facts">
+          <div><dt>发布时间</dt><dd>{{ a.publishAt ? localDate(a.publishAt) : '未设置' }}</dd></div>
+          <div v-if="a.expireAt"><dt>到期时间</dt><dd>{{ localDate(a.expireAt) }}</dd></div>
+          <div v-if="a.withdrawnAt"><dt>撤回时间</dt><dd>{{ localDate(a.withdrawnAt) }}</dd></div>
+        </dl>
+        <template #footer>
+          <div class="form-actions">
+            <PillButton size="small" variant="secondary" icon="edit" @click="openEditor(a)">编辑</PillButton>
+            <PillButton v-if="a.state === 'published' || a.state === 'scheduled'" size="small" variant="outline" :disabled="busy" @click="withdraw(a)">撤回</PillButton>
+            <PillButton v-if="a.state === 'draft' || a.state === 'scheduled' || a.state === 'withdrawn'" size="small" :disabled="busy" @click="publishNow(a)">立即发布</PillButton>
+          </div>
+        </template>
+      </Card>
+    </div>
+
+    <div v-if="offset || list?.length === 50" class="pager">
+      <PillButton variant="secondary" size="small" :disabled="!offset || busy" @click="load(offset - 50)">上一页</PillButton>
+      <span>第 {{ offset / 50 + 1 }} 页</span>
+      <PillButton variant="secondary" size="small" :disabled="list?.length !== 50 || busy" @click="load(offset + 50)">下一页</PillButton>
+    </div>
+
+    <Sheet v-model="open" :title="editingId ? '编辑公告' : '新建公告'">
+      <form class="trade stack" @submit.prevent="save">
+        <Field v-model="title" label="公告标题" required maxlength="160" />
+        <Field v-model="body" type="multiline" label="公告正文" required maxlength="16000" placeholder="仅支持纯文本" />
+        <div class="form-grid">
+          <label>受众范围
+            <select v-model="audience">
+              <option v-for="(label, key) in audiences" :key="key" :value="key">{{ label }}</option>
+            </select>
+          </label>
+          <label>发布方式
+            <select v-model="actionMode">
+              <option value="draft">保存草稿</option>
+              <option value="publish">立即发布</option>
+              <option value="schedule">定时发布</option>
+            </select>
+          </label>
+          <label>发布时间{{ actionMode === 'schedule' ? '（必填）' : '（可选）' }}
+            <span class="date-field">
+              <input v-model="publishLocal" type="datetime-local" :required="actionMode === 'schedule'" />
+              <span v-if="!publishLocal" aria-hidden="true">选择日期和时间</span>
+            </span>
+          </label>
+          <label>到期时间（可选）
+            <span class="date-field">
+              <input v-model="expireLocal" type="datetime-local" />
+              <span v-if="!expireLocal" aria-hidden="true">须晚于发布时间</span>
+            </span>
+          </label>
+          <div class="row full">
+            <label class="row check-row">
+              <input v-model="pinned" type="checkbox" />置顶公告
+            </label>
+            <HintIcon label="置顶说明" text="在相同受众的有效公告中优先展示。" />
+          </div>
+        </div>
+        <p v-if="error" role="alert">{{ error }}</p>
+        <div class="form-actions">
+          <PillButton variant="secondary" :disabled="busy" @click="open = false">取消</PillButton>
+          <PillButton type="submit" icon="check" :loading="busy" :disabled="!title.trim() || !body.trim()">
+            {{ actionMode === 'draft' ? '保存草稿' : actionMode === 'schedule' ? '定时发布' : '立即发布' }}
+          </PillButton>
+        </div>
+      </form>
+    </Sheet>
+  </div>
 </template>
 
 <style scoped>
-.spread { justify-content: space-between }
-.ann-filters select, .trade select, .trade input { min-width: 0; max-width: 100% }
-.ann-filters select { width: 100% }
-.ann-filters { align-items: end }
-.ann-filters > :not(button) { flex: 1 1 160px; min-width: 0 }
-.filter { display: grid; gap: var(--space-xs); font: var(--label); min-width: 0 }
-.notice {
-  margin: 0;
-  padding: var(--space-sm) var(--space-md);
-  border-radius: var(--radius-control);
-  border: var(--line) solid color-mix(in srgb, var(--success) 24%, var(--border));
-  background: var(--success-soft);
-  color: var(--success);
-  font: var(--body-small);
-}
+.card-grid .announcement { grid-template-rows: auto auto 1fr auto auto }
+.title { flex: 1 }
+.announcement .form-actions { width: 100% }
 .facts { display: grid; gap: var(--space-xs); margin: 0; font: var(--body-small) }
 .facts > div { display: flex; justify-content: space-between; gap: var(--space-sm) }
 .facts dt { color: var(--text-secondary); flex: none }
-.facts dd { margin: 0; text-align: right; overflow-wrap: anywhere }
-.plain-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 }
-.pair { display: grid; gap: var(--space-md); grid-template-columns: minmax(0, 1fr) }
-@media (min-width: 580px) { .pair { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
-.check-row { min-height: var(--touch); cursor: pointer }
-.check-row input { width: 18px; height: 18px }
-.dt-input { min-height: 46px; width: 100%; border-radius: var(--radius-control); border: var(--line) solid var(--field-edge); background: var(--well); color: inherit; padding: var(--space-sm) var(--space-md) }
+.facts dd { margin: 0; text-align: right }
+.date-field { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center }
+.date-field > * { grid-area: 1 / 1 }
+.date-field > span {
+  margin-inline: var(--field-padding) var(--space-huge);
+  pointer-events: none; color: var(--text-secondary); font: var(--body);
+}
+.date-field input:not(:focus):has(+ span)::-webkit-datetime-edit { opacity: 0 }
+.date-field input:focus + span { visibility: hidden }
+.check-row { min-height: var(--control-height); cursor: pointer }
+.check-row input { width: 20px; height: 20px; accent-color: var(--brand-primary) }
 </style>

@@ -253,7 +253,7 @@ test('service tickets · attachment upload/download, internal note isolation, su
     await staffPage.getByRole('link', { name: '运营总览', exact: true }).click()
     await expect(staffPage.getByRole('heading', { name: '管理概览' })).toBeVisible()
     await expect(staffPage.getByText('待处理工单')).toBeVisible()
-    await staffPage.getByRole('link', { name: '查看待受理队列' }).click()
+    await staffPage.getByRole('link', { name: '待受理工单' }).click()
     await staffPage.waitForURL('**/admin/tickets', { timeout: 15_000 })
     await expect(staffPage.getByText('实例网络延迟排查')).toBeVisible()
     await staffPage.getByRole('button', { name: '进入处理' }).first().click()
@@ -265,12 +265,18 @@ test('service tickets · attachment upload/download, internal note isolation, su
 
     // Add internal note + internal attachment.
     await staffDlg.getByRole('radio', { name: /内部备注/ }).check()
-    await staffDlg.getByLabel('内部备注内容（纯文本）', { exact: true }).fill('INTERNAL-NOTE-ONLY-7711')
-    await staffDlg.locator('input[type="file"]').setInputFiles({
+    await staffDlg.getByLabel('内部备注内容', { exact: true }).fill('INTERNAL-NOTE-ONLY-7711')
+    await expect(staffDlg.getByRole('button', { name: '选择附件' })).toBeVisible()
+    await expect(staffDlg.getByText('未选择文件')).toBeVisible()
+    await expect(staffDlg.locator('input[type="file"]')).toBeHidden()
+    const picker = staffPage.waitForEvent('filechooser')
+    await staffDlg.getByRole('button', { name: '选择附件' }).click()
+    await (await picker).setFiles({
       name: 'internal-secret.txt',
       mimeType: 'text/plain',
       buffer: Buffer.from('staff-only-diagnostic-line\n'),
     })
+    await expect(staffDlg.getByText('已选 1 个文件')).toBeVisible()
     await staffDlg.getByRole('button', { name: '保存内部备注' }).click()
     await expect(staffDlg.getByText('INTERNAL-NOTE-ONLY-7711')).toBeVisible()
     const internalHref = await staffDlg.getByRole('link', { name: /internal-secret\.txt/ }).getAttribute('href')
@@ -278,7 +284,7 @@ test('service tickets · attachment upload/download, internal note isolation, su
 
     // Add public reply with XSS probe.
     await staffDlg.getByRole('radio', { name: /公开回复/ }).check()
-    await staffDlg.getByLabel('公开回复内容（纯文本）', { exact: true }).fill('客服已排查完成 <script>window.__xss=2</script> 请复测')
+    await staffDlg.getByLabel('公开回复内容', { exact: true }).fill('客服已排查完成 <script>window.__xss=2</script> 请复测')
     await staffDlg.getByRole('button', { name: '发送公开回复' }).click()
     await expect(staffDlg.getByText(/客服已排查完成/)).toBeVisible()
     await staffPage.getByRole('button', { name: '关闭弹层' }).click()
@@ -337,21 +343,21 @@ test('announcements & admin overview · audience isolation, pinned ordering, wit
     await page.getByRole('button', { name: '新建公告' }).click()
     const dlg = page.getByRole('dialog')
     await dlg.getByLabel('公告标题', { exact: true }).fill('公开维护通知 <img src=x onerror="window.__xss=3">')
-    await dlg.getByLabel('公告正文（纯文本安全渲染）', { exact: true }).fill('全站升级窗口说明，所有访客可见。')
+    await dlg.getByLabel('公告正文', { exact: true }).fill('全站升级窗口说明，所有访客可见。')
     await dlg.getByLabel('受众范围').selectOption('public')
     await dlg.getByLabel('发布方式').selectOption('publish')
-    await dlg.getByRole('button', { name: '立即发布公告' }).click()
-    await expect(page.locator('p[role="status"]')).toContainText('公告已发布生效')
+    await dlg.getByRole('button', { name: '立即发布' }).click()
+    await expect(page.locator('p[role="status"]')).toContainText('公告已发布。')
 
     // Authenticated-only pinned announcement.
     await page.getByRole('button', { name: '新建公告' }).click()
     await dlg.getByLabel('公告标题', { exact: true }).fill('已登录用户置顶通知')
-    await dlg.getByLabel('公告正文（纯文本安全渲染）', { exact: true }).fill('仅已登录用户可见，未登录访客不可见。')
+    await dlg.getByLabel('公告正文', { exact: true }).fill('仅已登录用户可见，未登录访客不可见。')
     await dlg.getByLabel('受众范围').selectOption('authenticated')
     await dlg.getByLabel('发布方式').selectOption('publish')
     await dlg.locator('input[type="checkbox"]').check()
-    await dlg.getByRole('button', { name: '立即发布公告' }).click()
-    await expect(page.locator('p[role="status"]')).toContainText('公告已发布生效')
+    await dlg.getByRole('button', { name: '立即发布' }).click()
+    await expect(page.locator('p[role="status"]')).toContainText('公告已发布。')
 
     // Scheduled future public announcement via API (deterministic ISO timestamps).
     const schedRes = await page.evaluate(async () => {
@@ -377,8 +383,8 @@ test('announcements & admin overview · audience isolation, pinned ordering, wit
     // 2. Verify Admin Overview shows real aggregated metrics in both light & dark themes.
     await page.getByRole('link', { name: '运营总览', exact: true }).click()
     await expect(page.getByRole('heading', { name: '管理概览' })).toBeVisible()
-    await expect(page.getByText('当前有效公告')).toBeVisible()
-    await expect(page.getByText('其中公开受众（含访客）')).toBeVisible()
+    await expect(page.getByText('生效公告')).toBeVisible()
+    await expect(page.getByText('公开公告')).toBeVisible()
     await checkLayout(page)
 
     await page.getByLabel('深色', { exact: true }).check()
@@ -404,8 +410,8 @@ test('announcements & admin overview · audience isolation, pinned ordering, wit
     // 5. Withdraw the public announcement and verify immediate offline removal for anonymous visitor.
     await page.getByRole('link', { name: '公告管理' }).click()
     const pubCard = page.locator('article, section').filter({ hasText: '公开维护通知' }).first()
-    await pubCard.getByRole('button', { name: '撤回下线' }).click()
-    await expect(page.locator('p[role="status"]')).toContainText('已立即撤回下线')
+    await pubCard.getByRole('button', { name: '撤回' }).click()
+    await expect(page.locator('p[role="status"]')).toContainText('公告已撤回。')
 
     await anonPage.reload()
     await expect(anonPage.getByRole('heading', { name: '登录' })).toBeVisible()

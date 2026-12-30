@@ -119,7 +119,7 @@ test('production · blocks demo payment channel and checks light and dark respon
     await page.getByRole('link', { name: '支付与退款' }).click()
     await expect(page.getByRole('heading', { name: '支付与退款查账' })).toBeVisible()
     await page.getByRole('radio', { name: '支付渠道' }).check()
-    await expect(page.getByText('正式环境：严禁注册或启用任何演示支付渠道')).toBeVisible()
+    await expect(page.getByText('正式环境禁止添加或启用演示支付渠道。')).toBeVisible()
     await checkLayout(page)
 
     // Reauthenticate via channel sheet and verify API rejects demo-checkout with 403 demo_payment_forbidden.
@@ -170,8 +170,9 @@ test('demo · channel setup, external top-up, checkout callbacks, duplicate susp
     await btn('验证身份').click()
     await expect(dlg.getByText('已验证身份')).toBeVisible()
     await btn('保存渠道').click()
-    await expect(page.getByText('支付渠道已登记并加密保存签名密钥')).toBeVisible()
+    await expect(page.getByText('支付渠道已添加，签名密钥已加密保存。')).toBeVisible()
     await expect(page.getByText('demo-merchant-1')).toBeVisible()
+    await expect(page.getByText('演示退款 · 立即成功')).toBeVisible()
     await checkLayout(page)
 
     // 2. User performs external channel top-up via Wallet -> DemoCheckout -> signed callback -> wallet credited.
@@ -199,7 +200,7 @@ test('demo · channel setup, external top-up, checkout callbacks, duplicate susp
     // 3. Finance/Owner inspects anomaly queue, refunds the duplicate suspense payment, and verifies reconciliation!
     await page.getByRole('link', { name: '支付与退款' }).click()
     await expect(page.getByText('同单第二笔真实来款')).toBeVisible()
-    await page.getByLabel('仅看异常款 / 待核对').check()
+    await page.getByLabel('仅看异常款').check()
     await btn('筛选').click()
     await expect(btn('原路退款')).toHaveCount(1)
     await btn('原路退款').click()

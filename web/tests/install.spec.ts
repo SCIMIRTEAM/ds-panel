@@ -464,7 +464,7 @@ async function securityJourney(admin: Page, visitor: Page, origin: string, owner
   await expect(visitor.getByText('使用恢复码', { exact: true })).toBeVisible()
   await layout(visitor)
   await admin.getByLabel('搜索账号').fill(email)
-  await manage('查询用户')
+  await manage('筛选')
   await admin.getByRole('article').filter({ hasText: email }).getByRole('button').click()
   await expect(admin.getByText('MFA 已绑定')).toBeVisible()
   await layout(admin)
@@ -649,7 +649,7 @@ async function settleWallet(admin: Page, user: Page, click: (name: string) => Pr
   await layout(admin)
   await admin.getByLabel('任务队列', { exact: true }).check()
   await expect(async () => {
-    await manage('刷新数据')
+    await manage('刷新')
     await expect(admin.getByText('已完成', { exact: true })).toHaveCount(6, { timeout: 1000 })
   }).toPass({ timeout: 12000 })
   await expect(admin.getByText('订单时间线 · 2 次尝试')).toBeVisible()
