@@ -7,7 +7,9 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"time"
 
+	"ds-panel/internal/domains"
 	"ds-panel/internal/identity"
 	"ds-panel/internal/install"
 )
@@ -18,12 +20,14 @@ const (
 )
 
 type Config struct {
-	WorkerContext context.Context
-	DemoTopUp     bool
-	Database      install.Database
-	External      install.ExternalTarget
-	Gate          *install.Gate
-	Access        Access
+	WorkerContext   context.Context
+	DemoTopUp       bool
+	Database        install.Database
+	External        install.ExternalTarget
+	Gate            *install.Gate
+	Access          Access
+	Domains         *domains.Manager
+	RenewalInterval time.Duration
 }
 
 func respond(w http.ResponseWriter, status int, value any) {
@@ -62,7 +66,7 @@ func (c Config) claim(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.SetCookie(w, &http.Cookie{
 			Name: cookieName, Value: id, Path: prefix, MaxAge: int(install.Lifetime.Seconds()),
-			HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
+			HttpOnly: true, Secure: c.Access.isSecureCookieRequest(r), SameSite: http.SameSiteLaxMode,
 		})
 		respond(w, 200, map[string]string{"phase": "checking", "csrf": csrf})
 	}
@@ -78,14 +82,14 @@ func (c Config) protected(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func (c Config) register(mux *http.ServeMux) {
+func (c Config) register(mux *http.ServeMux, onInstalled func(context.Context)) {
 	pre := auth{key: []byte(identity.Token())}
 	mux.HandleFunc("GET "+prefix+"status", func(w http.ResponseWriter, r *http.Request) {
 		phase, csrf := c.Gate.Status(session(r))
 		response := map[string]string{"phase": phase}
 		if phase == install.Ready {
 			anonymous := identity.Token()
-			http.SetCookie(w, &http.Cookie{Name: cookieName, Value: anonymous, Path: prefix, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: 900})
+			http.SetCookie(w, &http.Cookie{Name: cookieName, Value: anonymous, Path: prefix, HttpOnly: true, Secure: c.Access.isSecureCookieRequest(r), SameSite: http.SameSiteLaxMode, MaxAge: 900})
 			response["claimCsrf"] = pre.csrf(anonymous)
 		}
 		if csrf != "" {
@@ -164,7 +168,10 @@ func (c Config) register(mux *http.ServeMux) {
 			installFailure(w, err)
 			return
 		}
-		http.SetCookie(w, &http.Cookie{Name: cookieName, Path: prefix, MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+		if onInstalled != nil {
+			onInstalled(r.Context())
+		}
+		http.SetCookie(w, &http.Cookie{Name: cookieName, Path: prefix, MaxAge: -1, HttpOnly: true, Secure: c.Access.isSecureCookieRequest(r), SameSite: http.SameSiteLaxMode})
 		respond(w, 201, map[string]string{"redirect": "/login"})
 	}))
 }

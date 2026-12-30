@@ -42,6 +42,10 @@ bash scripts/install.sh
 | --- | --- | --- |
 | `--app-port PORT` | `8080` | 应用端口 |
 | `--pg-port PORT` | `55432` | PostgreSQL 在主机上的端口 |
+| `--tls-mode MODE` | `off` | `off`（反向代理/仅 HTTP）或 `auto`（自动 HTTPS） |
+| `--acme-email EMAIL` | 无 | ACME 账号邮箱，也可用环境变量 `DS_ACME_EMAIL` |
+| `--http-listen ADDR` | `:80` | 自动 HTTPS 的 HTTP 监听地址（`DS_HTTP_LISTEN`） |
+| `--https-listen ADDR` | `:443` | 自动 HTTPS 的 HTTPS 监听地址（`DS_HTTPS_LISTEN`） |
 | `--deploy-dir DIR` | 本地 `deploy/` | 使用已有的部署目录 |
 | `--work-dir DIR` | `./ds-panel` | 下载源码的存放目录 |
 | `--skip-build` | 关闭 | 复用已有的 `ds-panel:local` 镜像；不存在则失败 |
@@ -114,6 +118,9 @@ Start-ScheduledTask -TaskName 'DS-Panel'
 | `-ServiceAccount` | `NT AUTHORITY\LocalService` | 也可设为 `NT AUTHORITY\NetworkService` 或 `NT AUTHORITY\LocalSystem` |
 | `-Listen` | `127.0.0.1:8080` | 监听地址 |
 | `-Origin`、`-TrustedProxy` | | 规范访问地址和可信反向代理 |
+| `-TlsMode` | `off` | `off` 或 `auto`（自动 HTTPS） |
+| `-AcmeEmail` | 无 | ACME 账号邮箱 |
+| `-HttpListen`、`-HttpsListen` | `:80`、`:443` | 自动 HTTPS 的 HTTP 与 HTTPS 监听地址 |
 | `-SkipService` | 关闭 | 只安装文件，不注册服务 |
 | `-Start` | 关闭 | 安装后启动 |
 
@@ -193,3 +200,33 @@ export DS_TRUSTED_PROXY=127.0.0.1
 ```
 
 `DS_TRUSTED_PROXY` 接受 IP 或范围较小的 CIDR。代理必须将 `Host` 设为公网主机名，将 `X-Forwarded-Proto` 设为 `https`，并保留浏览器发送的 `Origin` 请求头。不要让互联网直接访问应用和数据库端口。不要记录请求体、Cookie 或令牌。
+
+## 绑定域名与 HTTPS
+
+DS-Panel 支持两种 HTTPS 运行方式，安装时可用 `scripts/install.sh --tls-mode auto` 或 `scripts/install.ps1 -TlsMode auto` 开启，也可事后在配置中修改：
+
+- **自动 HTTPS 模式（`DS_TLS_MODE=auto`）**：应用直接监听 `DS_HTTP_LISTEN`（默认 `:80`）与 `DS_HTTPS_LISTEN`（默认 `:443`），内置 ACME 自动签发与续期，支持 HTTP-01 和 TLS-ALPN-01 挑战。域名需已解析到本机，且公网能访问对应端口；建议将 `DS_ORIGIN` 设为 `https://主域名`。Compose 使用主机网络，监听地址会直接绑定在宿主机上。
+- **反向代理 / 仅 HTTP 模式（默认 `DS_TLS_MODE=off`）**：应用只监听 `DS_LISTEN`（默认 `127.0.0.1:8080`）。由 Nginx、Caddy 等反向代理终止 TLS 时按上文设置 `DS_ORIGIN` 和 `DS_TRUSTED_PROXY`；仅内网使用时可直接通过 HTTP 访问。
+
+常用配置项（Compose 写在 `deploy/.env`，原生部署设为服务环境变量）：
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `DS_TLS_MODE` | `off` | `off`：反向代理 / 仅 HTTP；`auto`：内置 ACME 自动 HTTPS |
+| `DS_HTTP_LISTEN` | `:80` | auto 模式 HTTP 监听地址，用于 HTTP-01 验证与跳转 HTTPS |
+| `DS_HTTPS_LISTEN` | `:443` | auto 模式 HTTPS 监听地址，用于 TLS-ALPN-01 与 HTTPS 服务 |
+| `DS_ACME_EMAIL` | 无 | ACME 账号联系邮箱，自动签发前建议设置 |
+| `DS_ACME_STAGING` | `false` | 设为 `true` 使用 ACME 测试环境（证书不受浏览器信任，用于调试避免触发速率限制） |
+| `DS_PUBLIC_IP` | 无 | 服务器公网 IP，用于域名解析核对提示；不设置时由解析检查目标推断 |
+
+**后台「域名与证书」操作**：进入管理后台的「域名与证书」页面，按顺序操作：
+
+1. **添加域名**：填写要绑定的域名（可多个）。
+2. **解析检查**：确认域名 A / AAAA 记录已指向服务器公网 IP（或 `DS_PUBLIC_IP`）。
+3. **签发或上传证书**：解析生效且端口可达时使用 ACME 自动签发；也可上传自有证书与私钥（PEM 格式）。
+4. **站点策略**：指定**主域名**，按需开启**强制 HTTPS** 跳转和 **HSTS**。
+
+**端口权限提示**：
+
+- **Linux**：1024 以下端口（含 80/443）需要特权。Docker Compose 默认 `cap_drop: [ALL]` 且容器以非 root（uid 999）运行；在 auto 模式绑定 80/443 时，需在 `app` 服务中补充 `cap_add: [NET_BIND_SERVICE]`（并确保该能力对非 root 进程生效），或将监听改为 `:8080` / `:8443` 等高端口再配合反向代理/端口转发。原生进程可用 `setcap 'cap_net_bind_service=+ep' ./bin/ds-panel` 授予能力。
+- **Windows**：绑定 80/443 端口需要管理员（Administrator）权限（并检查 Windows 端口排除范围或 IIS 等占用）。服务以 `LocalService` 运行且权限不足时，请改用非特权端口（如 `:8080` / `:8443`）并置于反向代理之后。

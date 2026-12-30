@@ -11,7 +11,7 @@ func TestEnvelope(t *testing.T) {
 	root := make([]byte, 32)
 	rand.Read(root)
 	c := runtimeConfig{Marker: Marker{SiteID: newUUID(), InstallID: newUUID(), DBIdentity: digest([]byte(rand.Text()))}, ClaimID: newUUID(),
-		Settings: Settings{"测试", "http://127.0.0.1", "UTC", "CNY", "production"}, Connection: connection{Password: token()}}
+		Settings: Settings{Name: "测试", Origin: "http://127.0.0.1", Timezone: "UTC", Currency: "CNY", Mode: "production"}, Connection: connection{Password: token()}}
 	b, err := seal(root, c)
 	if err != nil || bytes.Contains(b, []byte(c.Connection.Password)) {
 		t.Fatal("plaintext in envelope")

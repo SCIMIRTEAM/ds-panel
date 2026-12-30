@@ -4,14 +4,18 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"ds-panel/internal/backup"
 	"ds-panel/internal/content"
+	"ds-panel/internal/domains"
 	"ds-panel/internal/extensions"
 	"ds-panel/internal/identity"
 	"ds-panel/internal/install"
@@ -23,16 +27,42 @@ import (
 
 func New(c Config) http.Handler {
 	mux := http.NewServeMux()
-	c.register(mux)
+	domainMgr := c.Domains
+	if domainMgr == nil {
+		domainMgr = domains.NewManager(domains.Config{TLSMode: "off"})
+	}
 	sandbox := extensions.NewSandbox(extensions.DefaultSandboxLimits())
-	accounts := auth{productionMarket: marketProxy("production"), demoMarket: marketProxy("demo"), demoTopUp: c.DemoTopUp, key: []byte(identity.Token()), sandbox: sandbox}
+	accounts := auth{
+		productionMarket: marketProxy("production"),
+		demoMarket:       marketProxy("demo"),
+		demoTopUp:        c.DemoTopUp,
+		key:              []byte(identity.Token()),
+		sandbox:          sandbox,
+		domainMgr:        domainMgr,
+	}
 	deployment := &install.Deployment{Store: c.Gate.Store, Origin: c.Access.origin}
-	if _, err := deployment.Current(context.Background()); err != nil {
+	refreshDomains := func(ctx context.Context) {
+		if run, err := deployment.Current(ctx); err == nil && run != nil {
+			if err := domainMgr.Refresh(ctx, run.DB, run.Vault); err != nil {
+				log.Printf("DS-D101: domain snapshot refresh failed: %v", err)
+			}
+		}
+	}
+	c.register(mux, refreshDomains)
+	if run, err := deployment.Current(context.Background()); err != nil {
 		log.Print(err)
+	} else if run != nil {
+		if err := domainMgr.Refresh(context.Background(), run.DB, run.Vault); err != nil {
+			log.Printf("DS-D101: domain snapshot refresh failed: %v", err)
+		}
 	}
 	mon := monitor.New(monitor.Config{DataDir: c.Gate.Store.Data, Deployment: deployment})
 	if c.WorkerContext != nil {
-		go consume(c.WorkerContext, deployment, sandbox)
+		renewalInterval := c.RenewalInterval
+		if renewalInterval <= 0 {
+			renewalInterval = 6 * time.Hour
+		}
+		go consume(c.WorkerContext, deployment, sandbox, domainMgr, renewalInterval)
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -65,6 +95,17 @@ func New(c Config) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+
+		// Handle ACME HTTP-01 challenges BEFORE "/." rejection and Access checks.
+		if domains.IsACMEChallengePath(r.URL.Path) {
+			if r.URL.RawPath != "" || r.URL.RawQuery != "" || strings.Contains(r.URL.Path, "//") || strings.Contains(r.URL.Path, "..") {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			domainMgr.HTTPChallengeHandler(w, r)
+			return
+		}
+
 		// Reject unexpected parameters before ServeMux could canonicalize and redirect them.
 		filterable := r.Method == "GET" && (r.URL.Path == "/api/v1/orders" || r.URL.Path == "/api/v1/orders/payments" || r.URL.Path == "/api/v1/payments/checkout" || r.URL.Path == "/api/v1/services" || r.URL.Path == "/api/v1/tickets" || r.URL.Path == "/api/v1/announcements" || strings.HasPrefix(r.URL.Path, "/api/v1/admin/") || strings.HasPrefix(r.URL.Path, "/api/v1/me"))
 		if r.URL.RawPath != "" || (r.URL.RawQuery != "" && !filterable) || strings.Contains(r.URL.Path, "//") || strings.Contains(r.URL.Path, "/.") {
@@ -79,6 +120,40 @@ func New(c Config) http.Handler {
 			mon.Metrics(w, r)
 			return
 		}
+
+		snap := domainMgr.Snapshot()
+		isHTTPS := c.Access.isHTTPSRequest(r)
+		if isHTTPS && snap.Settings.HSTSEnabled {
+			w.Header().Set("Strict-Transport-Security", "max-age="+strconv.Itoa(snap.Settings.HSTSMaxAge))
+		}
+
+		if r.URL.Path != "/healthz" {
+			if reqHost, reqPort, ok := parseHostHeader(r.Host); ok && portAllowed(reqPort, isHTTPS, domainMgr) {
+				if dom, bound := snap.Domains[reqHost]; bound {
+					// HTTP -> HTTPS redirect in auto-TLS mode when ForceHTTPS is enabled.
+					if !isHTTPS && domainMgr.TLSMode() == "auto" && snap.Settings.ForceHTTPS {
+						target := httpsRedirectURL(dom.Host, domainMgr.HTTPSListen(), r.URL.RequestURI())
+						code := http.StatusMovedPermanently
+						if r.Method != http.MethodGet && r.Method != http.MethodHead {
+							code = http.StatusPermanentRedirect
+						}
+						http.Redirect(w, r, target, code)
+						return
+					}
+					// Non-primary -> primary 301 redirect over HTTPS when RedirectToPrimary is enabled.
+					if isHTTPS && snap.Settings.RedirectToPrimary && snap.PrimaryHost != "" && dom.Host != snap.PrimaryHost {
+						httpsAddr := ""
+						if domainMgr.TLSMode() == "auto" {
+							httpsAddr = domainMgr.HTTPSListen()
+						}
+						target := httpsRedirectURL(snap.PrimaryHost, httpsAddr, r.URL.RequestURI())
+						http.Redirect(w, r, target, http.StatusMovedPermanently)
+						return
+					}
+				}
+			}
+		}
+
 		_, isCallback := isPaymentCallbackPath(r.URL.Path)
 		if r.Method == http.MethodPost && isCallback && backup.Paused(c.Gate.Store.Data) {
 			reject(w, http.StatusServiceUnavailable, "restore_paused")
@@ -86,11 +161,11 @@ func New(c Config) http.Handler {
 		}
 		if r.URL.Path != "/healthz" {
 			if r.Method == "POST" && isCallback {
-				if !c.Access.allowedMachine(r) {
+				if !c.Access.allowedMachineWithDomains(r, domainMgr) {
 					reject(w, 403, "untrusted_origin")
 					return
 				}
-			} else if !c.Access.allowed(r) {
+			} else if !c.Access.allowedWithDomains(r, domainMgr, c.Gate.Store.Installed()) {
 				reject(w, 403, "untrusted_origin")
 				return
 			}
@@ -127,15 +202,28 @@ func New(c Config) http.Handler {
 	}))
 }
 
+func httpsRedirectURL(host, httpsListen, requestURI string) string {
+	targetHost := host
+	if port := listenPort(httpsListen); port != "" && port != "443" {
+		targetHost = net.JoinHostPort(host, port)
+	}
+	if requestURI == "" {
+		requestURI = "/"
+	}
+	return "https://" + targetHost + requestURI
+}
+
 // Recheck installation markers on each batch, including after an in-process
 // installation. A site in maintenance or restore-paused isolation cannot run
 // background effects.
-func consume(ctx context.Context, d *install.Deployment, sandbox *extensions.Sandbox) {
+func consume(ctx context.Context, d *install.Deployment, sandbox *extensions.Sandbox, domainMgr *domains.Manager, renewalInterval time.Duration) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	defer sandbox.Close(context.Background())
 	var svcWorker *services.Worker
 	var boundDB any
+	var lastDomainRefresh time.Time
+	var lastRenewCheck time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -158,6 +246,10 @@ func consume(ctx context.Context, d *install.Deployment, sandbox *extensions.San
 						Registry:    upstreamRegistry(run),
 						Environment: run.Settings.Mode,
 					}
+					if domainMgr != nil {
+						_ = domainMgr.Refresh(batch, run.DB, run.Vault)
+						lastDomainRefresh = time.Now()
+					}
 				}
 				if err = svcWorker.Drain(batch); err != nil && ctx.Err() == nil {
 					log.Print("DS-J102: upstream worker interrupted")
@@ -171,6 +263,35 @@ func consume(ctx context.Context, d *install.Deployment, sandbox *extensions.San
 				}
 				if _, _, err = (content.Store{DB: run.DB}).SyncSchedule(batch, time.Now().UTC()); err != nil && ctx.Err() == nil {
 					log.Print("DS-J104: announcement schedule sync interrupted")
+				}
+				if domainMgr != nil {
+					now := time.Now()
+					if now.Sub(lastDomainRefresh) >= 30*time.Second {
+						_ = domainMgr.Refresh(batch, run.DB, run.Vault)
+						lastDomainRefresh = now
+					}
+					if lastRenewCheck.IsZero() || now.Sub(lastRenewCheck) >= renewalInterval {
+						lastRenewCheck = now
+						renewCtx, renewCancel := context.WithTimeout(ctx, 2*time.Minute)
+						events, rerr := domainMgr.RenewDue(renewCtx, run.DB, run.Vault)
+						if rerr != nil && ctx.Err() == nil {
+							log.Print("DS-J105: certificate renewal check interrupted")
+						}
+						for _, ev := range events {
+							outcome := "success"
+							meta := map[string]any{"host": ev.Host, "auto": true}
+							if !ev.Success {
+								outcome = "failure"
+								if ev.Error != "" {
+									meta["error"] = ev.Error
+								}
+							}
+							metaJSON, _ := json.Marshal(meta)
+							_, _ = run.DB.ExecContext(renewCtx, `INSERT INTO audit_logs(action,target,outcome,request_id,metadata)
+ VALUES('domain.cert_renew',$1,$2,gen_random_uuid(),$3::jsonb)`, ev.DomainID, outcome, string(metaJSON))
+						}
+						renewCancel()
+					}
 				}
 			}
 			cancel()

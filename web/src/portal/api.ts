@@ -113,6 +113,15 @@ const messages: Record<string, string> = {
   attachment_limit_exceeded: '附件数量已达单条消息（5 个）或单工单（20 个）上限。',
   invalid_announcement: '请核对公告标题、正文、受众以及发布/到期时间（到期时间须晚于发布时间）。',
   announcement_conflict: '公告状态或版本已变更，请刷新后核对。',
+  invalid_domain: '请输入有效的域名，支持中文域名，请勿包含协议、端口或路径。',
+  domain_exists: '该域名已绑定，请勿重复添加。',
+  domain_not_found: '域名不存在或已被删除，请刷新后核对。',
+  dns_not_ready: '域名解析尚未生效，请先检查 DNS 解析并确认已指向服务器公网 IP。',
+  invalid_acme_email: '请填写有效的 ACME 联系邮箱。',
+  invalid_cert: '证书或私钥 PEM 格式无效、彼此不匹配或证书链不完整，请核对后重试。',
+  cert_issue_failed: '自动证书申请失败，请确认 DNS 解析已生效且 80 端口可从公网访问。',
+  primary_required: '请先设置至少一个主域名后再开启此跳转选项。',
+  bad_hsts_max_age: 'HSTS max-age 须为非负整数秒数。',
 }
 export class ApiError extends Error {
   data: Record<string, unknown>
@@ -128,12 +137,19 @@ export function message(err: unknown) {
 export function date(value: string) {
   return new Date(value).toLocaleString('zh-CN', { hour12: false })
 }
-export async function api<T = void>(path: string, body?: object, key?: string): Promise<T> {
+export async function api<T = void>(path: string, body?: object, key?: string, method?: string): Promise<T> {
+  const verb = method ?? (body ? 'POST' : 'GET')
+  const headers: Record<string, string> = {}
+  if (body) headers['Content-Type'] = 'application/json'
+  if (verb !== 'GET' || body || key) {
+    headers['X-CSRF-Token'] = session.value?.csrf ?? ''
+    if (key) headers['Idempotency-Key'] = key
+  }
   const response = await fetch('/api/v1/' + path, {
-    method: body ? 'POST' : 'GET',
+    method: verb,
     cache: 'no-store', mode: 'same-origin', redirect: 'error',
-    headers: body ? { ...(key ? { 'Idempotency-Key': key } : {}), 'Content-Type': 'application/json', 'X-CSRF-Token': session.value?.csrf ?? '' } : {},
-    body: body && JSON.stringify(body),
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
   })
   if (response.status === 204) return undefined as T
   const value = await response.json()

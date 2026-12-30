@@ -23,6 +23,10 @@ PG_PORT=""
 DEPLOY_DIR=""
 WORK_DIR=""
 SKIP_BUILD="false"
+TLS_MODE="${DS_TLS_MODE:-}"
+ACME_EMAIL="${DS_ACME_EMAIL:-}"
+HTTP_LISTEN="${DS_HTTP_LISTEN:-}"
+HTTPS_LISTEN="${DS_HTTPS_LISTEN:-}"
 
 # ---------------------------------------------------------------- 输出工具
 
@@ -45,22 +49,28 @@ usage() {
 脚本不会安装系统软件，也不会打印任何密钥或安装码。
 
 选项：
-  --app-port PORT     应用监听端口（默认 8080，仅绑定 127.0.0.1）
-  --pg-port PORT      PostgreSQL 主机端口（默认 55432，仅绑定 127.0.0.1）
-  --deploy-dir DIR    直接指定已存在的 deploy/ 目录
-  --work-dir DIR      需要下载发行包时的工作目录（默认 ./ds-panel）
-  --skip-build        复用已存在的 ds-panel:local 镜像，不重新构建
-  -h, --help          显示本帮助并退出
+  --app-port PORT      应用监听端口（默认 8080，仅绑定 127.0.0.1）
+  --pg-port PORT       PostgreSQL 主机端口（默认 55432，仅绑定 127.0.0.1）
+  --tls-mode MODE      TLS 模式：off（默认，反向代理/仅 HTTP）或 auto（自动 HTTPS）
+  --acme-email EMAIL   ACME 账号邮箱（自动 HTTPS 模式建议填写）
+  --http-listen ADDR   自动 HTTPS 的 HTTP 监听地址（默认 :80，用于 HTTP-01 与挑战跳转）
+  --https-listen ADDR  自动 HTTPS 的 HTTPS 监听地址（默认 :443）
+  --deploy-dir DIR     直接指定已存在的 deploy/ 目录
+  --work-dir DIR       需要下载发行包时的工作目录（默认 ./ds-panel）
+  --skip-build         复用已存在的 ds-panel:local 镜像，不重新构建
+  -h, --help           显示本帮助并退出
 
 环境变量：
   DS_PANEL_REPO            需要下载源码时使用的仓库地址（占位，由部署者提供）
   DS_PANEL_REF             对应的分支或标签（占位，默认 main）
   DS_PANEL_ARCHIVE_URL     或者直接给出发行包 tar.gz 地址（占位）
   DS_PANEL_ARCHIVE_SHA256  发行包 tar.gz 的 SHA-256（给出地址时建议同时提供）
+  DS_TLS_MODE / DS_ACME_EMAIL / DS_HTTP_LISTEN / DS_HTTPS_LISTEN  同名命令行参数的等价环境变量
 
 示例：
   scripts/install.sh
   scripts/install.sh --app-port 9090 --pg-port 55433
+  scripts/install.sh --tls-mode auto --acme-email admin@example.com
   DS_PANEL_REPO=<仓库地址> DS_PANEL_REF=<标签> scripts/install.sh
 
 安装完成后请打开 http://127.0.0.1:8080/install 并在 15 分钟内提交安装码。
@@ -90,6 +100,26 @@ parse_args() {
       --pg-port)
         [ "$#" -ge 2 ] || die "--pg-port 需要一个端口值"
         PG_PORT="$2"
+        shift 2
+        ;;
+      --tls-mode)
+        [ "$#" -ge 2 ] || die "--tls-mode 需要 off 或 auto"
+        TLS_MODE="$2"
+        shift 2
+        ;;
+      --acme-email)
+        [ "$#" -ge 2 ] || die "--acme-email 需要一个邮箱地址"
+        ACME_EMAIL="$2"
+        shift 2
+        ;;
+      --http-listen)
+        [ "$#" -ge 2 ] || die "--http-listen 需要一个监听地址"
+        HTTP_LISTEN="$2"
+        shift 2
+        ;;
+      --https-listen)
+        [ "$#" -ge 2 ] || die "--https-listen 需要一个监听地址"
+        HTTPS_LISTEN="$2"
         shift 2
         ;;
       --deploy-dir)
@@ -122,6 +152,9 @@ parse_args() {
   fi
   if [ -n "$PG_PORT" ] && ! valid_port "$PG_PORT"; then
     die "--pg-port 必须是 1-65535 之间的数字，收到：$PG_PORT"
+  fi
+  if [ -n "$TLS_MODE" ] && [ "$TLS_MODE" != "off" ] && [ "$TLS_MODE" != "auto" ]; then
+    die "--tls-mode 只能是 off 或 auto，收到：$TLS_MODE"
   fi
 }
 
@@ -220,26 +253,68 @@ resolve_ports() {
   # 显式导出，保证端口检查与实际启动使用同一组值（shell 环境优先于 .env）。
   export DS_LISTEN="127.0.0.1:${APP_PORT}"
   export DS_PG_PORT="$PG_PORT"
+
+  if [ -z "$TLS_MODE" ]; then
+    TLS_MODE="$(read_env_value "$env_file" "DS_TLS_MODE")"
+  fi
+  TLS_MODE="${TLS_MODE:-off}"
+  if [ "$TLS_MODE" != "off" ] && [ "$TLS_MODE" != "auto" ]; then
+    die "DS_TLS_MODE 只能是 off 或 auto，收到：$TLS_MODE"
+  fi
+  if [ -z "$HTTP_LISTEN" ]; then
+    HTTP_LISTEN="$(read_env_value "$env_file" "DS_HTTP_LISTEN")"
+  fi
+  HTTP_LISTEN="${HTTP_LISTEN:-:80}"
+  if [ -z "$HTTPS_LISTEN" ]; then
+    HTTPS_LISTEN="$(read_env_value "$env_file" "DS_HTTPS_LISTEN")"
+  fi
+  HTTPS_LISTEN="${HTTPS_LISTEN:-:443}"
+
+  local http_port https_port
+  http_port="${HTTP_LISTEN##*:}"
+  https_port="${HTTPS_LISTEN##*:}"
+  if [ "$TLS_MODE" = "auto" ]; then
+    valid_port "$http_port" || die "--http-listen 端口无效：$HTTP_LISTEN"
+    valid_port "$https_port" || die "--https-listen 端口无效：$HTTPS_LISTEN"
+  fi
+  export DS_TLS_MODE="$TLS_MODE"
+  export DS_HTTP_LISTEN="$HTTP_LISTEN"
+  export DS_HTTPS_LISTEN="$HTTPS_LISTEN"
+  if [ -n "$ACME_EMAIL" ]; then
+    export DS_ACME_EMAIL="$ACME_EMAIL"
+  fi
 }
 
 check_ports() {
   local busy=""
-  if port_in_use "$APP_PORT"; then
-    busy="应用端口 ${APP_PORT}"
+  local http_port="${DS_HTTP_LISTEN##*:}" https_port="${DS_HTTPS_LISTEN##*:}"
+  if [ "$DS_TLS_MODE" = "auto" ]; then
+    if port_in_use "$http_port"; then busy="HTTP 端口 ${http_port}"; fi
+    if [ "$https_port" != "$http_port" ] && port_in_use "$https_port"; then busy="${busy:+$busy、}HTTPS 端口 ${https_port}"; fi
   fi
-  if port_in_use "$PG_PORT"; then
-    if [ -n "$busy" ]; then
-      busy="${busy}、数据库端口 ${PG_PORT}"
-    else
-      busy="数据库端口 ${PG_PORT}"
+  if [ "$APP_PORT" != "$http_port" ] || [ "$DS_TLS_MODE" != "auto" ]; then
+    if port_in_use "$APP_PORT"; then
+      busy="${busy:+$busy、}应用端口 ${APP_PORT}"
+    fi
+  fi
+  if [ "$PG_PORT" != "$APP_PORT" ]; then
+    if port_in_use "$PG_PORT"; then
+      busy="${busy:+$busy、}数据库端口 ${PG_PORT}"
     fi
   fi
   if [ -n "$busy" ]; then
     die "端口被占用：${busy}" \
-      "请停止占用进程，或使用 --app-port / --pg-port 改用其它端口后重试。" \
+      "请停止占用进程，或使用 --app-port / --pg-port / --http-listen / --https-listen 改用其它端口后重试。" \
       "已有 DS-Panel 安装请改用 docker compose up -d db app，不要重新初始化。"
   fi
-  log "端口检查通过：应用 ${APP_PORT}、数据库 ${PG_PORT}（均仅绑定 127.0.0.1）。"
+  if [ "$DS_TLS_MODE" = "auto" ]; then
+    log "端口检查通过：HTTP ${DS_HTTP_LISTEN}、HTTPS ${DS_HTTPS_LISTEN}、数据库 127.0.0.1:${PG_PORT}。"
+    if [ "$http_port" -lt 1024 ] || [ "$https_port" -lt 1024 ]; then
+      warn "绑定 1024 以下端口需要容器具备 CAP_NET_BIND_SERVICE，详见 deploy/README.md「绑定域名与 HTTPS」。"
+    fi
+  else
+    log "端口检查通过：应用 ${APP_PORT}、数据库 ${PG_PORT}（均仅绑定 127.0.0.1）。"
+  fi
 }
 
 # ---------------------------------------------------------------- deploy 目录

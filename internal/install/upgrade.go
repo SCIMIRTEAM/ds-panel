@@ -184,7 +184,23 @@ func applyThemesMarket(ctx context.Context, tx *sql.Tx, user string) error {
 	return err
 }
 
-const latestSchema = 10
+func applyDomains(ctx context.Context, tx *sql.Tx, user string) error {
+	role := pq.QuoteIdentifier(user)
+	for _, stmt := range []string{
+		migrations.Domains,
+		"REVOKE ALL ON site_domains,site_domain_settings,domain_certificates,acme_accounts FROM PUBLIC, " + role,
+		"GRANT SELECT,INSERT,UPDATE,DELETE ON site_domains,domain_certificates,acme_accounts TO " + role,
+		"GRANT SELECT,UPDATE ON site_domain_settings TO " + role,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version,checksum) VALUES(11,$1)", digest([]byte(migrations.Domains)))
+	return err
+}
+
+const latestSchema = 11
 
 func schemaVersion(ctx context.Context, q queryer) int {
 	var count int
@@ -193,7 +209,7 @@ func schemaVersion(ctx context.Context, q queryer) int {
 	if err != nil || count > latestSchema || len(checksums) != count {
 		return 0
 	}
-	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream, migrations.Plugins, migrations.Payments, migrations.GenericRest, migrations.SupportContent, migrations.ThemesMarket}
+	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream, migrations.Plugins, migrations.Payments, migrations.GenericRest, migrations.SupportContent, migrations.ThemesMarket, migrations.Domains}
 	for i, sum := range checksums {
 		if sum != digest([]byte(sources[i])) {
 			return 0
@@ -301,7 +317,12 @@ func (s Store) Upgrade(ctx context.Context, user, file string) error {
 			if applyThemesMarket(ctx, tx, c.Connection.User) != nil {
 				return ErrUpgrade
 			}
-			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','010','success',gen_random_uuid())`); err != nil {
+			fallthrough
+		case 10:
+			if applyDomains(ctx, tx, c.Connection.User) != nil {
+				return ErrUpgrade
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','011','success',gen_random_uuid())`); err != nil {
 				return ErrUpgrade
 			}
 		default:

@@ -45,6 +45,7 @@ export type Settings = {
   origin: string
   timezone: string
   currency: string
+  domain?: string
 }
 export type Review = { requestId: string; settings: Settings }
 export function post<T>(endpoint: 'database' | 'site' | 'submit', csrf: string, data: object) {

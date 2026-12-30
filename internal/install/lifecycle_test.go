@@ -38,7 +38,7 @@ func reviewClaim(t *testing.T, f *Flow, code string, target target) (string, str
 		t.Fatal(err)
 	}
 	password := rand.Text() + "!8xZ"
-	review, err := f.Prepare(t.Context(), session, csrf, ref, SiteInput{Settings{"Test", f.Origin, "UTC", "USD", "demo"}, "Admin@example.invalid", password, password})
+	review, err := f.Prepare(t.Context(), session, csrf, ref, SiteInput{Settings: Settings{Name: "Test", Origin: f.Origin, Timezone: "UTC", Currency: "USD", Mode: "demo"}, Email: "Admin@example.invalid", Password: password, Confirm: password})
 	if err != nil {
 		t.Fatal(err)
 	}

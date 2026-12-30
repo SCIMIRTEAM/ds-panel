@@ -33,6 +33,11 @@ param(
     [string]$Listen = '127.0.0.1:8080',
     [string]$Origin = '',
     [string]$TrustedProxy = '',
+    [ValidateSet('off', 'auto')]
+    [string]$TlsMode = 'off',
+    [string]$AcmeEmail = '',
+    [string]$HttpListen = ':80',
+    [string]$HttpsListen = ':443',
     [switch]$SkipService,
     [switch]$Start
 )
@@ -259,6 +264,11 @@ if (-not $installed) {
 $serveArgs = 'serve --data "' + $dataFull + '" --key-file "' + $keyFull + '" --listen ' + $Listen
 if ($Origin -ne '') { $serveArgs = $serveArgs + ' --origin ' + $Origin }
 if ($TrustedProxy -ne '') { $serveArgs = $serveArgs + ' --trusted-proxy ' + $TrustedProxy }
+if ($TlsMode -ne 'off') { $serveArgs = $serveArgs + ' --tls-mode ' + $TlsMode }
+if ($AcmeEmail -ne '') { $serveArgs = $serveArgs + ' --acme-email ' + $AcmeEmail }
+if ($TlsMode -eq 'auto') {
+    $serveArgs = $serveArgs + ' --http-listen ' + $HttpListen + ' --https-listen ' + $HttpsListen
+}
 
 if ($SkipService) {
     Write-Step '已指定 -SkipService，跳过服务注册。'
@@ -313,6 +323,13 @@ Write-Note '   DS_DB_RUNTIME_PASSWORD_FILE    运行账号口令文件路径（�
 Write-Note '   DS_DB_TLS_NAME / DS_DB_CA_FILE 证书名称与可选 PEM CA（非回环目标使用 verify-full）'
 Write-Note '   DS_EXTERNAL_DB_ADDR / DS_EXTERNAL_DB_NAME / DS_EXTERNAL_DB_HOST  外部库模式'
 Write-Note '   DS_LISTEN / DS_ORIGIN / DS_TRUSTED_PROXY  等价于 --listen / --origin / --trusted-proxy'
+if ($TlsMode -eq 'auto') {
+    Write-Host ''
+    Write-Step '已启用自动 HTTPS（DS_TLS_MODE=auto）。'
+    Write-Note ('   HTTP / HTTPS 监听：' + $HttpListen + ' / ' + $HttpsListen)
+    Write-Note '   端口权限提示：在 Windows 上绑定 80/443 端口需要管理员（Administrator）权限（注意服务账户令牌权限与端口排除范围）；'
+    Write-Note '   若无管理员权限或端口已被占用，请改用非特权端口（如 :8080 / :8443）并放在反向代理之后。'
+}
 Write-Note '   机器级设置示例：'
 Write-Note '       [Environment]::SetEnvironmentVariable("DS_DB_ADDR", "127.0.0.1:5432", "Machine")'
 Write-Note '   口令文件由你自行创建并收紧 ACL；脚本不会写入任何口令。'

@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"ds-panel/internal/domains"
 	"ds-panel/internal/identity"
 )
 
@@ -19,6 +20,7 @@ type Settings struct {
 	Timezone string `json:"timezone"`
 	Currency string `json:"currency"`
 	Mode     string `json:"mode"`
+	Domain   string `json:"domain,omitempty"`
 }
 type SiteInput struct {
 	Settings
@@ -53,10 +55,23 @@ func (s Settings) validate(origin string) error {
 	if s.Mode != "demo" && s.Mode != "production" {
 		return ErrInput("bad_mode")
 	}
+	if s.Domain != "" {
+		if _, _, err := domains.NormalizeHost(s.Domain); err != nil {
+			return ErrInput("bad_domain")
+		}
+	}
 	return nil
 }
 func (s SiteInput) prepare(ctx context.Context, origin string) (Settings, owner, error) {
 	s.Name = strings.TrimSpace(s.Name)
+	s.Domain = strings.TrimSpace(s.Domain)
+	if s.Domain != "" {
+		_, display, err := domains.NormalizeHost(s.Domain)
+		if err != nil {
+			return Settings{}, owner{}, ErrInput("bad_domain")
+		}
+		s.Domain = display
+	}
 	if err := s.Settings.validate(origin); err != nil {
 		return Settings{}, owner{}, err
 	}

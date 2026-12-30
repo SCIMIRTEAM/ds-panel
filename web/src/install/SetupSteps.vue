@@ -20,7 +20,7 @@ const caName = ref('')
 watch(ca, () => { caName.value = '' })
 const site = reactive({
   mode: 'demo', name: '', origin: props.origin, timezone: 'Asia/Shanghai', currency: 'CNY',
-  email: '', password: '', confirm: '',
+  domain: '', email: '', password: '', confirm: '',
 })
 const review = ref<Review>()
 let databaseId = ''
@@ -30,17 +30,20 @@ const title = ref<HTMLElement>()
 const errorField = ref('')
 const fields: Record<string, string> = {
   bad_name: 'name', bad_email: 'email', bad_origin: 'origin', bad_timezone: 'timezone', bad_password: 'confirm',
+  bad_domain: 'domain',
 }
 const sources = [{ value: 'bundled', label: '随包数据库' }, { value: 'external', label: '外部数据库' }]
 const modes = [{ value: 'demo', label: '演示' }, { value: 'production', label: '正式' }]
 const tls = [{ value: 'verify-full', label: '验证证书与主机' }, { value: 'disable', label: '关闭（仅回环）' }]
-const summary = computed(() => {
+const summary = computed((): [string, string][] => {
   const s = review.value?.settings
   if (!s) return []
-  return [
+  const rows: [string, string][] = [
     ['环境', s.mode === 'demo' ? '演示' : '正式'], ['站点名称', s.name], ['规范站点地址', s.origin],
-    ['展示时区', s.timezone], ['结算币种', s.currency], ['数据库', kind.value === 'bundled' ? '随包数据库' : '外部数据库'],
   ]
+  if (s.domain) rows.push(['站点域名', s.domain])
+  rows.push(['展示时区', s.timezone], ['结算币种', s.currency], ['数据库', kind.value === 'bundled' ? '随包数据库' : '外部数据库'])
+  return rows
 })
 const errors: Record<string, string> = {
   bad_target: '请核对授权的主机、端口、库名或随包数据库配置。',
@@ -54,6 +57,7 @@ const errors: Record<string, string> = {
   runtime_privileges: '请撤销运行账号的建表、临时表、角色继承和管理权限。',
   environment: '环境检测出现阻断，请返回重新检测。',
   bad_origin: '请使用部署时设置的规范站点地址。',
+  bad_domain: '请输入有效的域名，支持中文域名，请勿包含协议、端口或路径。',
   bad_name: '站点名称需为 1 至 80 个可见字符。',
   bad_timezone: '请输入有效时区，如 UTC。',
   bad_currency: '请选择支持的结算币种。',
@@ -93,7 +97,9 @@ async function advance() {
       const result = await post<{ databaseId: string }>('database', props.csrf, data)
       databaseId = result.databaseId
     } else if (step.value === 4) {
-      review.value = await post<Review>('site', props.csrf, { databaseId, ...site })
+      const payload: Record<string, unknown> = { databaseId, ...site, domain: site.domain.trim() }
+      if (!payload.domain) delete payload.domain
+      review.value = await post<Review>('site', props.csrf, payload)
     } else {
       await post('submit', props.csrf, { requestId: review.value?.requestId })
       location.replace('/login')
@@ -159,6 +165,11 @@ async function advance() {
         <p class="warning">安装后无法切换环境，演示和正式站须使用独立数据库及根密钥。</p>
         <Field v-model="site.name" :error="errorField === 'name' ? error : undefined" label="站点名称" maxlength="80" required />
         <Field v-model="site.origin" :error="errorField === 'origin' ? error : undefined" label="规范站点地址" required />
+        <div class="stack domain-field">
+          <Field v-model="site.domain" :error="errorField === 'domain' ? error : undefined" label="站点域名（可选）"
+            placeholder="panel.example.com" icon="globe" autocomplete="off" spellcheck="false" autocapitalize="off" />
+          <p class="form-help">留空则跳过域名绑定，安装后可随时在「域名与证书」中绑定并申请自动证书。</p>
+        </div>
         <div class="form-grid">
           <Field v-model.trim="site.timezone" :error="errorField === 'timezone' ? error : undefined" label="展示时区" required />
           <label>结算币种
@@ -205,6 +216,7 @@ async function advance() {
 <style scoped>
 .field-label { font: var(--label) }
 .certificate { display: grid; gap: var(--field-gap) }
+.domain-field { gap: var(--field-gap) }
 .warning { color: var(--warning); font: var(--body-small) }
 [role=alert] { color: var(--danger) }
 a { color: var(--link) }

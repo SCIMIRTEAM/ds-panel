@@ -7,13 +7,21 @@ import (
 
 func TestSettings(t *testing.T) {
 	origin := "http://127.0.0.1:8080"
-	valid := Settings{"站点", origin, "Asia/Shanghai", "CNY", "demo"}
+	valid := Settings{Name: "站点", Origin: origin, Timezone: "Asia/Shanghai", Currency: "CNY", Mode: "demo"}
 	if err := valid.validate(origin); err != nil {
+		t.Fatal(err)
+	}
+	withDomain := valid
+	withDomain.Domain = "panel.example.com"
+	if err := withDomain.validate(origin); err != nil {
 		t.Fatal(err)
 	}
 	for _, change := range []func(*Settings){
 		func(s *Settings) { s.Mode = "other" }, func(s *Settings) { s.Timezone = "../" }, func(s *Settings) { s.Currency = "123" },
 		func(s *Settings) { s.Name = "" }, func(s *Settings) { s.Origin += "?a" },
+		func(s *Settings) { s.Domain = "https://bad.example.com" },
+		func(s *Settings) { s.Domain = "127.0.0.1" },
+		func(s *Settings) { s.Domain = "*.example.com" },
 	} {
 		s := valid
 		change(&s)
@@ -24,5 +32,11 @@ func TestSettings(t *testing.T) {
 	in := SiteInput{Settings: valid, Password: rand.Text(), Email: "test@example.invalid"}
 	if _, _, err := in.prepare(t.Context(), origin); err != ErrInput("bad_password") {
 		t.Fatal("confirmation not checked")
+	}
+	badDomain := SiteInput{Settings: valid, Password: rand.Text() + "!1Aa", Email: "test@example.invalid"}
+	badDomain.Confirm = badDomain.Password
+	badDomain.Domain = "localhost"
+	if _, _, err := badDomain.prepare(t.Context(), origin); err != ErrInput("bad_domain") {
+		t.Fatalf("expected bad_domain, got %v", err)
 	}
 }

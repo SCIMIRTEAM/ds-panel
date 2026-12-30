@@ -236,6 +236,11 @@ func (s Store) Phase(now time.Time) string {
 	return r.phase(now)
 }
 
+// Installed reports whether installation evidence files exist locally.
+func (s Store) Installed() bool {
+	return s.evidence()
+}
+
 // The guard's inode stays fixed across atomic replacements of bootstrap.json.
 // The OS releases the lock on close, including on process exit.
 func (s Store) exclusive(fn func(*record) error) error {

@@ -13,6 +13,7 @@ It is a Go server with an embedded Vue 3 frontend and uses PostgreSQL. Current s
 - Support tickets with private attachments, and scheduled announcements
 - Roles, MFA and audit logs
 - Signed WASM plugins, themes and a plugin marketplace
+- Domain binding and automatic HTTPS (ACME issuance, custom certificates and primary domain redirect)
 
 ![Admin overview](docs/screenshots/admin-overview.png)
 

@@ -32,3 +32,6 @@ var SupportContent string
 
 //go:embed 010_themes_market.sql
 var ThemesMarket string
+
+//go:embed 011_domains.sql
+var Domains string

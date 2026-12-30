@@ -3,9 +3,11 @@ package install
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"ds-panel/db/migrations"
+	"ds-panel/internal/domains"
 	"github.com/lib/pq"
 )
 
@@ -50,7 +52,22 @@ func migrate(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requ
 	if err := applySupportContent(ctx, tx, c.Connection.User); err != nil {
 		return err
 	}
-	return applyThemesMarket(ctx, tx, c.Connection.User)
+	if err := applyThemesMarket(ctx, tx, c.Connection.User); err != nil {
+		return err
+	}
+	if err := applyDomains(ctx, tx, c.Connection.User); err != nil {
+		return err
+	}
+	if strings.TrimSpace(c.Settings.Domain) != "" {
+		asciiHost, displayHost, err := domains.NormalizeHost(c.Settings.Domain)
+		if err != nil {
+			return ErrInput("bad_domain")
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO site_domains(host,display_host,is_primary) VALUES($1,$2,true)`, asciiHost, displayHost); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func migrateInitial(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requestID string) error {
