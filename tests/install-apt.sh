@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 离线运行，所有文件和软件源均在临时目录中，不需要 root。
 # 变量和替身函数由动态加载的安装脚本使用。
-# shellcheck disable=SC2034,SC2317
+# shellcheck disable=SC2034,SC2317,SC2329
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$(mktemp -d)"
