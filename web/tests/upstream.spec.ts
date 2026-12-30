@@ -294,7 +294,7 @@ test('demo · upstream lifecycle, disconnect recovery, risk suspend, termination
       }).toPass({ timeout: 15_000 })
 
       await userBtn('查看详情').click()
-      await expect(user.getByRole('dialog')).toContainText('该实例因风控暂停，续费不会自动解封')
+      await expect(user.getByRole('dialog')).toContainText('风控暂停，续费无法解封，请联系管理员。')
       await expect(user.getByRole('dialog').getByRole('button', { name: '恢复' })).toHaveCount(0)
 
       // User requests termination with reauth + double confirmation.

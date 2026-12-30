@@ -7,10 +7,10 @@ defineProps<{ item: Snapshot }>()
   <div class="snapshot stack">
     <div class="snap-head">
       <div class="snap-title">
-        <span class="eyebrow">商品快照</span>
+        <span class="section-label">商品快照</span>
         <h3>{{ item.name }}</h3>
       </div>
-      <span class="chip sku-chip">{{ item.sku }}</span>
+      <span class="mono secondary">{{ item.sku }}</span>
     </div>
     <dl class="snap-rows">
       <div class="snap-row">
@@ -31,7 +31,7 @@ defineProps<{ item: Snapshot }>()
       <span class="amount">{{ money(item.renewMinor, item.currency) }}</span>
     </div>
     <div class="snap-meta">
-      <p>价格修订 {{ item.revision }} · 映射修订 {{ item.mappingRevision }}</p>
+      <p>价格版本 {{ item.revision }} · 映射版本 {{ item.mappingRevision }}</p>
       <p>报价有效至 {{ localDate(item.expiresAt) }}</p>
     </div>
   </div>
@@ -48,7 +48,6 @@ defineProps<{ item: Snapshot }>()
 .snap-head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: var(--space-sm) }
 .snap-title { display: grid; gap: var(--space-xs); min-width: 0 }
 .snap-title h3 { overflow-wrap: anywhere }
-.sku-chip { background: var(--surface); color: var(--text-secondary); font-family: var(--mono); font-weight: 400 }
 .snap-rows { display: grid; gap: var(--space-xs); margin: 0 }
 .snap-row { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: var(--space-xs) var(--space-md); font: var(--body-small) }
 .snap-row dt, .snap-row > .secondary { color: var(--text-secondary) }

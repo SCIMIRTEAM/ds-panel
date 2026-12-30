@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import Card from '../ui/Card.vue'
 import Field from '../ui/Field.vue'
 import Icon from '../ui/Icon.vue'
+import PageHeader from '../ui/PageHeader.vue'
 import PillButton from '../ui/PillButton.vue'
 import DotGlobe from '../ui/DotGlobe.vue'
 import SiteBrand from '../ui/SiteBrand.vue'
@@ -41,7 +42,7 @@ async function submit() {
       await api(register ? 'auth/register' : 'auth/recover', {
         email: email.value, password: password.value, confirm: confirm.value, code: code.value.trim(),
       })
-      result.value = register ? '注册请求已处理，请使用你的邮箱登录。' : '密码已更新，原有会话已撤销，请重新登录。'
+      result.value = register ? '注册请求已处理，请用邮箱登录。' : '密码已更新，请重新登录。'
       return
     } else {
       const response = await api<{ challenge?: boolean }>('auth/login', { email: email.value, password: password.value })
@@ -69,9 +70,8 @@ async function submit() {
         <span class="chip mode-chip">{{ state.mode === 'demo' ? '演示环境' : '正式环境' }}</span>
       </div>
       <div class="stack site-block">
-        <span class="eyebrow">云服务控制台</span>
         <strong>{{ state.site }}</strong>
-        <p class="showcase-desc">弹性算力 · 自助交付 · 一站式云服务门户</p>
+        <p class="showcase-desc">云服务控制台</p>
       </div>
       <DotGlobe class="globe" />
       <div class="showcase-status">
@@ -80,35 +80,36 @@ async function submit() {
         <div class="status-item"><span>服务动态</span><strong>{{ announcements.length }} 条</strong></div>
       </div>
     </div>
-    <div class="form-panel stack">
+    <div class="page stack form-panel">
       <div class="tools">
         <SiteBrand />
         <ThemeSwitcher />
       </div>
-      <div class="intro stack">
-        <span class="site-name">{{ state.site }}</span>
-        <h1>{{ title }}</h1>
-      </div>
+      <PageHeader :title="title">
+        <template #meta><span class="site-name">{{ state.site }}</span></template>
+      </PageHeader>
       <p v-if="result" role="status">{{ result }}</p>
       <p v-else-if="register && !state.registration">站点已关闭注册。</p>
       <form v-else class="stack" method="post" @submit.prevent="submit">
         <template v-if="challenge">
-          <p class="secondary">输入验证器中的 6 位动态码，或一组未使用的恢复码。挑战有效期为 5 分钟。</p>
+          <p class="form-help">请在 5 分钟内输入 6 位动态码或恢复码。</p>
           <Field v-model="code" icon="key" label="动态码或恢复码" type="password" autocomplete="one-time-code" required />
         </template>
         <template v-else>
-          <p v-if="recover" class="secondary">邮件重置未开启。请联系管理员核实身份，获取 15 分钟内有效的一次性恢复令牌。</p>
+          <p v-if="recover" class="form-help">请向管理员获取一次性恢复令牌，15 分钟内有效。</p>
           <Field v-model.trim="email" icon="mail" label="邮箱" autocomplete="username" inputmode="email" required />
           <Field v-if="recover" v-model="code" icon="key" label="恢复令牌" type="password" autocomplete="off" required />
-          <p v-if="register || recover" class="secondary">{{ passwordHint }}</p>
           <Field v-model="password" icon="lock" :label="recover ? '新密码' : '密码'" type="password"
             :autocomplete="register || recover ? 'new-password' : 'current-password'" required />
           <Field v-if="register || recover" v-model="confirm" icon="lock" label="确认密码" type="password" autocomplete="new-password" required />
+          <p v-if="register || recover" class="form-help">{{ passwordHint }}</p>
         </template>
         <p v-if="error" role="alert">{{ error }}</p>
-        <PillButton icon="arrow" size="large" type="submit" :disabled="challenge ? !code : !email || !password" :loading="busy">
-          {{ challenge ? '验证并登录' : title }}
-        </PillButton>
+        <div class="form-actions">
+          <PillButton icon="arrow" type="submit" :disabled="challenge ? !code : !email || !password" :loading="busy">
+            {{ challenge ? '验证并登录' : title }}
+          </PillButton>
+        </div>
       </form>
       <div class="row spread">
         <a v-if="register || recover" href="/login">返回登录</a>
@@ -138,14 +139,10 @@ async function submit() {
   overflow: hidden;
 }
 .showcase { display: none }
-.form-panel { padding: clamp(20px, 5vw, 40px); gap: var(--space-xl); min-width: 0 }
+.form-panel { padding: var(--card-padding) }
 .tools { display: flex; justify-content: space-between; align-items: center; gap: var(--space-sm) }
-.intro { gap: var(--space-sm) }
-.intro h1 { font: var(--hero-title) }
 .site-name { color: var(--text-secondary); font: var(--label) }
-form { gap: var(--space-lg); min-width: 0 }
-form p { font: var(--body-small); line-height: 1.6 }
-form button { margin-top: var(--space-sm) }
+.form-actions .pill { width: 100% }
 .form-panel a { text-decoration: none }
 .form-panel [role=status] {
   padding: var(--space-md) var(--space-lg);
@@ -171,7 +168,7 @@ form button { margin-top: var(--space-sm) }
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     align-content: space-between;
-    padding: var(--space-huge);
+    padding: var(--card-padding);
     border-radius: 0;
     margin: 0;
     min-height: 540px;
@@ -181,13 +178,12 @@ form button { margin-top: var(--space-sm) }
   .mode-chip { flex: none }
   .site-block { position: relative; z-index: 1; gap: var(--space-sm); max-width: 90% }
   .site-block strong { font: 600 clamp(1.5rem, 2.4vw, 2.1rem)/1.25 var(--sans); color: var(--on-paper) }
-  .site-block .eyebrow { letter-spacing: .12em }
   .showcase-desc { color: var(--paper-secondary); font: var(--body-small); letter-spacing: .04em }
   .globe {
     justify-self: end;
     align-self: end;
     width: min(76%, 340px);
-    margin-right: calc(-1 * var(--space-huge) - 6%);
+    margin-right: calc(-1 * var(--card-padding) - 6%);
     opacity: .72;
   }
   .showcase-status {
@@ -204,6 +200,6 @@ form button { margin-top: var(--space-sm) }
   .status-item { display: grid; gap: 4px; min-width: 0 }
   .status-item span { color: var(--paper-secondary); font: var(--caption) }
   .status-item strong { color: var(--on-paper); font: var(--body-strong) }
-  .form-panel { justify-content: center; padding: var(--space-xxxl) 48px; gap: var(--space-xxl) }
+  .form-panel { justify-content: center }
 }
 </style>

@@ -4,6 +4,8 @@ import Card from '../ui/Card.vue'
 import Field from '../ui/Field.vue'
 import Icon from '../ui/Icon.vue'
 import LoadState from '../ui/LoadState.vue'
+import PageHeader from '../ui/PageHeader.vue'
+import PluginSlots from '../ui/PluginSlots.vue'
 import PillButton from '../ui/PillButton.vue'
 import Sheet from '../ui/Sheet.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
@@ -108,7 +110,7 @@ async function payRenew() {
   try {
     await api('orders/balance', { id: o.id, version: o.version }, requestKey)
     open.value = false
-    notice.value = '续费订单已支付，正在核对远端续费结果。'
+    notice.value = '续费订单已支付，等待上游确认。'
   } catch (err) { error.value = message(err) }
   finally { busy.value = false }
   if (!error.value) await load(offset.value)
@@ -122,7 +124,7 @@ async function submitLifecycle(kind: 'suspend' | 'resume') {
   try {
     await api('services/' + kind, { serviceId: s.id, version: s.version }, requestKey)
     open.value = false
-    notice.value = kind === 'suspend' ? '暂停操作已入队，请稍后刷新查看状态。' : '恢复操作已入队，请稍后刷新查看状态。'
+    notice.value = kind === 'suspend' ? '暂停操作已入队。' : '恢复操作已入队。'
   } catch (err) { error.value = message(err) }
   finally { busy.value = false }
   if (!error.value) await load(offset.value)
@@ -138,7 +140,7 @@ async function submitTerminateRequest() {
       serviceId: s.id, version: s.version, confirmNo: confirmNo.value.trim(), reason: terminateReason.value,
     })
     open.value = false
-    notice.value = '终止申请已提交，实例已进入终止中并阻止新续费，等待运营人员复核执行。'
+    notice.value = '终止申请已提交，审核期间无法续费。'
   } catch (err) { error.value = message(err) }
   finally { busy.value = false }
   if (!error.value) await load(offset.value)
@@ -151,7 +153,7 @@ async function triggerSync(item: Service) {
   notice.value = ''
   try {
     await api('services/sync', { serviceId: item.id })
-    notice.value = '已加入同步队列，稍后刷新查看最新状态。'
+    notice.value = '已加入同步队列。'
   } catch (err) {
     if (open.value) error.value = message(err)
     else failure.value = message(err)
@@ -178,22 +180,17 @@ onMounted(() => load())
 </script>
 
 <template>
-  <div class="stack services-page">
-    <header class="page-header">
-      <div class="head-copy">
-        <span class="eyebrow">INSTANCE FLEET</span>
-        <h1>我的服务器</h1>
-        <p>实时掌握实例状态、规格配置与到期时间，快捷处理续费和电源操作。</p>
-      </div>
-      <div class="action-row">
-        <span v-if="list" class="chip total-chip"><Icon name="server" :size="14" />{{ list.length }} 台实例</span>
+  <div class="page stack services-page">
+    <PageHeader title="我的服务器">
+      <template v-if="list" #meta>{{ list.length }} 台实例</template>
+      <template #actions>
         <a class="shop-link" href="/shop">前往商城</a>
         <PillButton variant="ghost" icon="refresh" :disabled="busy" @click="load(offset)">刷新列表</PillButton>
-      </div>
-    </header>
+      </template>
+    </PageHeader>
 
-    <form class="toolbar service-toolbar" @submit.prevent="load()">
-      <label class="filter-field">实例状态
+    <form class="filter-bar" @submit.prevent="load()">
+      <label>实例状态
         <select v-model="status">
           <option value="">全部状态</option>
           <option v-for="(label, key) in serviceStatuses" :key="key" :value="key">{{ label }}</option>
@@ -202,15 +199,16 @@ onMounted(() => load())
       <PillButton type="submit" variant="secondary" icon="sliders" :disabled="busy">筛选实例</PillButton>
     </form>
 
+    <PluginSlots name="portal.service.summary" />
     <p v-if="notice" role="status" class="notice">{{ notice }}</p>
     <Card v-if="failure || !list">
       <LoadState :state="failure ? 'error' : 'loading'" :title="failure" @retry="load()" />
     </Card>
     <Card v-else-if="!list.length">
-      <LoadState state="empty" title="暂无服务器实例" description="在商城下单并完成余额支付后，实例将自动开通并显示在此处。" />
+      <LoadState state="empty" title="暂无服务器实例" />
       <div class="empty-cta"><a class="shop-cta" href="/shop">前往商城选购</a></div>
     </Card>
-    <div v-else class="card-grid service-grid">
+    <div v-else class="card-grid portal-grid service-grid">
       <Card v-for="(s, i) in list" :key="s.id" :entrance="i" class="service-card">
         <template #title><Icon name="server" module />{{ s.name }}</template>
         <template #action><StatusBadge :status="serviceBadge(s.status)" :label="serviceStatuses[s.status]" /></template>
@@ -222,10 +220,10 @@ onMounted(() => load())
           </div>
 
           <p v-if="s.status === 'unknown'" class="small callout">
-            上次可信状态 · {{ serviceStatuses[s.lastTrustedStatus] }}（请等待核对，不会自动终止或退款）
+            上次状态为{{ serviceStatuses[s.lastTrustedStatus] }}，核对期间不会自动终止或退款。
           </p>
-          <p v-if="s.suspendReason" class="small callout suspend-callout">
-            暂停原因 · {{ suspendReasons[s.suspendReason] ?? s.suspendReason }}
+          <p v-if="s.suspendReason" class="small secondary">
+            暂停原因 · {{ suspendReasons[s.suspendReason] ?? '待核对' }}
           </p>
 
           <dl class="kv-list">
@@ -247,9 +245,9 @@ onMounted(() => load())
             </div>
           </dl>
 
-          <p v-if="s.activeOperation" class="op-banner small">
-            <Icon name="refresh" :size="14" />
-            <span>进行中 · {{ opActions[s.activeOperation.action] ?? s.activeOperation.action }}（{{ opStates[s.activeOperation.state] ?? s.activeOperation.state }}）</span>
+          <p v-if="s.activeOperation" class="row small secondary">
+            <Icon name="refresh" :size="16" />
+            <span>{{ opActions[s.activeOperation.action] ?? '实例操作' }}（{{ opStates[s.activeOperation.state] ?? '待核对' }}）</span>
           </p>
         </div>
 
@@ -265,8 +263,9 @@ onMounted(() => load())
       </Card>
     </div>
 
-    <div v-if="offset || list?.length === 30" class="row spread pager">
+    <div v-if="!failure && (offset || list?.length === 30)" class="pager">
       <PillButton variant="secondary" :disabled="!offset || busy" @click="load(offset - 30)">上一页</PillButton>
+      <span>第 {{ offset / 30 + 1 }} 页</span>
       <PillButton variant="secondary" :disabled="list?.length !== 30 || busy" @click="load(offset + 30)">下一页</PillButton>
     </div>
   </div>
@@ -279,7 +278,7 @@ onMounted(() => load())
       </div>
       <p class="mono service-no">{{ current.serviceNo }}</p>
       <p v-if="current.status === 'unknown'" role="status" class="callout">
-        远端返回未识别状态「{{ current.rawRemoteStatus || 'unknown' }}」，当前显示待核对。上次可信状态：{{ serviceStatuses[current.lastTrustedStatus] }}。
+        远端状态「{{ current.rawRemoteStatus || '未知' }}」待核对，上次为{{ serviceStatuses[current.lastTrustedStatus] }}。
       </p>
       <dl class="kv-list sheet-kv">
         <div class="kv-row">
@@ -299,10 +298,10 @@ onMounted(() => load())
         </div>
       </dl>
       <p v-if="current.suspendReason === 'risk_control'" role="alert" class="alert-box">
-        该实例因风控暂停，续费不会自动解封，请联系管理员核验。
+        风控暂停，续费无法解封，请联系管理员。
       </p>
       <p v-if="current.status === 'terminating'" role="alert" class="alert-box">
-        已进入终止流程，终止期间已阻止新续费，等待运营人员复核执行。
+        终止申请待复核，暂时无法续费。
       </p>
       <p v-if="error" role="alert" class="alert-box">{{ error }}</p>
 
@@ -312,10 +311,10 @@ onMounted(() => load())
             <option v-for="(label, key) in cycles" :key="key" :value="key">{{ label }}</option>
           </select>
         </label>
-        <p class="secondary small">续费以远端确认的新到期时间为准，断连恢复后同一续费只延长一次。</p>
-        <div class="action-row">
-          <PillButton :loading="busy" icon="clock" @click="createRenew">创建续费订单</PillButton>
+        <p class="form-help">到期时间以上游确认为准。</p>
+        <div class="form-actions">
           <PillButton variant="secondary" :disabled="busy" @click="action = ''">返回</PillButton>
+          <PillButton :loading="busy" icon="clock" @click="createRenew">创建续费订单</PillButton>
         </div>
       </template>
 
@@ -325,31 +324,30 @@ onMounted(() => load())
         <div class="row spread"><span>可用余额</span><span class="amount">{{ money(wallet.availableMinor, wallet.currency) }}</span></div>
         <p v-if="wallet.frozen" role="alert" class="alert-box">对账发现差异，资金操作已暂停。</p>
         <p v-else-if="shortage" role="alert" class="alert-box">余额不足，还差 {{ shortage }}</p>
-        <div class="action-row">
-          <PillButton :disabled="wallet.frozen || !!shortage" :loading="busy" @click="payRenew">确认余额支付</PillButton>
+        <div class="form-actions">
           <PillButton variant="secondary" :disabled="busy" @click="action = ''">返回</PillButton>
+          <PillButton :disabled="wallet.frozen || !!shortage" :loading="busy" @click="payRenew">确认余额支付</PillButton>
         </div>
       </template>
 
       <template v-else-if="action === 'suspend'">
-        <p>将向上游发起暂停请求，实例关联和到期时间保持不变。</p>
-        <div class="action-row">
-          <PillButton :loading="busy" icon="pause" @click="submitLifecycle('suspend')">确认暂停</PillButton>
+        <p>暂停后实例和到期时间不变。</p>
+        <div class="form-actions">
           <PillButton variant="secondary" :disabled="busy" @click="action = ''">取消</PillButton>
+          <PillButton :loading="busy" icon="pause" @click="submitLifecycle('suspend')">确认暂停</PillButton>
         </div>
       </template>
 
       <template v-else-if="action === 'resume'">
-        <p>将核对暂停原因与上游能力后发起恢复请求。若上游不支持恢复，将明确提示而不会自动新开实例。</p>
-        <div class="action-row">
-          <PillButton :loading="busy" icon="check" @click="submitLifecycle('resume')">确认恢复</PillButton>
+        <p>恢复失败时不会新开实例。</p>
+        <div class="form-actions">
           <PillButton variant="secondary" :disabled="busy" @click="action = ''">取消</PillButton>
+          <PillButton :loading="busy" icon="check" @click="submitLifecycle('resume')">确认恢复</PillButton>
         </div>
       </template>
 
       <template v-else-if="action === 'terminate'">
-        <p>即将申请终止「<strong>{{ current.serviceNo }}</strong>」。<strong class="consequence">终止后数据将无法恢复。</strong></p>
-        <p class="secondary small">提交终止申请后将立即阻止新续费，需重新验证身份并由运营人员最终执行。</p>
+        <p class="consequence">申请后立即停止续费，审核通过并终止后数据无法恢复。</p>
         <label class="stack">终止原因
           <select v-model="terminateReason">
             <option value="customer_request">自主申请终止</option>
@@ -360,34 +358,22 @@ onMounted(() => load())
         <Field v-model="confirmNo" :label="'输入「' + current.serviceNo + '」确认目标'" autocomplete="off"
           :error="confirmNo && confirmNo.trim() !== current.serviceNo ? '实例编号不匹配' : ''" />
         <Reauth />
-        <div class="action-row">
-          <PillButton variant="danger" size="large" icon="power" :loading="busy"
+        <div class="form-actions">
+          <PillButton variant="secondary" :disabled="busy" @click="action = ''">取消</PillButton>
+          <PillButton variant="danger" icon="power" :loading="busy"
             :disabled="confirmNo.trim() !== current.serviceNo || !session?.account.recent"
             @click="submitTerminateRequest">确认提交终止申请</PillButton>
-          <PillButton variant="secondary" :disabled="busy" @click="action = ''">取消</PillButton>
         </div>
       </template>
 
       <template v-else>
-        <div v-if="current.status !== 'terminated'" class="action-row">
-          <PillButton v-if="current.remoteId && current.status !== 'terminating' && current.status !== 'provisioning'"
-            icon="clock" :disabled="busy" @click="begin('renew')">续费</PillButton>
-          <PillButton v-if="current.status === 'active' && current.remoteId && !current.activeOperation"
-            variant="secondary" icon="pause" :disabled="busy" @click="begin('suspend')">暂停</PillButton>
-          <PillButton v-if="current.status === 'suspended' && current.suspendReason !== 'risk_control' && current.suspendReason !== 'admin_hold' && !current.activeOperation"
-            variant="secondary" icon="check" :disabled="busy" @click="begin('resume')">恢复</PillButton>
-          <PillButton v-if="current.remoteId" variant="secondary" icon="refresh" :disabled="busy" @click="triggerSync(current)">手动刷新</PillButton>
-          <PillButton v-if="current.status !== 'terminating' && current.status !== 'provisioning'"
-            variant="outline" icon="power" :disabled="busy" @click="begin('terminate')">申请终止</PillButton>
-          <a :href="'/tickets#service=' + current.id">提交工单</a>
-        </div>
         <details v-if="current.operations?.length" class="detail timeline">
-          <summary>操作记录与时间线（{{ current.operations.length }}）</summary>
+          <summary>操作记录（{{ current.operations.length }}）</summary>
           <div class="stack timeline-list">
             <div v-for="op in current.operations" :key="op.id" class="stack op-card detail">
               <div class="row spread">
-                <strong>{{ opActions[op.action] ?? op.action }}</strong>
-                <StatusBadge :status="opBadge(op.state)" :label="opStates[op.state] ?? op.state" />
+                <strong>{{ opActions[op.action] ?? '实例操作' }}</strong>
+                <StatusBadge :status="opBadge(op.state)" :label="opStates[op.state] ?? '待核对'" />
               </div>
               <span class="mono small secondary">操作键 {{ op.requestKey }}</span>
               <p v-if="op.safeMessage" class="small secondary">{{ op.safeMessage }}</p>
@@ -397,28 +383,26 @@ onMounted(() => load())
             </div>
           </div>
         </details>
+        <div v-if="current.status !== 'terminated'" class="form-actions">
+          <PillButton v-if="current.status === 'active' && current.remoteId && !current.activeOperation"
+            variant="secondary" icon="pause" :disabled="busy" @click="begin('suspend')">暂停</PillButton>
+          <PillButton v-if="current.status === 'suspended' && current.suspendReason !== 'risk_control' && current.suspendReason !== 'admin_hold' && !current.activeOperation"
+            variant="secondary" icon="check" :disabled="busy" @click="begin('resume')">恢复</PillButton>
+          <PillButton v-if="current.remoteId" variant="secondary" icon="refresh" :disabled="busy" @click="triggerSync(current)">手动刷新</PillButton>
+          <PillButton v-if="current.status !== 'terminating' && current.status !== 'provisioning'"
+            variant="outline" icon="power" :disabled="busy" @click="begin('terminate')">申请终止</PillButton>
+          <a :href="'/tickets#service=' + current.id">提交工单</a>
+          <PillButton v-if="current.remoteId && current.status !== 'terminating' && current.status !== 'provisioning'"
+            icon="clock" :disabled="busy" @click="begin('renew')">续费</PillButton>
+        </div>
       </template>
     </div>
   </Sheet>
 </template>
 
 <style scoped>
-.head-copy { display: grid; gap: var(--space-xs); min-width: 0 }
-.head-copy p { margin-top: var(--space-xs) }
 .shop-link { text-decoration: none }
 .shop-link:hover { text-decoration: underline }
-.total-chip { background: var(--surface); color: var(--text-secondary); border: var(--line) solid var(--border) }
-.service-toolbar { padding: var(--space-md); background: var(--surface); border: var(--line) solid var(--border); border-radius: var(--radius-card) }
-.filter-field { display: grid; gap: 6px; flex: 1 1 180px; min-width: 0; max-width: 100%; font: var(--label) }
-.service-toolbar .pill { flex: 0 1 auto }
-.notice {
-  padding: var(--space-md) var(--space-lg);
-  background: var(--brand-soft);
-  color: var(--link);
-  border: var(--line) solid var(--border);
-  border-radius: var(--radius-control);
-  font: var(--body-strong);
-}
 .service-card { grid-template-rows: auto minmax(0, 1fr) auto }
 .service-body { gap: var(--space-md) }
 .meta-row { justify-content: space-between }
@@ -431,7 +415,6 @@ onMounted(() => load())
   color: var(--warning);
   line-height: 1.5;
 }
-.suspend-callout { background: var(--surface-subtle); color: var(--text-secondary) }
 .kv-list { display: grid; gap: 0; margin: 0; border-top: var(--line) solid var(--divider) }
 .kv-row {
   display: flex;
@@ -445,32 +428,17 @@ onMounted(() => load())
 }
 .kv-row dt { color: var(--text-secondary); flex: 0 1 auto }
 .kv-row dd { margin: 0; text-align: right; min-width: 0; overflow-wrap: anywhere; flex: 1 1 8rem }
-.op-banner {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-xs);
-  padding: var(--space-sm) var(--space-md);
-  border-radius: var(--radius-control);
-  background: var(--info-soft);
-  color: var(--info);
-}
-.op-banner svg { margin-top: 2px }
-.card-actions { gap: 4px }
-.card-actions :deep(.pill) { padding-inline: 10px }
-.pager { margin-top: var(--space-xs) }
 .empty-cta { display: grid; justify-items: center }
 .detail-sheet { min-width: 0 }
-.sheet-status { margin-bottom: calc(-1 * var(--space-xs)) }
 .alert-box { padding: var(--space-sm) var(--space-md); border-radius: var(--radius-control); background: var(--danger-soft); line-height: 1.5 }
 p[role="status"].callout { background: var(--warning-soft); color: var(--warning) }
-.consequence { color: var(--danger) }
+.consequence { color: var(--danger); font: var(--body-strong) }
 summary { min-height: var(--touch); cursor: pointer; font: var(--button); color: var(--link) }
 .timeline { display: grid; gap: var(--space-md); min-width: 0 }
 .timeline-list { min-width: 0 }
 .op-card { padding: var(--space-md); border: var(--line) solid var(--border); border-radius: var(--radius-control); background: var(--surface-subtle) }
 .event-line { overflow-wrap: anywhere }
 @media (max-width: 640px) {
-  .service-card .card-actions { justify-content: flex-start }
   .kv-row dd { flex-basis: 55%; text-align: right }
 }
 </style>

@@ -3,6 +3,8 @@ import { computed, onMounted, ref } from 'vue'
 import Card from '../ui/Card.vue'
 import Icon from '../ui/Icon.vue'
 import LoadState from '../ui/LoadState.vue'
+import PageHeader from '../ui/PageHeader.vue'
+import HintIcon from '../ui/HintIcon.vue'
 import PillButton from '../ui/PillButton.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
 import { api, message, session } from './api'
@@ -39,10 +41,10 @@ async function simulate(scenario: string) {
       scenario,
     })
     if (res.simulated === 'delayed_paid') {
-      notice.value = '远端演示渠道已记录付款，但未推送回调；请由财务在后台「支付与退款」发起主动查询核实入账。'
+      notice.value = '渠道已收款但未回调，请财务在「支付与退款」中查询。'
     } else if (res.outcome) {
-      const label = eventResults[res.outcome.result ?? ''] ?? res.outcome.result ?? '已处理'
-      lastResult.value = '回调处理结果：' + label + (res.outcome.replay ? '（幂等重放，未重复入账）' : '') + (res.outcome.eventKey ? ' · 事件 ' + res.outcome.eventKey : '')
+      const label = eventResults[res.outcome.result ?? ''] ?? '已处理'
+      lastResult.value = '回调结果：' + label + (res.outcome.replay ? '（未重复入账）' : '') + (res.outcome.eventKey ? ' · 事件 ' + res.outcome.eventKey : '')
       notice.value = lastResult.value
     }
   } catch (err) { error.value = message(err) }
@@ -54,15 +56,12 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="stack checkout-page">
-    <header class="page-header checkout-header">
-      <div class="head-copy">
-        <span class="eyebrow">CHECKOUT</span>
-        <h1>演示收银台</h1>
-        <p>模拟外部支付渠道收银流程，回调结果由服务端验签后核验入账。</p>
-      </div>
-      <PillButton variant="ghost" icon="refresh" :disabled="busy" @click="load">刷新进度</PillButton>
-    </header>
+  <div class="page stack checkout-page">
+    <PageHeader title="演示收银台">
+      <template #actions>
+        <PillButton variant="ghost" icon="refresh" :disabled="busy" @click="load">刷新进度</PillButton>
+      </template>
+    </PageHeader>
 
     <Card v-if="failure || !payment" class="checkout-state">
       <LoadState :state="failure ? 'error' : 'loading'" :title="failure" @retry="load" />
@@ -70,27 +69,24 @@ onMounted(load)
     <template v-else>
       <section class="hero-banner paper payment-hero">
         <div class="payment-top">
-          <div class="stack payment-title">
-            <span class="eyebrow">PAYMENT GATEWAY</span>
-            <h2>收银渠道 · {{ payment.channelName }}</h2>
-          </div>
-          <StatusBadge :status="paymentBadge(payment.state)" :label="paymentStates[payment.state] ?? payment.state" />
+          <h2>收银渠道 · {{ payment.channelName }}</h2>
+          <StatusBadge :status="paymentBadge(payment.state)" :label="paymentStates[payment.state] ?? '待核对'" />
         </div>
         <div class="amount-block stack">
-          <span class="eyebrow">应付金额</span>
+          <span class="secondary">应付金额</span>
           <strong class="checkout-amount">{{ money(payment.amountMinor, payment.currency) }}</strong>
         </div>
         <dl class="payment-meta">
           <div class="meta-row">
-            <dt>订单编号</dt>
+            <dt>订单号</dt>
             <dd class="mono">{{ payment.orderNo }}</dd>
           </div>
           <div class="meta-row">
             <dt>订单状态</dt>
-            <dd>{{ states[payment.orderPayState as keyof typeof states] ?? payment.orderPayState }}</dd>
+            <dd>{{ states[payment.orderPayState as keyof typeof states] ?? '待核对' }}</dd>
           </div>
           <div class="meta-row">
-            <dt>支付尝试号</dt>
+            <dt>支付编号</dt>
             <dd class="mono">{{ payment.attemptRef }}（第 {{ payment.attemptNo }} 次）</dd>
           </div>
           <div v-if="payment.providerTxn" class="meta-row">
@@ -98,33 +94,30 @@ onMounted(load)
             <dd class="mono">{{ payment.providerTxn }}</dd>
           </div>
           <div v-if="payment.expiresAt && payment.state === 'pending'" class="meta-row">
-            <dt>收银截止</dt>
+            <dt>支付截止</dt>
             <dd>{{ localDate(payment.expiresAt) }}</dd>
           </div>
         </dl>
       </section>
 
       <Card :entrance="1" class="progress-card">
-        <template #title><Icon name="monitor" module />收银进度说明</template>
-        <p class="secondary desc-text">浏览器跳转结果仅展示收银进度，绝不直接将订单标记为已支付；实际入账严格依赖服务端验证渠道回调签名或主动查询结果。</p>
+        <template #title><Icon name="monitor" module />收银进度</template>
+        <template #action><HintIcon label="入账说明" text="浏览器仅显示进度，到账以服务端核验回调或查询结果为准。" /></template>
         <p v-if="payment.anomalyReason" role="alert" class="alert-box">
-          异常标记：{{ anomalyReasons[payment.anomalyReason] ?? payment.anomalyReason }}
+          异常标记：{{ anomalyReasons[payment.anomalyReason] ?? '待核对' }}
           <template v-if="payment.expectedAmountMinor">（应付 {{ money(payment.expectedAmountMinor, payment.expectedCurrency || payment.currency) }}，实收 {{ money(payment.amountMinor, payment.currency) }}）</template>
         </p>
-        <p v-if="notice" role="status" class="notice-box">{{ notice }}</p>
+        <p v-if="notice" role="status" class="notice">{{ notice }}</p>
         <p v-if="error" role="alert" class="alert-box">{{ error }}</p>
 
         <div v-if="session?.demoPaymentAllowed" class="stack sim-block detail">
-          <div class="stack sim-head">
-            <span class="eyebrow">SANDBOX CONTROLS</span>
-            <h3>演示环境回调演练（服务端签名发送）</h3>
-          </div>
-          <div class="sim-buttons">
-            <PillButton :loading="busy" icon="check" @click="simulate('paid')">模拟支付成功（发送验签回调）</PillButton>
-            <PillButton variant="secondary" :disabled="busy" icon="clock" @click="simulate('delayed_paid')">模拟延迟到账（待主动查询）</PillButton>
+          <h3>模拟支付回调</h3>
+          <div class="card-grid portal-grid sim-buttons">
+            <PillButton :loading="busy" icon="check" @click="simulate('paid')">模拟支付成功</PillButton>
+            <PillButton variant="secondary" :disabled="busy" icon="clock" @click="simulate('delayed_paid')">模拟延迟到账</PillButton>
             <PillButton variant="secondary" :disabled="busy" icon="refresh" @click="simulate('duplicate')">模拟重复回调</PillButton>
-            <PillButton variant="secondary" :disabled="busy" icon="sliders" @click="simulate('amount_mismatch')">模拟金额不符回调</PillButton>
-            <PillButton variant="secondary" :disabled="busy" icon="layers" @click="simulate('second_payment')">模拟同单第二笔来款</PillButton>
+            <PillButton variant="secondary" :disabled="busy" icon="sliders" @click="simulate('amount_mismatch')">模拟金额不符</PillButton>
+            <PillButton variant="secondary" :disabled="busy" icon="layers" @click="simulate('second_payment')">模拟重复付款</PillButton>
             <PillButton variant="outline" :disabled="busy" icon="close" @click="simulate('failed')">模拟支付失败</PillButton>
           </div>
         </div>
@@ -144,12 +137,7 @@ onMounted(load)
 </template>
 
 <style scoped>
-.checkout-page { width: min(100%, 820px); margin-inline: auto; min-width: 0 }
-.head-copy { display: grid; gap: var(--space-xs); min-width: 0 }
-.payment-hero { gap: var(--space-xl) }
 .payment-top { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: var(--space-md) }
-.payment-title { gap: var(--space-xs); min-width: 0 }
-.payment-title h2 { overflow-wrap: anywhere }
 .amount-block { gap: var(--space-xs) }
 .checkout-amount { font: 600 clamp(2rem, 6vw, 2.75rem)/1.15 var(--mono); font-variant-numeric: tabular-nums; color: var(--on-paper); overflow-wrap: anywhere }
 .payment-meta { display: grid; gap: 0; margin: 0; border-top: var(--line) solid var(--paper-line) }
@@ -165,17 +153,12 @@ onMounted(load)
 }
 .meta-row dt { color: var(--paper-secondary) }
 .meta-row dd { margin: 0; text-align: right; color: var(--on-paper); min-width: 0; overflow-wrap: anywhere; flex: 1 1 10rem }
-.desc-text { line-height: 1.65 }
-.alert-box, .notice-box { padding: var(--space-md) var(--space-lg); border-radius: var(--radius-control); line-height: 1.6 }
+.alert-box { padding: var(--space-md) var(--space-lg); border-radius: var(--radius-control); line-height: 1.6 }
 .alert-box { background: var(--danger-soft) }
-.notice-box { background: var(--success-soft); color: var(--success); font: var(--body-strong) }
 .sim-block { display: grid; gap: var(--space-md) }
-.sim-head { gap: var(--space-xs) }
-.sim-buttons { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: var(--space-sm) }
-.sim-buttons .pill { width: 100%; padding-inline: 14px }
-.sim-buttons :deep(.content > span) { white-space: normal; text-align: center }
+.sim-buttons { gap: var(--space-sm) }
 .footer-links { width: 100%; justify-content: space-between }
 .footer-links a { text-decoration: none }
 .footer-links a:hover { text-decoration: underline }
-.back-link { gap: var(--space-xs) !important }
+.back-link { gap: var(--space-xs) }
 </style>

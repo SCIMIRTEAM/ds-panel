@@ -16,8 +16,8 @@ defineProps<{ items: Announcement[]; audience?: boolean }>()
         <span v-if="audience" class="audience">{{ a.audience === 'public' ? '公开' : '登录用户' }}</span>
       </div>
       <p class="plain-text small secondary">{{ a.body }}</p>
-      <time v-if="a.publishAt" class="chip" :datetime="a.publishAt">
-        <Icon name="calendar" :size="14" />{{ date(a.publishAt) }}
+      <time v-if="a.publishAt" class="row secondary" :datetime="a.publishAt">
+        <Icon name="calendar" :size="16" />{{ date(a.publishAt) }}
       </time>
     </article>
   </div>
@@ -26,14 +26,10 @@ defineProps<{ items: Announcement[]; audience?: boolean }>()
 <style scoped>
 article { padding-block: var(--space-lg); gap: var(--space-sm) }
 article + article { border-top: var(--line) solid var(--divider) }
+article:first-child { padding-top: 0 }
 article:last-child { padding-bottom: 0 }
 strong { font: var(--section-title) }
 article p.small { line-height: 1.7 }
 .audience { color: var(--text-secondary); font: var(--caption) }
-time.chip {
-  padding: 4px 9px;
-  font-weight: 400;
-  background: var(--surface-subtle);
-  color: var(--text-secondary);
-}
+time { font: var(--caption) }
 </style>

@@ -144,12 +144,12 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <main v-if="!session" class="waiting">
+  <main v-if="!session" class="page stack waiting">
     <Card>
       <LoadState :state="error ? 'error' : 'loading'" :title="error" @retry="load" />
     </Card>
   </main>
-  <main v-else-if="!session.account.id || !page?.tab" class="account access">
+  <main v-else-if="!session.account.id || !page?.tab" class="page stack account access">
     <PublicAccess :state="session" />
     <p v-if="error" role="alert">{{ error }}</p>
   </main>
@@ -189,14 +189,13 @@ onUnmounted(() => {
         <Upstreams v-if="path === '/admin/upstreams'" />
         <Plugins v-if="path === '/admin/plugins'" />
         <AdminServices v-if="path === '/admin/services'" />
-        <PluginSlots v-if="path === '/services'" name="portal.service.summary" />
         <PortalServices v-if="path === '/services'" />
         <PortalTickets v-if="path === '/tickets'" />
         <Wallet v-if="path === '/wallet'" @shop="navigate('shop')" />
         <Shop v-if="path === '/shop'" />
         <DemoCheckout v-if="path.startsWith('/checkout/demo/')" />
         <div v-if="path === '/orders' || path === '/admin/orders'" class="order-layout">
-          <div class="stack"><Orders :admin="admin" /></div>
+          <Orders :admin="admin" />
           <PluginSlots v-if="admin" name="admin.order.sidebar" />
         </div>
         <SecurityCenter v-if="path === '/account'" />
@@ -214,7 +213,7 @@ onUnmounted(() => {
   justify-items: center;
   min-height: 100dvh;
   padding: var(--gutter);
-  gap: var(--grid-gap);
+  grid-template-columns: minmax(0, 1fr);
 }
 .waiting > * { width: min(100%, 440px) }
 .console { min-height: 100dvh }
@@ -271,23 +270,26 @@ onUnmounted(() => {
 
 <style>
 .trade .spread, .account .spread { justify-content: space-between }
-.account .paper h2 { font: var(--app-bar-title) }
 .trade [role=alert], .account [role=alert] { color: var(--danger) }
-.account a { display: inline-flex; align-items: center; min-height: var(--touch); color: var(--link); font: var(--button) }
-.order-layout, .account .pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); align-items: start }
+.account a { display: inline-flex; align-items: center; min-height: var(--control-height); color: var(--link); font: var(--button) }
+.order-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--grid-gap); align-items: start }
 .account .detail { border-top: var(--line) solid var(--divider); padding-top: var(--space-md) }
-.trade .small, .account .small { font: var(--body-small) }
+.trade .small:not(.pill), .account .small:not(.pill) { font: var(--body-small) }
 .trade .mono, .account .mono { font: var(--code); overflow-wrap: anywhere }
 .account .plain-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 }
-.commerce-grid { display: grid; gap: var(--space-md); grid-template-columns: minmax(0, 1fr) }
-.commerce-grid .row > *, .trade .row > * { min-width: 0; max-width: 100% }
 .trade label { font: var(--label) }
-@container (min-width: 580px) {
-  .commerce-grid, .account .pair { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+:is(.detail-sheet, .ticket-form, .wallet-form, .order-detail) > label.stack:has(select) { gap: var(--field-gap) }
+.workspace :is(.services-page, .tickets-page, .orders-page, .wallet-page, .checkout-page, .security-page) .notice { font: var(--body-strong); color: var(--success) }
+@media (min-width: 640px) {
+  @container (42rem <= width < 46rem) {
+    .workspace :is(.ticket-filters, .audit-filters) { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+    .workspace :is(.ticket-filters, .audit-filters) > :first-child { grid-column: 1 / -1 }
+  }
+}
+@container (width < 580px) {
+  .workspace .portal-grid { grid-template-columns: minmax(0, 1fr) }
 }
 @container (min-width: 880px) {
-  .commerce-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) }
-  .backoffice .commerce-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .order-layout:has(> aside) { grid-template-columns: minmax(0, 1fr) 216px }
 }
 </style>

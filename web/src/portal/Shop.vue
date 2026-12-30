@@ -4,6 +4,7 @@ import Card from '../ui/Card.vue'
 import Field from '../ui/Field.vue'
 import Icon from '../ui/Icon.vue'
 import LoadState from '../ui/LoadState.vue'
+import PageHeader from '../ui/PageHeader.vue'
 import PillButton from '../ui/PillButton.vue'
 import Segments from '../ui/Segments.vue'
 import Sheet from '../ui/Sheet.vue'
@@ -79,22 +80,17 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="stack shop-page">
-    <header class="page-header">
-      <div class="head-copy">
-        <span class="eyebrow">CATALOG</span>
-        <h1>商城</h1>
-        <p>选择适合的云算力套餐，按需配置周期与规格，即时开通交付。</p>
-      </div>
-      <div class="action-row">
-        <span v-if="catalog" class="chip count-chip">{{ catalog.products.length }} 款在售</span>
+  <div class="page stack shop-page">
+    <PageHeader title="商城">
+      <template v-if="catalog" #meta>{{ catalog.products.length }} 款在售</template>
+      <template #actions>
         <PillButton variant="ghost" icon="refresh" @click="load">刷新商品</PillButton>
-      </div>
-    </header>
+      </template>
+    </PageHeader>
 
-    <form class="toolbar shop-toolbar" @submit.prevent>
+    <form class="filter-bar shop-filters" @submit.prevent>
       <Field v-model="query" label="搜索商品" icon="search" placeholder="商品名称或 SKU" />
-      <label class="cycle-filter">计费周期
+      <label>计费周期
         <select v-model="cycleFilter">
           <option value="">全部周期</option>
           <option v-for="(label, key) in cycles" :key="key" :value="key">{{ label }}</option>
@@ -106,15 +102,12 @@ onMounted(load)
       <LoadState :state="failure ? 'error' : 'loading'" :title="failure" @retry="load" />
     </Card>
     <Card v-else-if="!catalog.products.length">
-      <LoadState state="empty" title="暂无在售商品" description="商品上架后会显示在这里。" action="刷新" @action="load" />
+      <LoadState state="empty" title="暂无在售商品" action="刷新" @action="load" />
     </Card>
-    <div v-else-if="!filtered.length" class="empty-box">
-      <Icon name="search" :size="30" />
-      <strong>暂无匹配商品</strong>
-      <p class="small secondary">试试调整关键词或计费周期筛选。</p>
-      <PillButton variant="secondary" size="small" @click="query = ''; cycleFilter = ''">清除筛选</PillButton>
-    </div>
-    <div v-else class="card-grid product-grid">
+    <Card v-else-if="!filtered.length">
+      <LoadState state="empty" title="暂无匹配商品" action="清除筛选" @action="query = ''; cycleFilter = ''" />
+    </Card>
+    <div v-else class="card-grid portal-grid product-grid">
       <Card v-for="(p, i) in filtered" :key="p.id" :entrance="i" class="product">
         <template #title><Icon name="server" module />{{ p.name }}</template>
         <div class="product-body stack">
@@ -129,7 +122,7 @@ onMounted(load)
 
           <div v-if="leadPrice(p)" class="price-panel">
             <div class="price-top row spread">
-              <span class="eyebrow">{{ cycles[leadPrice(p)!.cycle] }} · 新购</span>
+              <span class="section-label">{{ cycles[leadPrice(p)!.cycle] }} · 新购</span>
               <span class="secondary small">续费 {{ money(leadPrice(p)!.renewMinor, leadPrice(p)!.currency) }}</span>
             </div>
             <strong class="price-value">{{ money(leadPrice(p)!.amountMinor, leadPrice(p)!.currency) }}</strong>
@@ -145,7 +138,7 @@ onMounted(load)
         </div>
 
         <template #footer>
-          <PillButton class="buy-cta" :disabled="!p.prices.length || busy" size="large" icon="sliders" @click="configure(p)">选择配置</PillButton>
+          <PillButton class="buy-cta" :disabled="!p.prices.length || busy" icon="sliders" @click="configure(p)">选择配置</PillButton>
         </template>
       </Card>
     </div>
@@ -158,12 +151,14 @@ onMounted(load)
           <h3>{{ selected.name }}</h3>
           <span class="mono small secondary">{{ selected.sku }}</span>
         </div>
-        <label v-for="(values, key) in selected.optionsSchema" :key="key" class="stack">
-          {{ key }}
-          <select v-model="options[key]" :disabled="busy"><option v-for="v in values" :key="v">{{ v }}</option></select>
-        </label>
+        <div v-if="specEntries(selected).length" class="form-grid">
+          <label v-for="(values, key) in selected.optionsSchema" :key="key">
+            {{ key }}
+            <select v-model="options[key]" :disabled="busy"><option v-for="v in values" :key="v">{{ v }}</option></select>
+          </label>
+        </div>
         <div class="cycle-segments">
-          <span class="eyebrow">计费周期</span>
+          <span>计费周期</span>
           <Segments v-model="cycle" label="计费周期" :options="selected.prices.map(p => ({ value: p.cycle, label: cycles[p.cycle] }))" />
         </div>
         <div v-if="price" class="price-summary row spread">
@@ -173,39 +168,23 @@ onMounted(load)
       </template>
       <template v-else>
         <SnapshotInfo :item="quote.snapshot" />
-        <p class="small secondary">站点时区 {{ session?.timezone }} · 下单后 30 分钟内有效</p>
+        <p class="form-help">请在下单后 30 分钟内付款（{{ session?.timezone }}）。</p>
       </template>
       <p v-if="error" role="alert" class="error-box">{{ error }}</p>
-      <div class="action-row sheet-actions">
+      <div class="form-actions">
+        <PillButton v-if="error" variant="secondary" :disabled="busy" @click="open = false; load()">返回并刷新商品</PillButton>
+        <PillButton v-if="quote && !stale" variant="secondary" :disabled="busy" @click="quote = undefined; error = ''">修改配置</PillButton>
         <PillButton v-if="!quote || stale" :loading="busy" :disabled="!selected.prices.length" icon="receipt" @click="requestQuote">{{ stale ? '重新获取报价' : '获取报价' }}</PillButton>
         <PillButton v-else :loading="busy" icon="order" @click="buy">确认下单</PillButton>
-        <PillButton v-if="quote && !stale" variant="secondary" :disabled="busy" @click="quote = undefined; error = ''">修改配置</PillButton>
-        <PillButton v-if="error" variant="secondary" :disabled="busy" @click="open = false; load()">返回并刷新商品</PillButton>
       </div>
     </div>
   </Sheet>
 </template>
 
 <style scoped>
-.head-copy { display: grid; gap: var(--space-xs); min-width: 0 }
-.count-chip { background: var(--surface); color: var(--text-secondary); border: var(--line) solid var(--border) }
-.shop-toolbar {
-  padding: var(--space-md) var(--space-lg);
-  background: var(--surface);
-  border: var(--line) solid var(--border);
-  border-radius: var(--radius-card);
-  align-items: end;
+@media (min-width: 640px) {
+  .shop-filters { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
-.shop-toolbar :deep(.field) { flex: 1 1 200px; min-width: 0 }
-.cycle-filter { display: grid; gap: 6px; flex: 1 1 180px; min-width: 0; max-width: 100%; font: var(--label) }
-.cycle-filter select, .trade select {
-  min-width: 0; max-width: 100%; width: 100%;
-  color: inherit; font: var(--body); border: var(--line) solid var(--field-edge); min-height: 46px;
-  background: var(--well); border-radius: var(--radius-control); padding: var(--space-md);
-}
-.trade label { font: var(--label) }
-.empty-box strong { color: var(--heading); font: var(--section-title) }
-.empty-box .pill { margin-top: var(--space-xs) }
 .product { grid-template-rows: auto minmax(0, 1fr) auto; align-content: stretch }
 .sku-chip { background: var(--surface-subtle); color: var(--text-secondary); font-family: var(--mono); font-weight: 400 }
 .product-body { gap: var(--space-lg) }
@@ -247,7 +226,7 @@ onMounted(load)
 .buy-cta { width: 100% }
 .config-sheet { min-width: 0 }
 .sheet-product { align-items: baseline }
-.cycle-segments { display: grid; gap: var(--space-xs); min-width: 0 }
+.cycle-segments { display: grid; gap: var(--field-gap); font: var(--label) }
 .cycle-segments :deep(.segments) { width: 100% }
 .price-summary {
   padding: var(--space-md) var(--space-lg);
@@ -256,9 +235,7 @@ onMounted(load)
   border: var(--line) solid var(--border);
 }
 .error-box { padding: var(--space-md); border-radius: var(--radius-control); background: var(--danger-soft); line-height: 1.5 }
-.sheet-actions .pill { flex: 1 1 auto }
 @media (max-width: 640px) {
-  .shop-toolbar { align-items: stretch }
   .price-value { font-size: 1.5rem }
 }
 </style>
