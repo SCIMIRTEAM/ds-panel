@@ -29,8 +29,8 @@ func TestSettings(t *testing.T) {
 			t.Fatal("accepted invalid settings")
 		}
 	}
-	in := SiteInput{Settings: withDomain, Password: rand.Text(), Email: "test@example.invalid"}
-	if _, _, err := in.prepare(t.Context(), origin); err != ErrInput("bad_password") {
+	in := SiteInput{Settings: withDomain, Password: "Aaaaaa!", Email: "test@example.invalid"}
+	if _, _, err := in.prepare(t.Context(), origin); err != ErrInput("password_mismatch") {
 		t.Fatal("confirmation not checked")
 	}
 	badDomain := SiteInput{Settings: valid, Password: rand.Text() + "!1Aa", Email: "test@example.invalid"}

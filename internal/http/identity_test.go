@@ -232,6 +232,26 @@ func TestIdentityBoundaries(t *testing.T) {
 	b.do("me", nil, 401)
 }
 
+func TestNewPasswordRules(t *testing.T) {
+	owner, _ := installed(t)
+	user := owner.another()
+	user.email = "short@example.invalid"
+	user.do("auth/session", nil, 200)
+	for _, path := range []string{"auth/register", "auth/recover"} {
+		body := data{"email": user.email, "password": "Aaaaaa1", "confirm": "Aaaaaa1"}
+		if got := user.do(path, body, 422)["error"]; got != "password_symbol" {
+			t.Fatalf("%s: got %v", path, got)
+		}
+	}
+	user.password = "Aaaaaa!"
+	user.do("auth/register", data{"email": user.email, "password": user.password, "confirm": user.password}, 202)
+	user.login()
+	body := data{"current": user.password, "password": "aaaaaa!", "confirm": "aaaaaa!"}
+	if got := user.do("me/password", body, 422)["error"]; got != "password_upper" {
+		t.Fatalf("me/password: got %v", got)
+	}
+}
+
 func TestRecoveryAndCSRF(t *testing.T) {
 	owner, db := installed(t)
 	user := owner.member("member")

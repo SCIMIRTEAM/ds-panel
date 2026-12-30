@@ -8,11 +8,11 @@ trap 'rm -rf "$root"' EXIT
 export DS_INSTALL_LIB_ONLY=true
 openssl genpkey -algorithm Ed25519 -out "$root/key"
 public="$(openssl pkey -in "$root/key" -pubout -outform DER | tail -c 32 | openssl base64 -A)"
-asset=ds-panel_0.1.2_linux_amd64.tar.gz
+asset=ds-panel_0.1.3_linux_amd64.tar.gz
 cat >"$root/ds-panel" <<'EOF'
 #!/bin/sh
 test "$1" = version || exit 1
-echo ds-panel v0.1.2
+echo ds-panel v0.1.3
 EOF
 tar -czf "$root/$asset" -C "$root" ds-panel
 (cd "$root" && sha256sum "$asset" >checksums.txt)
@@ -31,7 +31,7 @@ exercise() (
   printf 'DS_DATA_DIR=%s/data\nDS_KEY_FILE=%s/root.key\nDS_LISTEN=0.0.0.0:8080\nDS_ORIGIN=http://127.0.0.1:8080\nDS_TLS_MODE=off\nDS_DB_SCHEMA=keep_me\n' "$dir" "$dir" >"$ENV_FILE"
   echo secret >"$dir/root.key"
   echo bootstrap >"$dir/data/state/bootstrap.json"
-  sed 's/v0.1.2/v0.1.1/' "$root/ds-panel" >"$BIN_PATH"
+  sed 's/v0.1.3/v0.1.2/' "$root/ds-panel" >"$BIN_PATH"
   chmod +x "$BIN_PATH"
   ln "$BIN_PATH" "$dir/original"
   if [ "$scenario" = auto ]; then
@@ -88,9 +88,9 @@ exercise() (
   is_systemd_running() { return 0; }
   resolve_latest_release_tag() {
     case "$scenario" in
-      prerelease) echo v0.1.2-rc1 ;;
-      current) echo v0.1.1 ;;
-      *) echo v0.1.2 ;;
+      prerelease) echo v0.1.3-rc1 ;;
+      current) echo v0.1.2 ;;
+      *) echo v0.1.3 ;;
     esac
   }
   http_download() {

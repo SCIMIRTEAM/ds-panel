@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, useId } from 'vue'
+import PasswordRules from './PasswordRules.vue'
 import Icon from './Icon.vue'
 import type { IconName } from './icons'
 
@@ -8,10 +9,14 @@ defineProps<{
   label: string
   type?: 'text' | 'password' | 'multiline'
   error?: string
+  passwordRules?: boolean
   icon?: IconName
 }>()
 const model = defineModel<string>({ required: true })
 const id = useId()
+function description(error?: string, rules?: boolean) {
+  return [rules && id + '-rules', error && id + '-error'].filter(Boolean).join(' ') || undefined
+}
 const revealed = ref(false)
 const control = ref<HTMLInputElement | HTMLTextAreaElement>()
 defineExpose({ focus: () => control.value?.focus() })
@@ -23,16 +28,17 @@ defineExpose({ focus: () => control.value?.focus() })
     <div class="well" :class="{ invalid: error }">
       <Icon v-if="icon" class="lead" :name="icon" />
       <textarea v-if="type === 'multiline'" :id="id" ref="control" v-model="model" rows="2" v-bind="$attrs"
-        :aria-invalid="!!error" :aria-describedby="error ? id + '-error' : undefined" />
+        :aria-invalid="!!error" :aria-describedby="description(error, passwordRules)" />
       <input v-else :id="id" ref="control" v-model="model" v-bind="$attrs"
         :type="type === 'password' && !revealed ? 'password' : 'text'"
-        :aria-invalid="!!error" :aria-describedby="error ? id + '-error' : undefined" />
+        :aria-invalid="!!error" :aria-describedby="description(error, passwordRules)" />
       <button v-if="type === 'password'" type="button" class="icon-action"
         :aria-label="(revealed ? '隐藏' : '显示') + label" :aria-controls="id"
         @click="revealed = !revealed">
         <Icon :name="revealed ? 'eyeOff' : 'eye'" />
       </button>
     </div>
+    <PasswordRules v-if="passwordRules" :id="id + '-rules'" :password="model" />
     <p v-if="error" :id="id + '-error'" role="alert">{{ error }}</p>
   </div>
 </template>
@@ -63,7 +69,7 @@ button.icon-action { min-height: var(--control-height); margin-block: calc(-1 * 
   .well:where(:hover:not(:has(:disabled))) { border-color: var(--field-edge) }
 }
 .well.invalid { --focus: var(--danger); border-color: var(--danger) }
-p { color: var(--danger); font: var(--body-small) }
+[role="alert"] { color: var(--danger); font: var(--body-small) }
 .well:focus-within {
   border-color: var(--focus);
   box-shadow: var(--rim);

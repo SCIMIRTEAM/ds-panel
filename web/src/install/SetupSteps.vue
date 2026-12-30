@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { passwordErrors } from '../ui/password'
 import Card from '../ui/Card.vue'
 import Field from '../ui/Field.vue'
 import Icon from '../ui/Icon.vue'
@@ -31,7 +32,7 @@ const error = ref('')
 const title = ref<HTMLElement>()
 const errorField = ref('')
 const fields: Record<string, string> = {
-  bad_name: 'name', bad_email: 'email', bad_timezone: 'timezone', bad_password: 'confirm',
+  bad_name: 'name', bad_email: 'email', bad_timezone: 'timezone', password_mismatch: 'confirm',
 
 }
 const sources = [{ value: 'bundled', label: '随包数据库' }, { value: 'external', label: '外部数据库' }]
@@ -78,7 +79,7 @@ const errors: Record<string, string> = {
   bad_name: '站点名称需为 1 至 80 个可见字符。',
   bad_timezone: '请输入有效时区，如 UTC。',
   bad_currency: '请选择支持的结算币种。',
-  bad_password: '两次密码须一致，符合复杂度要求且不含邮箱。',
+  ...passwordErrors,
   bad_email: '请输入完整的管理员邮箱。',
   session_required: '安装会话已过期，请在本机重新签发安装码并刷新。',
   conflict: '安装进行中或确认信息已失效，请核对安装状态。',
@@ -135,7 +136,7 @@ async function advance() {
     step.value++
     await focusStep()
   } catch (err) {
-    errorField.value = err instanceof InstallError ? fields[err.message] || '' : ''
+    errorField.value = err instanceof InstallError ? fields[err.message] || (err.message in passwordErrors ? 'password' : '') : ''
     error.value = (err instanceof InstallError && errors[err.message]) || (step.value === 4 ? '检测中断，请检查网络后重试。' : '结果未知，请核对安装状态。')
   } finally {
     database.migrationPassword = database.runtimePassword = site.password = site.confirm = ''
@@ -211,10 +212,9 @@ async function advance() {
       </Card>
       <Card :entrance="1">
         <template #title><Icon name="user" module />首位管理员</template>
-        <template #action><HintIcon label="管理员密码要求" text="至少 12 位，含大写、小写、数字、符号中的三类和 6 个不同字符。" /></template>
         <Field v-model.trim="site.email" :error="errorField === 'email' ? error : undefined" label="管理员邮箱" autocomplete="username" inputmode="email" required />
         <div class="form-grid">
-          <Field v-model="site.password" type="password" label="管理员密码" autocomplete="new-password" required />
+          <Field v-model="site.password" password-rules :error="errorField === 'password' ? error : undefined" type="password" label="管理员密码" autocomplete="new-password" required />
           <Field v-model="site.confirm" :error="errorField === 'confirm' ? error : undefined" type="password" label="确认密码" autocomplete="new-password" required />
         </div>
       </Card>

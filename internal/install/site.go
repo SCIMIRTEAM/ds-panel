@@ -77,8 +77,8 @@ func (s SiteInput) prepare(ctx context.Context, origin string) (Settings, owner,
 	if err != nil {
 		return Settings{}, owner{}, ErrInput("bad_email")
 	}
-	if !identity.Strong(s.Password, s.Confirm, email) {
-		return Settings{}, owner{}, ErrInput("bad_password")
+	if code := identity.ValidateNewPassword(s.Password, s.Confirm, email); code != "" {
+		return Settings{}, owner{}, ErrInput(code)
 	}
 	hash, err := identity.Hash(ctx, s.Password)
 	if err != nil {

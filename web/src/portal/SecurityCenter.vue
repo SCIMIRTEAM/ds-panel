@@ -4,7 +4,6 @@ import Card from '../ui/Card.vue'
 import Field from '../ui/Field.vue'
 import Icon from '../ui/Icon.vue'
 import PageHeader from '../ui/PageHeader.vue'
-import HintIcon from '../ui/HintIcon.vue'
 import LoadState from '../ui/LoadState.vue'
 import PillButton from '../ui/PillButton.vue'
 import Segments from '../ui/Segments.vue'
@@ -12,7 +11,7 @@ import Sheet from '../ui/Sheet.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
 import Activity from './Activity.vue'
 import Reauth from './Reauth.vue'
-import { api, date, message, passwordHint, refresh, session } from './api'
+import { api, date, message, refresh, session } from './api'
 
 type Login = { id: string; created: string; seen: string; expires: string; current: boolean }
 type Binding = { secret: string; uri: string }
@@ -126,11 +125,10 @@ function ask(action: string) {
       </Card>
       <Card class="span-6">
         <template #title><Icon name="sliders" module />修改密码</template>
-        <template #action><HintIcon label="密码要求" :text="passwordHint" /></template>
         <form class="stack" method="post" @submit.prevent="changePassword">
           <Field v-model="current" type="password" label="当前密码" autocomplete="current-password" required />
           <div class="form-grid">
-            <Field v-model="password" type="password" label="新密码" autocomplete="new-password" required />
+            <Field v-model="password" password-rules type="password" label="新密码" autocomplete="new-password" required />
             <Field v-model="confirm" type="password" label="确认新密码" autocomplete="new-password" required />
           </div>
           <p class="form-help">修改后，其他设备将退出登录。</p>

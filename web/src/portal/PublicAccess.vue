@@ -9,7 +9,7 @@ import DotGlobe from '../ui/DotGlobe.vue'
 import SiteBrand from '../ui/SiteBrand.vue'
 import ThemeSwitcher from '../ui/ThemeSwitcher.vue'
 import AnnouncementList from './AnnouncementList.vue'
-import { api, message, passwordHint, type State } from './api'
+import { api, message, type State } from './api'
 import type { Announcement } from './support'
 
 const props = defineProps<{ state: State }>()
@@ -99,10 +99,9 @@ async function submit() {
           <p v-if="recover" class="form-help">请向管理员获取一次性恢复令牌，15 分钟内有效。</p>
           <Field v-model.trim="email" icon="mail" label="邮箱" autocomplete="username" inputmode="email" required />
           <Field v-if="recover" v-model="code" icon="key" label="恢复令牌" type="password" autocomplete="off" required />
-          <Field v-model="password" icon="lock" :label="recover ? '新密码' : '密码'" type="password"
+          <Field v-model="password" :password-rules="register || recover" icon="lock" :label="recover ? '新密码' : '密码'" type="password"
             :autocomplete="register || recover ? 'new-password' : 'current-password'" required />
           <Field v-if="register || recover" v-model="confirm" icon="lock" label="确认密码" type="password" autocomplete="new-password" required />
-          <p v-if="register || recover" class="form-help">{{ passwordHint }}</p>
         </template>
         <p v-if="error" role="alert">{{ error }}</p>
         <div class="form-actions">

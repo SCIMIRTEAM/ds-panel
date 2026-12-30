@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-31
+
+### 变更
+
+- 安装、注册、修改和重置密码统一为至少 7 位，须含大写、小写和符号。输入时逐项打勾，已有密码可照常登录。
+
 ## [0.1.2] - 2026-12-31
 
 ### 变更
@@ -53,7 +59,8 @@
 - 加密备份与隔离恢复（口令或密钥文件加密、恢复隔离标记与一致性核对）。
 - 部署方式：Docker Compose（含镜像内许可证清单与健康检查）、Linux 原生安装与 systemd 部署脚本、Windows PowerShell 安装脚本。
 
-[Unreleased]: https://github.com/SCIMIRTEAM/ds-panel/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/SCIMIRTEAM/ds-panel/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/SCIMIRTEAM/ds-panel/releases/tag/v0.1.3
 [0.1.2]: https://github.com/SCIMIRTEAM/ds-panel/releases/tag/v0.1.2
 [0.1.1]: https://github.com/SCIMIRTEAM/ds-panel/releases/tag/v0.1.1
 [0.1.0]: https://github.com/SCIMIRTEAM/ds-panel/releases/tag/v0.1.0

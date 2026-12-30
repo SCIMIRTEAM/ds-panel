@@ -1,3 +1,4 @@
+import { passwordErrors } from '../ui/password'
 import { ref } from 'vue'
 import type { Mode } from '../themes/mode'
 
@@ -44,7 +45,8 @@ const messages: Record<string, string> = {
   payment_unconfigured: '正式站尚未启用支付渠道，请联系站点管理员配置收款。',
   payment_unavailable: '当前站点尚未开放支付，订单仍为待支付。',
   registration_closed: '站点已关闭注册。',
-  invalid_input: '请检查填写的内容、密码强度及两次输入是否一致。',
+  ...passwordErrors,
+  invalid_input: '请检查填写的内容。',
   invalid_credentials: '验证失败，请核对凭据和动态码。',
   reauth_required: '请先重新验证身份，然后再执行此操作。',
   session_required: '会话已失效，请重新登录。',
@@ -151,7 +153,6 @@ export class ApiError extends Error {
     this.data = data
   }
 }
-export const passwordHint = '至少 12 位，含大写、小写、数字、符号中的三类，至少 6 个不同字符。'
 export function message(err: unknown) {
   return err instanceof Error && messages[err.message] || '请求未完成，请检查连接后重试。'
 }

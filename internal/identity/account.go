@@ -49,8 +49,11 @@ func (r *request) register() error {
 	if !r.allow(email) {
 		return limited
 	}
-	if err != nil || !Strong(r.in.Password, r.in.Confirm, email) {
+	if err != nil {
 		return invalid
+	}
+	if code := ValidateNewPassword(r.in.Password, r.in.Confirm, email); code != "" {
+		return problem{422, code}
 	}
 	var enabled bool
 	if err := r.row("SELECT value::boolean FROM registration_setting FOR SHARE").Scan(&enabled); err != nil {
@@ -82,8 +85,11 @@ func (r *request) recoverPassword() error {
 	if !r.allow(email) {
 		return limited
 	}
-	if err != nil || !Strong(r.in.Password, r.in.Confirm, email) {
+	if err != nil {
 		return invalid
+	}
+	if code := ValidateNewPassword(r.in.Password, r.in.Confirm, email); code != "" {
+		return problem{422, code}
 	}
 	// Pay the same password hashing cost regardless of account or grant existence.
 	phc, err := Hash(r.ctx, r.in.Password)
@@ -150,8 +156,11 @@ func (r *request) password() error {
 	if !Verify(r.ctx, r.in.Current, phc) {
 		return credentials
 	}
-	if !Strong(r.in.Password, r.in.Confirm, r.actor.Email) || r.in.Current == r.in.Password {
-		return invalid
+	if code := ValidateNewPassword(r.in.Password, r.in.Confirm, r.actor.Email); code != "" {
+		return problem{422, code}
+	}
+	if r.in.Current == r.in.Password {
+		return problem{422, "password_unchanged"}
 	}
 	next, err := Hash(r.ctx, r.in.Password)
 	if err != nil {

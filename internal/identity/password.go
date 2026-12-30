@@ -29,36 +29,41 @@ func Email(input string) (string, error) {
 	return s, nil
 }
 
-func Strong(password, confirm, email string) bool {
-	if password != confirm || len(password) > 256 || utf8.RuneCountInString(password) < 12 ||
-		!utf8.ValidString(password) || strings.Contains(strings.ToLower(password), email) {
-		return false
+// ValidateNewPassword returns a public error code for new credentials only.
+func ValidateNewPassword(password, confirm, email string) string {
+	if len(password) > 256 {
+		return "password_too_long"
 	}
-	var lower, upper, number, other bool
-	unique := make(map[rune]bool)
+	if !utf8.ValidString(password) || strings.IndexFunc(password, unicode.IsControl) >= 0 {
+		return "password_invalid"
+	}
+	if utf8.RuneCountInString(password) < 7 {
+		return "password_too_short"
+	}
+	var lower, upper, symbol bool
 	for _, r := range password {
-		if unicode.IsControl(r) {
-			return false
-		}
-		unique[r] = true
 		switch {
 		case unicode.IsLower(r):
 			lower = true
 		case unicode.IsUpper(r):
 			upper = true
-		case unicode.IsDigit(r):
-			number = true
-		case !unicode.IsSpace(r):
-			other = true
+		case !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsSpace(r):
+			symbol = true
 		}
 	}
-	n := 0
-	for _, ok := range []bool{lower, upper, number, other} {
-		if ok {
-			n++
-		}
+	switch {
+	case !upper:
+		return "password_upper"
+	case !lower:
+		return "password_lower"
+	case !symbol:
+		return "password_symbol"
+	case email != "" && strings.Contains(strings.ToLower(password), email):
+		return "password_email"
+	case password != confirm:
+		return "password_mismatch"
 	}
-	return n >= 3 && len(unique) >= 6
+	return ""
 }
 
 func derive(ctx context.Context, password string, salt []byte) ([]byte, error) {

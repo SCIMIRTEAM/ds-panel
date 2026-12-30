@@ -109,11 +109,12 @@ test('ordinary startup stays closed, expired and consumed codes require local re
     await page.getByRole('button', { name: '刷新状态' }).click()
     await expect(page.getByText('安装码已过期')).toBeVisible()
     const code = app.issue('reissue-code')
+    await app.restart(async () => {})
     await page.reload()
     await page.getByLabel('一次性安装码', { exact: true }).fill(code)
     await page.getByRole('button', { name: '验证并检测环境' }).click()
     await expect(page.getByText('检测结果')).toBeVisible()
-    await page.context().clearCookies()
+    await app.restart(async () => {})
     await page.reload()
     await expect(page.getByText('安装码已使用')).toBeVisible()
     await expect(page.locator('form')).toHaveCount(0)
@@ -211,7 +212,7 @@ for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger', '
       const app = await site(page, external ? {
         DS_EXTERNAL_DB_ADDR: db.DS_DB_ADDR, DS_EXTERNAL_DB_NAME: db.DS_DB_NAME,
       } : db)
-      const password = randomBytes(24).toString('base64url') + '1zA!'
+      const password = source === 'security' ? 'Aaaaaa!' : randomBytes(24).toString('base64url') + '1zA!'
       const email = 'Admin@example.invalid'
       const field = (label: string) => page.getByLabel(label, { exact: true })
       const button = (name: string) => page.getByRole('button', { name, exact: true })
@@ -277,7 +278,21 @@ for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger', '
         await field('站点名称').fill('星空站点')
         if (external || source === 'commerce') await field('正式').check()
         await field('管理员邮箱').fill(email)
+        if (source === 'security') {
+          await page.setViewportSize({ width: 360, height: 840 })
+          const rules = page.locator('.password-rules')
+          await expect(rules).toBeVisible()
+          await expect(rules.locator('.met')).toHaveCount(0)
+          await field('管理员密码').fill('Aaaaa!')
+          await expect(rules.locator('.met')).toHaveCount(3)
+          await field('管理员密码').fill('Aaaaaa1')
+          await expect(rules.locator('.met')).toHaveText(['✓7 位以上', '✓大写', '✓小写'])
+          await field('确认密码').fill('Aaaaaa1')
+          await button('核对安装信息').click()
+          await expect(page.getByRole('alert')).toContainText('缺少符号')
+        }
         await field('管理员密码').fill(password)
+        await expect(page.locator('.password-rules .met')).toHaveCount(4)
         await field('确认密码').fill(randomBytes(8).toString('hex'))
         await button('核对安装信息').click()
         await expect(page.getByRole('alert')).toContainText('两次密码须一致')
@@ -467,10 +482,12 @@ async function registerMember(admin: Page, visitor: Page, origin: string, ownerP
   await expect(admin.getByRole('button', { name: '关闭注册' })).toBeVisible()
   await layout(admin)
   await visitor.goto(origin + '/login')
+  await expect(visitor.locator('.password-rules')).toHaveCount(0)
   await visitor.getByRole('link', { name: '注册账号' }).click()
   await field('邮箱').fill(email)
   await layout(visitor)
   await field('密码').fill(password)
+  await expect(visitor.locator('.password-rules .met')).toHaveCount(4)
   await field('确认密码').fill(password)
   await click('创建账号')
   await expect(visitor.getByRole('status')).toContainText('注册请求已处理')
@@ -499,6 +516,7 @@ async function securityJourney(admin: Page, visitor: Page, origin: string, owner
   await field('当前密码').fill(password)
   password = randomBytes(18).toString('hex') + '2rA!'
   await field('新密码').fill(password)
+  await expect(visitor.locator('.password-rules .met')).toHaveCount(4)
   await field('确认新密码').fill(password)
   await click('更新密码')
   await expect(visitor.getByRole('status')).toContainText('密码已更改')
@@ -554,6 +572,7 @@ async function securityJourney(admin: Page, visitor: Page, origin: string, owner
   await field('恢复令牌').fill(grant)
   password = randomBytes(18).toString('hex') + '1eQ!'
   await field('新密码').fill(password)
+  await expect(visitor.locator('.password-rules .met')).toHaveCount(4)
   await field('确认密码').fill(password)
   await click('重设密码')
   await expect(visitor.getByRole('status')).toContainText('密码已更新')
