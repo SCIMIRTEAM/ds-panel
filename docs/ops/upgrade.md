@@ -1,28 +1,28 @@
-# Upgrades
+# 升级
 
-Starting the server does not run migrations. If the database schema is older than the server expects, the server enters maintenance mode until you run `ds-panel migrate`.
+启动服务不会自动执行数据库迁移。如果数据库结构比服务端要求的版本旧，服务会进入维护模式，直到执行 `ds-panel migrate`。
 
-Check the [migrations](../../db/migrations/) between your version and the target version, and make sure installed plugins declare a compatible `core` version range. Upgrading the application does not upgrade PostgreSQL.
+检查当前版本与目标版本之间的[迁移文件](../../db/migrations/)，并确认已安装插件声明的 `core` 版本范围兼容目标版本。升级应用不会升级 PostgreSQL。
 
-## Native installation
+## 原生部署
 
-1. Stop the service.
-2. [Create a backup](backup-restore.md).
-3. Build or install the new binary. On Windows, rerun `scripts/install.ps1` with the new executable and the existing paths.
-4. Run the migration as the original service user, using the original schema owner:
+1. 停止服务。
+2. [创建备份](backup-restore.md)。
+3. 构建或安装新版本程序。Windows 上使用新程序和原有路径重新运行 `scripts/install.ps1`。
+4. 以原服务用户运行迁移，数据库使用原 schema 的所有者账号：
 
 ```sh
 DS_DB_USER=ds_migration DS_DB_PASSWORD_FILE=/private/source-migration \
   ./bin/ds-panel migrate --data "$HOME/.ds-panel/data" --key-file "$HOME/.ds-panel/keys/root.key"
 ```
 
-In PowerShell, set `DS_DB_USER` and `DS_DB_PASSWORD_FILE` in the current session and pass the same absolute paths.
+在 PowerShell 中，为当前会话设置 `DS_DB_USER` 和 `DS_DB_PASSWORD_FILE`，并传入相同的绝对路径。
 
-5. Remove the migration credentials and start the service.
+5. 移除迁移凭据，启动服务。
 
 ## Docker Compose
 
-From `deploy/`, keep the existing project name, ports, volumes and site URL:
+在 `deploy/` 中执行，保持原有的项目名、端口、数据卷和站点地址：
 
 ```sh
 docker compose stop app
@@ -32,16 +32,16 @@ docker compose -f docker-compose.yml -f install.yml run --rm --no-deps app migra
 docker compose up -d app
 ```
 
-`install.yml` provides the migration credentials only to the one-off migration container. The final command starts the application with the runtime account.
+`install.yml` 只向一次性迁移容器提供迁移凭据。最后一条命令使用运行账号启动应用。
 
-## After upgrading
+## 升级后检查
 
-Check that `/healthz` and `/readyz` return 200. Sign in and review `/admin/overview` and `/admin/ledger`.
+确认 `/healthz` 和 `/readyz` 返回 200，然后登录并查看 `/admin/overview` 和 `/admin/ledger`。
 
-Migrations run in a single transaction under a local lock and a database advisory lock. Running `migrate` again does nothing once all migrations are applied.
+迁移会获取本机锁和数据库咨询锁，并在单个事务中执行。所有迁移完成后，再次运行 `migrate` 不会做任何更改。
 
-## Failure and rollback
+## 失败与回退
 
-If migration fails, check the database permissions, disk space and [diagnostic codes](README.md#diagnostic-codes). Do not delete installation markers or run `init` again.
+迁移失败时，检查数据库权限、磁盘空间和[诊断编号](README.md#诊断编号)。不要删除安装标记，也不要重新运行 `init`。
 
-Roll back only the binary if the previous version supports the current schema. Otherwise, restore the pre-upgrade backup and use the matching previous binary. Reconcile any transactions made after the upgrade before restoring.
+只有旧版本程序支持当前数据库结构时，才能仅回退程序。否则，恢复升级前的备份，并使用对应的旧版本程序。恢复前先核对升级后产生的交易。
