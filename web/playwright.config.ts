@@ -7,7 +7,8 @@ const baseURL = `http://127.0.0.1:${port}`
 
 export default defineConfig({
   testDir: './tests',
-  workers: 3,
+  workers: process.env.CI ? 2 : 3,
+  reporter: process.env.CI ? [['list', { printSteps: false }]] : undefined,
   use: {
     baseURL,
     channel: process.env.CHROMIUM_PATH || existsSync(chromium.executablePath()) ? undefined : 'chrome',

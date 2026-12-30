@@ -5,19 +5,24 @@ import { once } from 'node:events'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createDiagnostics } from './diagnostics'
 
 // Keep transient installation credentials out of browser trace archives.
 test.use({ trace: 'off', reducedMotion: 'reduce' })
 
 let root: string
 let binary: string
+let pgfixture: string
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('DS_')))
 
 test.beforeAll(() => {
   test.setTimeout(120_000)
   root = mkdtempSync(join(tmpdir(), 'ds-panel-browser-'))
-  binary = join(root, process.platform === 'win32' ? 'ds-panel.exe' : 'ds-panel')
+  const ext = process.platform === 'win32' ? '.exe' : ''
+  binary = join(root, 'ds-panel' + ext)
+  pgfixture = join(root, 'pgfixture' + ext)
   execFileSync('go', ['build', '-o', binary, './cmd/ds-panel'], { cwd: '..', env })
+  execFileSync('go', ['build', '-o', pgfixture, './tests/pgfixture'], { cwd: '..', env })
 })
 
 test.afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -33,7 +38,8 @@ async function site(page: Page, config: Record<string, string> = {}) {
   }
   let child = start('127.0.0.1:0')
   try {
-    await expect.poll(() => logs.includes('HTTP listening on')).toBe(true)
+    await expect.poll(() => logs.includes('HTTP listening on') || child.exitCode !== null, { timeout: 20_000 }).toBe(true)
+    expect(logs.includes('HTTP listening on'), `server did not listen (exit=${child.exitCode})`).toBe(true)
     const origin = 'http://' + logs.match(/127\.0\.0\.1:\d+/)![0]
     const requests: string[] = []
     page.on('request', req => { requests.push(req.url()) })
@@ -53,7 +59,8 @@ async function site(page: Page, config: Record<string, string> = {}) {
         await offline()
         const at = logs.length
         child = start(new URL(origin).host)
-        await expect.poll(() => logs.slice(at).includes('HTTP listening on')).toBe(true)
+        await expect.poll(() => logs.slice(at).includes('HTTP listening on') || child.exitCode !== null, { timeout: 20_000 }).toBe(true)
+        expect(logs.slice(at).includes('HTTP listening on'), `server did not listen after restart (exit=${child.exitCode})`).toBe(true)
       },
       async stop() {
         if (child.exitCode !== null || child.signalCode !== null) return
@@ -181,19 +188,24 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
 for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger']) {
   test(source === 'security' ? 'security · registration, challenge, administration and revocation'
-    : source + ' · PostgreSQL install, concurrent confirmation, sign in and logout', async ({ page, browser }) => {
+    : source + ' · PostgreSQL install, concurrent confirmation, sign in and logout', async ({ page, browser }, testInfo) => {
     test.skip(!process.env.DS_TEST_PG_DSN, 'Requires a disposable loopback PostgreSQL cluster')
     test.setTimeout(90_000)
+    const diag = createDiagnostics(testInfo)
+    diag.track(page, 'admin')
+    let failed = false
     const dir = mkdtempSync(join(root, 'db-'))
-    const fixture = spawn('go', ['run', './tests/pgfixture', dir], { cwd: '..' })
+    const fixture = spawn(pgfixture, [dir], { cwd: '..' })
     let output = ''
     fixture.stdout.on('data', data => { output += data })
     const done = once(fixture, 'close')
     try {
+      diag.phase('pgfixture')
       await expect.poll(() => output.includes('\n') || fixture.exitCode !== null, { timeout: 30000 }).toBe(true)
       const db: Record<string, string> = JSON.parse(output.split('\n')[0])
       const external = source === 'external'
       if (source === 'ledger' || source === 'commerce') db.DS_DEMO_TOPUP = 'true'
+      diag.phase('boot-site')
       const app = await site(page, external ? {
         DS_EXTERNAL_DB_ADDR: db.DS_DB_ADDR, DS_EXTERNAL_DB_NAME: db.DS_DB_NAME,
       } : db)
@@ -215,6 +227,7 @@ for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger']) 
         }
       }
       try {
+        diag.phase('install-wizard')
         await page.emulateMedia({ colorScheme: external ? 'light' : 'dark' })
         const code = app.issue('init')
         await page.goto(app.origin)
@@ -256,6 +269,7 @@ for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger']) 
 
         // Share only the already claimed cookie, as if two browsers resumed one
         // installation. Release both confirmations at the same network boundary.
+        diag.phase('concurrent-submit')
         const second = await browser.newContext({ storageState: await page.context().storageState() })
         try {
           const other = await second.newPage()
@@ -276,7 +290,7 @@ for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger']) 
             await route.fulfill({ response: first })
           })
           await button('确认并安装').click()
-          await expect.poll(() => statuses.slice().sort()).toEqual([201, 409])
+          await expect.poll(() => statuses.slice().sort(), { timeout: 20_000 }).toEqual([201, 409])
           if (statuses[0] === 409) {
             await expect(page.getByRole('alert')).toContainText('确认信息已失效')
             await page.getByRole('link', { name: '查看首页' }).click()
@@ -287,6 +301,7 @@ for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger']) 
           await second.close()
         }
 
+        diag.phase('admin-login')
         expect((await page.request.get(app.origin + '/api/v1/install/status')).status()).toBe(404)
         await checkView()
         await field('邮箱').fill(email)
@@ -312,9 +327,11 @@ for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger']) 
           expect(await app.leaked(value)).toBe(false)
         }
         if (source === 'security' || source === 'commerce' || source === 'ledger') {
+          diag.phase(source + '-journey')
           const visitor = await browser.newContext({ colorScheme: 'light', reducedMotion: 'reduce' })
           try {
             const user = await visitor.newPage()
+            diag.track(user, 'user')
             if (source === 'security') await securityJourney(page, user, app.origin, password)
             else await commerceJourney(page, user, app.origin, password, async () => {
               fixture.stdin.write('expire-quotes\n')
@@ -335,6 +352,7 @@ for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger']) 
             await visitor.close()
           }
         }
+        diag.phase('logout-and-maintenance')
         expect(await page.evaluate(async () => (await fetch('/api/v1/auth/logout', { method: 'POST' })).status)).toBe(403)
         await button('退出登录').click()
         await expect(page).toHaveURL(app.origin + '/login')
@@ -346,9 +364,17 @@ for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger']) 
         await expect(page.locator('body')).toContainText('DS-I301')
         await expect(page.getByRole('heading', { name: '站点维护' })).toBeVisible()
         await checkView()
+      } catch (err) {
+        failed = true
+        throw err
       } finally {
+        await diag.flushOnFailure(failed)
         await app.stop()
       }
+    } catch (err) {
+      failed = true
+      await diag.flushOnFailure(true)
+      throw err
     } finally {
       fixture.stdin.end()
       await done
@@ -534,6 +560,7 @@ async function commerceJourney(admin: Page, user: Page, origin: string, ownerPas
   await save()
   await manage('上架')
   await manage('确认上架')
+  await expect(admin.getByRole('dialog')).toHaveCount(0)
   await expect(admin.getByText('已上架', { exact: true })).toBeVisible()
   await layout(admin)
   const updated = admin.waitForResponse('**/api/v1/auth/theme')

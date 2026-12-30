@@ -38,10 +38,16 @@ const accountId = ref('')
 const remoteSku = ref('')
 const optionMap = ref<Record<string, string>>({})
 
-async function load() {
+async function fetchCatalog() {
   failure.value = ''
   try { catalog.value = (await api<{ catalog: Catalog }>('admin/products')).catalog }
   catch (err) { failure.value = message(err) }
+}
+async function load() {
+  if (busy.value) return
+  busy.value = true
+  try { await fetchCatalog() }
+  finally { busy.value = false }
 }
 function edit(view: keyof typeof forms, product?: Product, upstream?: Upstream) {
   if (busy.value) return
@@ -71,6 +77,7 @@ async function save() {
   error.value = ''
   const p = selected.value
   try {
+    let nextNotice = ''
     switch (form.value) {
       case 'product': {
         const schema = Object.fromEntries(options.value.map(o => [o.key.trim(), o.values.split(/[,，]/).map(v => v.trim())]))
@@ -80,28 +87,29 @@ async function save() {
         }
         await api('admin/products', { id: p?.id, version: p?.version, name: name.value, sku: sku.value,
           purchaseLimit: parseInt(limit.value, 10), optionsSchema: schema })
-        notice.value = p ? '商品资料已更新' : '草稿已保存'
+        nextNotice = p ? '商品资料已更新' : '草稿已保存'
         break
       }
       case 'account':
         await api('admin/upstreams', account.value)
-        notice.value = '上游账号已保存'
+        nextNotice = '上游账号已保存'
         break
       case 'price':
         await api('admin/prices', { productId: p!.id, cycle: cycle.value, currency, amountMinor: amount.value,
           renewMinor: renew.value, validFrom: validFrom.value ? new Date(validFrom.value).toISOString() : undefined })
-        notice.value = '价格已更新'
+        nextNotice = '价格已更新'
         break
       case 'mapping':
         await api('admin/mappings', { productId: p!.id, accountId: accountId.value, remoteSku: remoteSku.value, optionMap: optionMap.value })
-        notice.value = '映射已更新'
+        nextNotice = '映射已更新'
         break
       case 'status':
         await api('admin/products/status', { id: p!.id, version: p!.version, status: status.value })
-        notice.value = '商品' + publications[status.value]
+        nextNotice = '商品' + publications[status.value]
     }
+    await fetchCatalog()
     open.value = false
-    await load()
+    notice.value = nextNotice
   } catch (err) { error.value = message(err) }
   finally { busy.value = false }
 }
@@ -115,7 +123,7 @@ onMounted(load)
         <Icon name="order" :size="16" />订单管理
       </a>
       <PillButton variant="ghost" icon="refresh" :disabled="busy" @click="load">刷新</PillButton>
-      <PillButton icon="plus" @click="edit('product')">新增商品</PillButton>
+      <PillButton icon="plus" :disabled="busy" @click="edit('product')">新增商品</PillButton>
     </template>
   </PageHeader>
 
@@ -134,7 +142,7 @@ onMounted(load)
       <template #action>
         <div class="action-row">
           <a class="pill-link" href="/admin/upstreams">上游管理</a>
-          <PillButton variant="secondary" icon="plus" @click="edit('account')">新增账号</PillButton>
+          <PillButton variant="secondary" icon="plus" :disabled="busy" @click="edit('account')">新增账号</PillButton>
         </div>
       </template>
       <div v-if="accounts.length" class="account-list">
@@ -145,7 +153,7 @@ onMounted(load)
           </div>
           <div class="row">
             <StatusBadge :status="a.status === 'enabled' ? 'normal' : 'suspended'" :label="a.status === 'enabled' ? '已启用' : '已停用'" />
-            <PillButton variant="ghost" size="small" icon="edit" @click="edit('account', undefined, a)">编辑账号</PillButton>
+            <PillButton variant="ghost" size="small" icon="edit" :disabled="busy" @click="edit('account', undefined, a)">编辑账号</PillButton>
           </div>
         </div>
       </div>
@@ -197,12 +205,12 @@ onMounted(load)
 
         <template v-if="p.status !== 'archived'" #footer>
           <div class="action-row">
-            <PillButton variant="secondary" size="small" icon="edit" @click="edit('product', p)">编辑商品</PillButton>
-            <PillButton variant="secondary" size="small" icon="receipt" @click="edit('price', p)">追加价格</PillButton>
-            <PillButton variant="secondary" size="small" icon="upstream" @click="edit('mapping', p)">追加映射</PillButton>
-            <PillButton variant="ghost" size="small" @click="transition(p, 'archived')">归档</PillButton>
-            <PillButton v-if="p.status === 'published'" variant="secondary" size="small" @click="transition(p, 'offline')">下架</PillButton>
-            <PillButton v-else size="small" icon="check" @click="transition(p, 'published')">上架</PillButton>
+            <PillButton variant="secondary" size="small" icon="edit" :disabled="busy" @click="edit('product', p)">编辑商品</PillButton>
+            <PillButton variant="secondary" size="small" icon="receipt" :disabled="busy" @click="edit('price', p)">追加价格</PillButton>
+            <PillButton variant="secondary" size="small" icon="upstream" :disabled="busy" @click="edit('mapping', p)">追加映射</PillButton>
+            <PillButton variant="ghost" size="small" :disabled="busy" @click="transition(p, 'archived')">归档</PillButton>
+            <PillButton v-if="p.status === 'published'" variant="secondary" size="small" :disabled="busy" @click="transition(p, 'offline')">下架</PillButton>
+            <PillButton v-else size="small" icon="check" :disabled="busy" @click="transition(p, 'published')">上架</PillButton>
           </div>
         </template>
       </Card>

@@ -99,9 +99,7 @@ async function startCheckout() {
   } catch (err) { error.value = message(err) }
   finally { busy.value = false }
 }
-async function load(start = 0) {
-  if (busy.value) return
-  busy.value = true
+async function fetchList(start = 0) {
   failure.value = ''
   const q = new URLSearchParams({ status: status.value, offset: String(start), sort: sortKey.value, direction: direction.value })
   if (delivery.value) q.set('delivery', delivery.value)
@@ -112,6 +110,11 @@ async function load(start = 0) {
     list.value = (await api<{ orders: Order[] }>(path + '?' + q)).orders
     offset.value = start
   } catch (err) { failure.value = message(err) }
+}
+async function load(start = 0) {
+  if (busy.value) return
+  busy.value = true
+  try { await fetchList(start) }
   finally { busy.value = false }
 }
 async function checkBalance() {
@@ -132,11 +135,11 @@ async function change(action: 'cancel' | 'pay' | 'balance' | 'refund') {
   try {
     const body = { id: o.id, version: o.version, ...(action === 'refund' ? { reason: reason.value } : {}) }
     await api(path + '/' + action, body, action + '-' + o.id + '-' + o.version)
+    await fetchList(offset.value)
     open.value = false
     notice.value = action === 'refund' ? '整单冲正已入账' : action === 'cancel' ? '订单已取消' : '余额支付成功'
   } catch (err) { error.value = message(err) }
   finally { busy.value = false }
-  if (!error.value) await load(offset.value)
 }
 onMounted(async () => {
   if (props.admin && location.hash) {
@@ -245,7 +248,7 @@ onMounted(async () => {
               </td>
               <td data-label="操作">
                 <div class="row-action">
-                  <PillButton variant="secondary" size="small" icon="right" @click="detail(o)">查看详情</PillButton>
+                  <PillButton variant="secondary" size="small" icon="right" :disabled="busy" @click="detail(o)">查看详情</PillButton>
                 </div>
               </td>
             </tr>

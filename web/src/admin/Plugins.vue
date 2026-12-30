@@ -210,9 +210,7 @@ function isConditionallyRequired(field: string) {
   return false
 }
 
-async function load() {
-  if (busy.value) return
-  busy.value = true
+async function fetchAll() {
   failure.value = ''
   try {
     const q = new URLSearchParams()
@@ -228,6 +226,12 @@ async function load() {
     deliveries.value = eRes.deliveries
     loaded.value = true
   } catch (err) { failure.value = message(err) }
+}
+
+async function load() {
+  if (busy.value) return
+  busy.value = true
+  try { await fetchAll() }
   finally { busy.value = false }
 }
 
@@ -345,13 +349,14 @@ async function submitImport() {
     const res = await api<{ version: PluginVersion; installOrder: string[] }>('admin/plugins/import', {
       packageBase64: pkgBase64.value.trim(), envelope: env,
     })
+    marketRevision.value++
+    await fetchAll()
     importOpen.value = false
     pkgBase64.value = pkgFileName.value = envelopeText.value = ''
     notice.value = '已离线核验并导入 ' + res.version.manifest.id + '@' + res.version.version + '。'
   } catch (err) {
     error.value = err instanceof SyntaxError ? '签名信封的 JSON 格式无效。' : message(err)
   } finally { busy.value = false }
-  if (!error.value) { marketRevision.value++; await load() }
 }
 
 async function submitTrust() {
@@ -359,22 +364,24 @@ async function submitTrust() {
   busy.value = true
   error.value = notice.value = ''
   try {
+    let nextNotice = ''
     if (trustForm.value === 'key') {
       await api('admin/plugins/keys', {
         keyId: keyId.value.trim(), publisher: keyPublisher.value.trim(),
         publicKey: keyPubBase64.value.trim(), isTestKey: demoMode.value && keyIsTest.value, note: keyNote.value.trim(),
       })
-      notice.value = '信任根公钥已登记。'
+      nextNotice = '信任根公钥已登记。'
     } else {
       await api('admin/plugins/endpoints', {
         id: epId.value.trim(), name: epName.value.trim(), baseUrl: epUrl.value.trim(), status: 'enabled',
       })
-      notice.value = '授权 HTTPS 端点已保存。'
+      nextNotice = '授权 HTTPS 端点已保存。'
     }
+    await fetchAll()
     trustSheet.value = false
+    notice.value = nextNotice
   } catch (err) { error.value = message(err) }
   finally { busy.value = false }
-  if (!error.value) await load()
 }
 
 async function revokeKey(k: TrustKey) {
@@ -384,10 +391,14 @@ async function revokeKey(k: TrustKey) {
   try {
     await api('admin/plugins/keys/revoke', { keyId: k.keyId })
     void announceAppearance()
+    await fetchAll()
     notice.value = '已撤销签名密钥 ' + k.keyId + '。'
-  } catch (err) { failure.value = message(err) }
+  } catch (err) {
+    const errMsg = message(err)
+    await fetchAll()
+    failure.value = errMsg
+  }
   finally { busy.value = false }
-  await load()
 }
 
 async function saveGrants() {
@@ -401,9 +412,9 @@ async function saveGrants() {
       pluginId: p.pluginId, version: v.version, scope: 'site', capabilities: selectedGrants.value,
     })
     void announceAppearance()
-    notice.value = '已更新版本 ' + v.version + ' 的能力授权。'
-    detailView.value = 'overview'
     await refreshSelected(p.pluginId)
+    detailView.value = 'overview'
+    notice.value = '已更新版本 ' + v.version + ' 的能力授权。'
   } catch (err) { error.value = message(err) }
   finally { busy.value = false }
 }
@@ -439,8 +450,8 @@ async function saveSettings() {
     })
     expectedRev.value = res.settings.revision
     for (const k of Object.keys(formSecrets.value)) formSecrets.value[k] = ''
-    notice.value = '设置已保存至修订 #' + res.settings.revision + '。'
     await refreshSelected(p.pluginId)
+    notice.value = '设置已保存至修订 #' + res.settings.revision + '。'
   } catch (err) {
     if (err instanceof ApiError && err.message === 'settings_conflict') {
       conflictDiff.value = (err.data.diff as DiffItem[]) ?? []
@@ -458,9 +469,9 @@ async function restoreRevision(rev: number) {
     const res = await api<{ settings: SettingsRev }>('admin/plugins/settings/restore', {
       pluginId: p.pluginId, scope: 'site', targetRevision: rev,
     })
-    notice.value = '已恢复历史修订 #' + rev + '，生成新修订 #' + res.settings.revision + '。'
     await refreshSelected(p.pluginId)
     openSettings()
+    notice.value = '已恢复历史修订 #' + rev + '，生成新修订 #' + res.settings.revision + '。'
   } catch (err) { error.value = message(err) }
   finally { busy.value = false }
 }
@@ -475,8 +486,8 @@ async function runReadOnlyTest() {
     const res = await api<{ result: { ok: boolean; status?: string }; durationMs: number }>('admin/plugins/test', {
       pluginId: p.pluginId, version: v.version,
     })
-    testResult.value = '只读健康检查通过，耗时 ' + res.durationMs + ' 毫秒。'
     await refreshSelected(p.pluginId)
+    testResult.value = '只读健康检查通过，耗时 ' + res.durationMs + ' 毫秒。'
   } catch (err) { error.value = message(err) }
   finally { busy.value = false }
 }
@@ -487,37 +498,39 @@ async function runLifecycle(action: 'enable' | 'disable' | 'isolate' | 'upgrade'
   busy.value = true
   error.value = notice.value = ''
   try {
+    let nextNotice = ''
     if (action === 'enable') {
       await api('admin/plugins/enable', { pluginId: p.pluginId, version: targetVersion.value, area: area.value })
-      notice.value = '插件已通过检查并启用。'
+      nextNotice = '插件已通过检查并启用。'
     } else if (action === 'disable') {
       await api('admin/plugins/disable', { pluginId: p.pluginId })
-      notice.value = '插件已停用，授权已撤销。'
+      nextNotice = '插件已停用，授权已撤销。'
     } else if (action === 'isolate') {
       await api('admin/plugins/isolate', { pluginId: p.pluginId })
-      notice.value = '插件已隔离，调用与授权已阻断。'
+      nextNotice = '插件已隔离，调用与授权已阻断。'
     } else if (action === 'upgrade') {
       await api('admin/plugins/upgrade', {
         pluginId: p.pluginId, version: upgradeTarget.value, approveCapabilities: approveCaps.value,
       })
       targetVersion.value = upgradeTarget.value
-      notice.value = '已切换至版本 ' + upgradeTarget.value + '。'
-      detailView.value = 'overview'
+      nextNotice = '已切换至版本 ' + upgradeTarget.value + '。'
     } else if (action === 'uninstall') {
       await api('admin/plugins/uninstall', { pluginId: p.pluginId, purgeData: purgeData.value })
-      notice.value = purgeData.value ? '插件已卸载并清除私有 KV 与无引用凭据。' : '插件已卸载，配置历史与审计已保留。'
-      detailOpen.value = false
+      nextNotice = purgeData.value ? '插件已卸载并清除私有 KV 与无引用凭据。' : '插件已卸载，配置历史与审计已保留。'
     }
     await announceAppearance()
     marketRevision.value++
-    if (detailOpen.value) await refreshSelected(p.pluginId)
+    if (action !== 'uninstall' && detailOpen.value) await refreshSelected(p.pluginId)
+    await fetchAll()
+    if (action === 'upgrade') detailView.value = 'overview'
+    if (action === 'uninstall') detailOpen.value = false
+    notice.value = nextNotice
   } catch (err) {
     if (err instanceof ApiError && err.message === 'capability_approval_required') {
       requiredNewCaps.value = (err.data.added as string[]) ?? []
     }
     error.value = message(err)
   } finally { busy.value = false }
-  if (!error.value) await load()
 }
 
 async function submitReplay() {
@@ -527,21 +540,23 @@ async function submitReplay() {
   error.value = notice.value = ''
   try {
     await api('admin/plugins/events/replay', { eventId: d.eventId, pluginId: d.pluginId })
+    await fetchAll()
     replayOpen.value = false
     notice.value = '事件 ' + d.eventId + ' 已重新入队。'
   } catch (err) { error.value = message(err) }
   finally { busy.value = false }
-  if (!error.value) await load()
 }
 
 async function refreshSelected(pluginId: string) {
-  const res = await api<{ plugins: PluginItem[] }>('admin/plugins?id=' + encodeURIComponent(pluginId))
-  if (res.plugins[0]) {
-    selected.value = res.plugins[0]
-    if (!selected.value.versions.some(v => v.version === targetVersion.value)) {
-      targetVersion.value = selected.value.activeVersion || selected.value.versions[0]?.version || ''
+  try {
+    const res = await api<{ plugins: PluginItem[] }>('admin/plugins?id=' + encodeURIComponent(pluginId))
+    if (res.plugins[0]) {
+      selected.value = res.plugins[0]
+      if (!selected.value.versions.some(v => v.version === targetVersion.value)) {
+        targetVersion.value = selected.value.activeVersion || selected.value.versions[0]?.version || ''
+      }
     }
-  }
+  } catch (err) { failure.value = message(err) }
 }
 
 function targetOf(p: PluginItem) {
@@ -565,7 +580,7 @@ onMounted(load)
       subtitle="管理插件版本、授权与运行状态">
       <template #actions>
         <PillButton variant="ghost" icon="refresh" :disabled="busy" @click="marketRevision++; load()">刷新</PillButton>
-        <PillButton icon="upload" @click="error = ''; importOpen = true">离线导入</PillButton>
+        <PillButton icon="upload" :disabled="busy" @click="error = ''; importOpen = true">离线导入</PillButton>
       </template>
     </PageHeader>
     <Segments v-model="tab" class="tabs" label="插件管理视图" :options="[
@@ -581,7 +596,7 @@ onMounted(load)
     </Card>
 
     <Market v-else-if="tab === 'market' || tab === 'updates'" :updates="tab === 'updates'" :revision="marketRevision"
-      :keys="trustKeys" :endpoints="endpoints" :kinds="kindLabels" :cap-labels="capLabels" @changed="load" @upgrade="reviewUpgrade" />
+      :parent-busy="busy" :keys="trustKeys" :endpoints="endpoints" :kinds="kindLabels" :cap-labels="capLabels" @changed="load" @upgrade="reviewUpgrade" />
     <template v-else-if="tab === 'installed'">
       <PluginSlots v-if="!detailOpen" name="admin.plugin.settings" />
       <form class="filter-bar" @submit.prevent="load">
@@ -627,7 +642,7 @@ onMounted(load)
             <p v-if="p.lastError" class="error-note mono">最近异常：{{ p.lastError }}</p>
           </div>
           <template #footer>
-            <PillButton variant="secondary" size="small" icon="sliders" @click="openPlugin(p)">管理插件</PillButton>
+            <PillButton variant="secondary" size="small" icon="sliders" :disabled="busy" @click="openPlugin(p)">管理插件</PillButton>
             <div class="row">
               <PillButton v-if="p.state !== 'enabled' && p.state !== 'draining'" variant="ghost" size="small" icon="power"
                 :disabled="busy || !session?.account.recent || targetOf(p)?.revoked" @click="quickAction(p, 'enable')">启用</PillButton>
@@ -651,7 +666,7 @@ onMounted(load)
           <HintIcon label="信任根说明" text="导入前请登记发布者的 Ed25519 公钥，测试密钥仅限演示站。" />
         </template>
         <template #action>
-          <PillButton variant="secondary" @click="trustForm = 'key'; keyId = keyPublisher = keyPubBase64 = keyNote = ''; keyIsTest = false; error = ''; trustSheet = true">登记信任根</PillButton>
+          <PillButton variant="secondary" :disabled="busy" @click="trustForm = 'key'; keyId = keyPublisher = keyPubBase64 = keyNote = ''; keyIsTest = false; error = ''; trustSheet = true">登记信任根</PillButton>
         </template>
         <p v-if="!demoMode" role="alert">正式站禁用测试密钥和未签名的插件包。</p>
         <LoadState v-if="!trustKeys.length" state="empty" title="尚未登记信任根" />
@@ -678,7 +693,7 @@ onMounted(load)
           <HintIcon label="出站端点说明" text="插件只能选择管理员批准的 HTTPS 端点。" />
         </template>
         <template #action>
-          <PillButton variant="secondary" @click="trustForm = 'endpoint'; epId = epName = epUrl = ''; error = ''; trustSheet = true">新增端点</PillButton>
+          <PillButton variant="secondary" :disabled="busy" @click="trustForm = 'endpoint'; epId = epName = epUrl = ''; error = ''; trustSheet = true">新增端点</PillButton>
         </template>
         <LoadState v-if="!endpoints.length" state="empty" title="暂无授权端点" />
         <div v-for="e in endpoints" :key="e.id" class="detail row spread small">
@@ -719,7 +734,7 @@ onMounted(load)
             <p v-if="d.lastError" role="alert" class="alert-note">最近失败：{{ d.lastError }}</p>
           </div>
           <template v-if="d.state === 'isolated' || d.state === 'queued'" #footer>
-            <PillButton variant="secondary" icon="refresh" @click="replayTarget = d; error = ''; replayOpen = true">人工重放</PillButton>
+            <PillButton variant="secondary" icon="refresh" :disabled="busy" @click="replayTarget = d; error = ''; replayOpen = true">人工重放</PillButton>
           </template>
         </Card>
       </div>
@@ -835,22 +850,22 @@ onMounted(load)
             <select v-model="area"><option value="both">用户端和管理后台</option><option value="portal">仅用户端</option><option value="admin">仅管理后台</option></select>
           </label>
           <div class="form-actions">
-            <PillButton variant="secondary" @click="previewTheme">安全预览</PillButton>
+            <PillButton variant="secondary" :disabled="busy" @click="previewTheme">安全预览</PillButton>
             <PillButton v-if="selected.state === 'enabled' && targetVersion === selected.activeVersion" :disabled="!session?.account.recent || activeOrLatestVersion?.revoked"
               :loading="busy" @click="runLifecycle('enable')">应用主题范围</PillButton>
           </div>
         </template>
         <Reauth v-if="!session?.account.recent" />
         <div class="form-actions">
-          <PillButton variant="secondary" icon="check" @click="openGrants">能力授权</PillButton>
-          <PillButton v-if="activeOrLatestVersion?.settingsSchema" variant="secondary" icon="sliders" @click="openSettings">插件设置</PillButton>
+          <PillButton variant="secondary" icon="check" :disabled="busy" @click="openGrants">能力授权</PillButton>
+          <PillButton v-if="activeOrLatestVersion?.settingsSchema" variant="secondary" icon="sliders" :disabled="busy" @click="openSettings">插件设置</PillButton>
           <PillButton variant="secondary" icon="monitor" :loading="busy" @click="runReadOnlyTest">只读测试</PillButton>
         </div>
         <div class="form-actions">
           <PillButton v-if="selected.state === 'enabled' || selected.state === 'installed'" variant="outline" icon="alert" :loading="busy" :disabled="!session?.account.recent" @click="runLifecycle('isolate')">紧急隔离</PillButton>
-          <PillButton v-if="selected.state !== 'enabled' && selected.state !== 'draining'" variant="outline" icon="close" @click="purgeData = false; error = ''; detailView = 'uninstall'">卸载</PillButton>
+          <PillButton v-if="selected.state !== 'enabled' && selected.state !== 'draining'" variant="outline" icon="close" :disabled="busy" @click="purgeData = false; error = ''; detailView = 'uninstall'">卸载</PillButton>
           <PillButton v-if="selected.state === 'enabled'" variant="secondary" icon="pause" :loading="busy" :disabled="!session?.account.recent" @click="runLifecycle('disable')">排空并停用</PillButton>
-          <PillButton v-if="selected.state === 'enabled' && selected.versions.length > 1" icon="refresh" @click="openUpgrade">升级版本</PillButton>
+          <PillButton v-if="selected.state === 'enabled' && selected.versions.length > 1" icon="refresh" :disabled="busy" @click="openUpgrade">升级版本</PillButton>
           <PillButton v-if="selected.state !== 'enabled' && selected.state !== 'draining'" icon="power" :loading="busy" :disabled="!session?.account.recent || activeOrLatestVersion?.revoked" @click="runLifecycle('enable')">启用插件</PillButton>
         </div>
 

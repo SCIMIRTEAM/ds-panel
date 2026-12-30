@@ -5,11 +5,13 @@ import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createDiagnostics } from './diagnostics'
 
 test.use({ trace: 'off', reducedMotion: 'reduce' })
 
 let root: string
 let binary: string
+let pgfixture: string
 let bundles: {
   themeKey: string
   themeV1: { packageBase64: string }
@@ -30,8 +32,11 @@ const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
 test.beforeAll(() => {
   test.setTimeout(120_000)
   root = mkdtempSync(join(tmpdir(), 'ds-panel-plugins-'))
-  binary = join(root, process.platform === 'win32' ? 'ds-panel.exe' : 'ds-panel')
+  const ext = process.platform === 'win32' ? '.exe' : ''
+  binary = join(root, 'ds-panel' + ext)
+  pgfixture = join(root, 'pgfixture' + ext)
   execFileSync('go', ['build', '-o', binary, './cmd/ds-panel'], { cwd: '..', env: baseEnv })
+  execFileSync('go', ['build', '-o', pgfixture, './tests/pgfixture'], { cwd: '..', env: baseEnv })
   const raw = execFileSync('go', ['run', './extensions/samples/cmd/mkbundle'], { cwd: '..', env: baseEnv, encoding: 'utf8' })
   bundles = JSON.parse(raw)
 })
@@ -71,7 +76,7 @@ async function checkLayout(page: Page) {
 
 async function bootSite(mode: 'demo' | 'production') {
   const dir = mkdtempSync(join(root, 'db-'))
-  const fixture = spawn('go', ['run', './tests/pgfixture', dir], { cwd: '..' })
+  const fixture = spawn(pgfixture, [dir], { cwd: '..' })
   let output = ''
   fixture.stdout.on('data', data => { output += data })
   const fixtureDone = once(fixture, 'close')
@@ -83,7 +88,8 @@ async function bootSite(mode: 'demo' | 'production') {
   const child = spawn(binary, ['serve', '--listen', '127.0.0.1:0'], { cwd, env: { ...baseEnv, ...db } })
   child.stdout.on('data', data => { logs += data })
   child.stderr.on('data', data => { logs += data })
-  await expect.poll(() => logs.includes('HTTP listening on'), { timeout: 20_000 }).toBe(true)
+  await expect.poll(() => logs.includes('HTTP listening on') || child.exitCode !== null, { timeout: 20_000 }).toBe(true)
+  expect(logs.includes('HTTP listening on'), `server did not listen (exit=${child.exitCode})`).toBe(true)
   const origin = 'http://' + logs.match(/127\.0\.0\.1:\d+/)![0]
   const code = execFileSync(binary, ['init'], { cwd, env: baseEnv, encoding: 'utf8' }).trim()
 
@@ -166,15 +172,22 @@ test('production · blocks test trust keys and unsigned plugins across light and
   }
 })
 
-test('demo · offline import, bad signature rejection, dynamic settings, upgrade rollback, upgrade v2 and uninstall', async ({ page }) => {
+test('demo · offline import, bad signature rejection, dynamic settings, upgrade rollback, upgrade v2 and uninstall', async ({ page }, testInfo) => {
   test.skip(!process.env.DS_TEST_PG_DSN, 'Requires a disposable loopback PostgreSQL cluster')
   test.setTimeout(120_000)
-  const app = await bootSite('demo')
+  const diag = createDiagnostics(testInfo)
+  diag.track(page, 'admin')
+  let failed = false
+  let app: Awaited<ReturnType<typeof bootSite>> | undefined
   try {
+    diag.phase('boot-site')
+    app = await bootSite('demo')
     await page.emulateMedia({ colorScheme: 'light' })
+    diag.phase('install-site')
     const { password } = await app.install(page)
     const btn = (name: string) => page.getByRole('button', { name, exact: true })
 
+    diag.phase('trust-and-endpoint')
     await page.getByRole('link', { name: '插件宿主' }).click()
     await page.getByRole('radio', { name: '信任根与端点' }).check()
 
@@ -187,7 +200,9 @@ test('demo · offline import, bad signature rejection, dynamic settings, upgrade
     await dlg.locator('input[type="checkbox"]').check()
     await dlg.getByLabel('当前账号密码', { exact: true }).fill(password)
     await btn('验证身份').click()
+    await expect(dlg.getByText('已验证身份')).toBeVisible()
     await btn('保存').click()
+    await expect(dlg).toHaveCount(0)
     await expect(page.getByText(bundles.keyId)).toBeVisible()
 
     await btn('新增端点').click()
@@ -195,9 +210,11 @@ test('demo · offline import, bad signature rejection, dynamic settings, upgrade
     await dlg.getByLabel('显示名称', { exact: true }).fill('受控演示端点')
     await dlg.getByLabel('HTTPS 地址', { exact: true }).fill('https://api.example.invalid')
     await btn('保存').click()
+    await expect(dlg).toHaveCount(0)
     await expect(page.getByText('受控演示端点')).toBeVisible()
     await checkLayout(page)
 
+    diag.phase('offline-import-v1')
     // 2. Reject bad signature offline import.
     await btn('离线导入').click()
     await dlg.getByLabel('或粘贴插件包 Base64', { exact: true }).fill(bundles.badSig.packageBase64)
@@ -209,12 +226,14 @@ test('demo · offline import, bad signature rejection, dynamic settings, upgrade
     await dlg.getByLabel('或粘贴插件包 Base64', { exact: true }).fill(bundles.v1.packageBase64)
     await dlg.locator('textarea').fill(JSON.stringify(bundles.v1.envelope))
     await btn('核验并导入').click()
+    await expect(dlg).toHaveCount(0)
     await expect(page.getByText('已离线核验并导入 org.dspanel.sample@1.0.0')).toBeVisible()
 
     await page.getByRole('radio', { name: /已安装/ }).check()
     await expect(page.getByText('通用示例扩展')).toBeVisible()
     await checkLayout(page)
 
+    diag.phase('grants-settings-and-enable')
     // 4. Grant capabilities, configure dynamic schema settings (with x-secret!), test and enable.
     await btn('管理插件').click()
     await btn('能力授权').click()
@@ -240,12 +259,16 @@ test('demo · offline import, bad signature rejection, dynamic settings, upgrade
     await btn('启用插件').click()
     await expect(page.getByText('插件已通过检查并启用')).toBeVisible()
     await btn('关闭弹层').click()
+    await expect(dlg).toHaveCount(0)
 
+    diag.phase('upgrade-rollback-v2.1.0')
     // 5. Import failing v2.1.0 -> attempt upgrade -> rolls back cleanly keeping v1.0.0!
     await btn('离线导入').click()
     await dlg.getByLabel('或粘贴插件包 Base64', { exact: true }).fill(bundles.v2Fail.packageBase64)
     await dlg.locator('textarea').fill(JSON.stringify(bundles.v2Fail.envelope))
     await btn('核验并导入').click()
+    await expect(dlg).toHaveCount(0)
+    await expect(page.getByText('已离线核验并导入 org.dspanel.sample@2.1.0')).toBeVisible()
 
     await btn('管理插件').click()
     await btn('升级版本').click()
@@ -255,12 +278,16 @@ test('demo · offline import, bad signature rejection, dynamic settings, upgrade
     await btn('返回').click()
     await expect(dlg).toContainText('1.0.0（当前启用）')
     await btn('关闭弹层').click()
+    await expect(dlg).toHaveCount(0)
 
+    diag.phase('upgrade-v2.0.0')
     // 6. Import valid v2.0.0 -> approve newly requested ui.slot capability -> upgrade succeeds!
     await btn('离线导入').click()
     await dlg.getByLabel('或粘贴插件包 Base64', { exact: true }).fill(bundles.v2.packageBase64)
     await dlg.locator('textarea').fill(JSON.stringify(bundles.v2.envelope))
     await btn('核验并导入').click()
+    await expect(dlg).toHaveCount(0)
+    await expect(page.getByText('已离线核验并导入 org.dspanel.sample@2.0.0')).toBeVisible()
 
     await btn('管理插件').click()
     await btn('升级版本').click()
@@ -271,11 +298,13 @@ test('demo · offline import, bad signature rejection, dynamic settings, upgrade
     await btn('验证并切换版本').click()
     await expect(page.getByText('已切换至版本 2.0.0')).toBeVisible()
 
+    diag.phase('disable-uninstall-and-events')
     // 7. Graceful drain/disable and uninstall cleanly.
     await btn('排空并停用').click()
     await expect(page.getByText('插件已停用，授权已撤销')).toBeVisible()
     await btn('卸载').click()
     await btn('确认卸载').click()
+    await expect(dlg).toHaveCount(0)
     await expect(page.getByText('插件已卸载，配置历史与审计已保留')).toBeVisible()
 
     // 8. Verify dark theme and responsive layout on events tab too.
@@ -283,8 +312,12 @@ test('demo · offline import, bad signature rejection, dynamic settings, upgrade
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await page.getByRole('radio', { name: /事件队列/ }).check()
     await checkLayout(page)
+  } catch (err) {
+    failed = true
+    throw err
   } finally {
-    await app.stop()
+    await diag.flushOnFailure(failed)
+    await app?.stop()
   }
 })
 
@@ -323,7 +356,9 @@ test('stage 12 · offline market review, theme preview, preferences, approval, s
     await dlg.getByRole('checkbox').check()
     await dlg.getByLabel('当前账号密码', { exact: true }).fill(password)
     await btn('验证身份').click()
+    await expect(dlg.getByText('已验证身份')).toBeVisible()
     await btn('保存').click()
+    await expect(dlg).toHaveCount(0)
     await expect(page.getByText('tide', { exact: true })).toBeVisible()
     await view('市场')
     await page.getByLabel('目录来源').selectOption('offline')
@@ -348,6 +383,7 @@ test('stage 12 · offline market review, theme preview, preferences, approval, s
     await btn('启用插件').click()
     await expect.poll(() => token('radius-card')).toBe('20px')
     await btn('关闭弹层').click()
+    await expect(dlg).toHaveCount(0)
     const saved = page.waitForResponse(r => r.url().endsWith('/auth/theme') && r.status() === 204)
     await view('深色')
     await saved
@@ -364,6 +400,7 @@ test('stage 12 · offline market review, theme preview, preferences, approval, s
     await btn('验证并切换版本').click()
     await expect(page.getByText(/已切换/)).toBeVisible()
     await btn('关闭弹层').click()
+    await expect(dlg).toHaveCount(0)
     await view('市场')
     await publish(bundles.revokedCatalog)
     await view(/已安装/)

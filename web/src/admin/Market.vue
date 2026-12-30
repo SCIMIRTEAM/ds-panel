@@ -21,6 +21,7 @@ type Item = {
 type Market = { config: Config; entries: Item[]; invalidKey?: boolean; core: string; api: string }
 const props = defineProps<{
   updates: boolean; kinds: Record<string, string>; capLabels: Record<string, string>; revision: number
+  parentBusy?: boolean
   keys: { keyId: string; publisher: string; status: string }[]
   endpoints: { id: string; name: string; status: string }[]
 }>()
@@ -111,8 +112,8 @@ function process(item: Item, install: boolean) {
     const payload = { id, publisher, version, packageBase64 }
     if (install) {
       await api(path + '/install', payload)
-      open.value = false
       await load()
+      open.value = false
       emit('changed')
       notice.value = version + ' 已安装，尚未启用。'
     } else {
@@ -212,9 +213,9 @@ function inspect(item: Item) {
             </div>
           </div>
           <template #footer>
-            <PillButton variant="secondary" icon="search" :disabled="busy" @click="inspect(e)">市场详情</PillButton>
+            <PillButton variant="secondary" icon="search" :disabled="busy || parentBusy" @click="inspect(e)">市场详情</PillButton>
             <HintIcon v-if="e.installed && e.updateFrom && !e.canUpgrade" label="升级说明" text="插件未启用，请在「已安装」中审核版本和权限。" />
-            <PillButton v-if="e.installed && e.updateFrom && e.canUpgrade" :disabled="busy" @click="emit('upgrade', e.id, e.version)">审核升级</PillButton>
+            <PillButton v-if="e.installed && e.updateFrom && e.canUpgrade" :disabled="busy || parentBusy" @click="emit('upgrade', e.id, e.version)">审核升级</PillButton>
           </template>
         </Card>
       </div>

@@ -28,9 +28,7 @@ const value = ref('')
 const minor = computed(() => parseAmount(value.value, currency))
 let requestKey = ''
 
-async function load(start = 0) {
-  if (busy.value) return
-  busy.value = true
+async function fetchWallet(start = 0) {
   failure.value = ''
   try {
     const [wRes, chRes] = await Promise.all([
@@ -42,6 +40,11 @@ async function load(start = 0) {
     if (!selectedChannel.value && chRes.channels.length) selectedChannel.value = chRes.channels[0].id
     offset.value = start
   } catch (err) { failure.value = message(err) }
+}
+async function load(start = 0) {
+  if (busy.value) return
+  busy.value = true
+  try { await fetchWallet(start) }
   finally { busy.value = false }
 }
 function begin() {
@@ -60,11 +63,11 @@ async function credit() {
   error.value = ''
   try {
     await api('me/wallet/topup', { amountMinor: minor.value }, requestKey)
+    await fetchWallet()
     open.value = false
     notice.value = '演示充值已入账'
   } catch (err) { error.value = message(err) }
   finally { busy.value = false }
-  if (!error.value) await load()
 }
 async function startChannelTopUp() {
   if (busy.value || !minor.value || !selectedChannel.value) return

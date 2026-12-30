@@ -40,12 +40,14 @@ jobs:
             -p 127.0.0.1:5432:5432 \
             postgres:17
           for _ in $(seq 1 30); do
-            if docker exec ds-panel-pg pg_isready -h 127.0.0.1 -U ds_test -d postgres >/dev/null 2>&1; then
+            if docker exec -e PGPASSWORD="$pg_password" ds-panel-pg \
+              psql -h 127.0.0.1 -U ds_test -d postgres -c 'SELECT 1' >/dev/null 2>&1; then
               break
             fi
             sleep 2
           done
-          docker exec ds-panel-pg pg_isready -h 127.0.0.1 -U ds_test -d postgres
+          docker exec -e PGPASSWORD="$pg_password" ds-panel-pg \
+            psql -h 127.0.0.1 -U ds_test -d postgres -c 'SELECT 1' >/dev/null
           echo "DS_TEST_PG_DSN=postgres://ds_test:$pg_password@127.0.0.1:5432/postgres?sslmode=disable" >> "$GITHUB_ENV"
       - name: go vet
         run: go vet ./...
@@ -85,12 +87,14 @@ jobs:
             -p 127.0.0.1:5432:5432 \
             postgres:17
           for _ in $(seq 1 30); do
-            if docker exec ds-panel-pg pg_isready -h 127.0.0.1 -U ds_test -d postgres >/dev/null 2>&1; then
+            if docker exec -e PGPASSWORD="$pg_password" ds-panel-pg \
+              psql -h 127.0.0.1 -U ds_test -d postgres -c 'SELECT 1' >/dev/null 2>&1; then
               break
             fi
             sleep 2
           done
-          docker exec ds-panel-pg pg_isready -h 127.0.0.1 -U ds_test -d postgres
+          docker exec -e PGPASSWORD="$pg_password" ds-panel-pg \
+            psql -h 127.0.0.1 -U ds_test -d postgres -c 'SELECT 1' >/dev/null
           echo "DS_TEST_PG_DSN=postgres://ds_test:$pg_password@127.0.0.1:5432/postgres?sslmode=disable" >> "$GITHUB_ENV"
       - name: npm ci
         working-directory: web
@@ -101,9 +105,18 @@ jobs:
       - name: Install Playwright Chromium
         working-directory: web
         run: npx playwright install --with-deps chromium
-      - name: npm test
+      - name: Playwright tests
         working-directory: web
-        run: npm test
+        run: npx playwright test
+      # 仅上传白名单脱敏后的安全诊断，绝不上传原始 Playwright JSON 报告、trace 或页面快照。
+      - name: Upload safe Playwright failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-failure-diagnostics
+          path: web/test-results/safe-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 7
 
   scripts:
     name: Shell and PowerShell script checks
