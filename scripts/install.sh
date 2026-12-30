@@ -26,13 +26,17 @@ unset _ds_sbin_dir
 
 readonly DEFAULT_REPO="SCIMIRTEAM/ds-panel"
 readonly INSTALL_DIR="/opt/ds-panel"
-readonly BIN_PATH="/opt/ds-panel/ds-panel"
+readonly BIN_DIR="/opt/ds-panel/bin"
+readonly BIN_PATH="/opt/ds-panel/bin/ds-panel"
+readonly LEGACY_BIN_PATH="/opt/ds-panel/ds-panel"
 readonly RUN_SCRIPT="/opt/ds-panel/run.sh"
 readonly CONFIG_DIR="/etc/ds-panel"
 readonly ENV_FILE="/etc/ds-panel/ds-panel.env"
 readonly META_FILE="/etc/ds-panel/install.meta"
 readonly KEY_DIR="/etc/ds-panel/keys"
 readonly KEY_FILE="/etc/ds-panel/keys/root.key"
+readonly BACKUP_KEY_FILE="/etc/ds-panel/keys/backup.key"
+readonly UPGRADE_BACKUP_DIR="/var/lib/ds-panel-backups"
 readonly DB_MIG_PASS_FILE="/etc/ds-panel/db-migration.pass"
 readonly DB_RUN_PASS_FILE="/etc/ds-panel/db-runtime.pass"
 readonly DATA_DIR="/var/lib/ds-panel"
@@ -2727,9 +2731,13 @@ ensure_service_user() {
 }
 
 prepare_native_directories() {
-  run_root mkdir -p "$INSTALL_DIR" "$CONFIG_DIR" "$KEY_DIR" "$DATA_DIR"
+  run_root mkdir -p "$INSTALL_DIR" "$BIN_DIR" "$CONFIG_DIR" "$KEY_DIR" "$DATA_DIR"
+  # 程序目录本身保持 root 所有且不可被服务用户写入，防止替换 run.sh 等 root 可能执行的脚本；
+  # 仅独立子目录 BIN_DIR 供服务用户写入以支持在线原子替换二进制。
   run_root chown root:root "$INSTALL_DIR"
   run_root chmod 0755 "$INSTALL_DIR"
+  run_root chown "${SERVICE_USER}:${SERVICE_GROUP}" "$BIN_DIR"
+  run_root chmod 0755 "$BIN_DIR"
 
   run_root chown "root:${SERVICE_GROUP}" "$CONFIG_DIR"
   run_root chmod 0750 "$CONFIG_DIR"
@@ -2743,7 +2751,7 @@ prepare_native_directories() {
 
 install_binary_files() {
   local stage_dir="$1"
-  run_root install -m 0755 -o root -g root "${stage_dir}/ds-panel" "$BIN_PATH"
+  run_root install -m 0755 -o "$SERVICE_USER" -g "$SERVICE_GROUP" "${stage_dir}/ds-panel" "$BIN_PATH"
   local lic
   for lic in LICENSE NOTICE THIRD_PARTY_LICENSES; do
     if [ -f "${stage_dir}/${lic}" ]; then
@@ -2790,6 +2798,119 @@ compute_effective_origin_and_proxy() {
   COMPUTED_PROXY="$out_proxy"
 }
 
+is_safe_backup_dir() {
+  local dir="$1"
+  case "$dir" in
+    /*) ;;
+    *) return 1 ;;
+  esac
+  case "$dir" in
+    *[!a-zA-Z0-9/._-]* | / | /etc | /usr | /bin | /sbin | /lib | /opt | /var | /var/lib | /tmp) return 1 ;;
+  esac
+  case "${dir}/" in
+    "${DATA_DIR}/"*) return 1 ;;
+  esac
+  return 0
+}
+
+prepare_native_backup_dir() {
+  local dir="$1"
+  is_safe_backup_dir "$dir" || die "升级备份目录路径不安全：${dir}"
+  run_root mkdir -p "$dir"
+  run_root chown "${SERVICE_USER}:${SERVICE_GROUP}" "$dir"
+  run_root chmod 0700 "$dir"
+}
+
+ensure_backup_key_file() {
+  local target="$1" sz=""
+  if run_root test -f "$target" && ! run_root test -L "$target"; then
+    sz="$(run_root stat -c '%s' "$target" 2>/dev/null || true)"
+    if [ -n "$sz" ] && [ "$sz" -gt 0 ] 2>/dev/null; then
+      run_root chown "${SERVICE_USER}:${SERVICE_GROUP}" "$target"
+      run_root chmod 0400 "$target"
+      return 0
+    fi
+  fi
+  ensure_tmp_dir
+  local tmp_key="${TMP_DIR}/backup.key"
+  ( umask 077; head -c 32 /dev/urandom >"$tmp_key" )
+  if [ "$(wc -c <"$tmp_key" | tr -d ' ')" != "32" ]; then
+    rm -f "$tmp_key"
+    die "生成备份加密密钥失败。"
+  fi
+  # 先删除目标再安装，避免跟随目录内已有符号链接写入其他位置
+  run_root rm -f "$target"
+  run_root install -m 0400 -o "$SERVICE_USER" -g "$SERVICE_GROUP" "$tmp_key" "$target"
+  rm -f "$tmp_key"
+}
+
+effective_upgrade_backup_dir() {
+  local dir
+  dir="$(read_env_value "$ENV_FILE" "DS_UPGRADE_BACKUP_DIR")"
+  dir="${dir%\"}"; dir="${dir#\"}"
+  dir="${dir%\'}"; dir="${dir#\'}"
+  if ! is_safe_backup_dir "$dir"; then
+    dir="$UPGRADE_BACKUP_DIR"
+  fi
+  printf '%s' "$dir"
+}
+
+# 非破坏地为已有安装补齐在线升级所需的二进制目录、备份密钥与备份目录配置。
+# 保留管理员已配置的自定义备份密钥/口令文件；环境文件改为 root:ds-panel 0640，避免 root 执行服务用户可写的脚本内容。
+prepare_native_upgrade_support() {
+  run_root chown root:root "$INSTALL_DIR"
+  run_root chmod 0755 "$INSTALL_DIR"
+  run_root mkdir -p "$BIN_DIR"
+  if ! run_root test -x "$BIN_PATH" && run_root test -f "$LEGACY_BIN_PATH" && ! run_root test -L "$LEGACY_BIN_PATH"; then
+    run_root mv "$LEGACY_BIN_PATH" "$BIN_PATH"
+    if run_root test -f "${LEGACY_BIN_PATH}.prev"; then
+      run_root mv "${LEGACY_BIN_PATH}.prev" "${BIN_PATH}.prev" || true
+    fi
+  fi
+  run_root chown -R "${SERVICE_USER}:${SERVICE_GROUP}" "$BIN_DIR"
+  run_root chmod 0755 "$BIN_DIR"
+
+  local key_val pass_val bdir_val sysd_val
+  key_val="$(read_env_value "$ENV_FILE" "DS_BACKUP_KEY_FILE")"
+  [ -n "$key_val" ] || key_val="$(read_env_value "$ENV_FILE" "BACKUP_KEY_FILE")"
+  pass_val="$(read_env_value "$ENV_FILE" "DS_BACKUP_PASSPHRASE_FILE")"
+  [ -n "$pass_val" ] || pass_val="$(read_env_value "$ENV_FILE" "BACKUP_PASSPHRASE_FILE")"
+
+  local add_default_key="false"
+  if [ -z "$key_val" ] && [ -z "$pass_val" ]; then
+    add_default_key="true"
+  elif [ "$key_val" = "$BACKUP_KEY_FILE" ]; then
+    ensure_backup_key_file "$BACKUP_KEY_FILE"
+  fi
+
+  bdir_val="$(effective_upgrade_backup_dir)"
+  prepare_native_backup_dir "$bdir_val"
+  prepare_native_backup_dir "$UPGRADE_BACKUP_DIR"
+  sysd_val="$(read_env_value "$ENV_FILE" "DS_SYSTEMD_SERVICE")"
+  [ -n "$sysd_val" ] || sysd_val="ds-panel.service"
+
+  ensure_tmp_dir
+  local tmp_env="${TMP_DIR}/ds-panel-upgrade.env" grep_rc=0
+  if [ "$add_default_key" = "true" ]; then
+    run_root grep -v -E '^[[:space:]]*(DS_BACKUP_KEY_FILE|DS_UPGRADE_BACKUP_DIR|DS_SYSTEMD_SERVICE)=' "$ENV_FILE" >"$tmp_env" || grep_rc=$?
+  else
+    run_root grep -v -E '^[[:space:]]*(DS_UPGRADE_BACKUP_DIR|DS_SYSTEMD_SERVICE)=' "$ENV_FILE" >"$tmp_env" || grep_rc=$?
+  fi
+  if [ "$grep_rc" -gt 1 ]; then
+    rm -f "$tmp_env"
+    die "读取现有环境配置失败，已保留原文件不做覆盖。"
+  fi
+  if [ "$add_default_key" = "true" ]; then
+    printf 'DS_BACKUP_KEY_FILE=%s\n' "$BACKUP_KEY_FILE" >>"$tmp_env"
+  fi
+  {
+    printf 'DS_UPGRADE_BACKUP_DIR=%s\n' "$bdir_val"
+    printf 'DS_SYSTEMD_SERVICE=%s\n' "$sysd_val"
+  } >>"$tmp_env"
+  run_root install -m 0640 -o root -g "$SERVICE_GROUP" "$tmp_env" "$ENV_FILE"
+  rm -f "$tmp_env"
+}
+
 write_native_env_file() {
   ensure_tmp_dir
   local tmp_env="${TMP_DIR}/ds-panel.env"
@@ -2804,9 +2925,12 @@ write_native_env_file() {
   (
     umask 077
     {
-      printf '# DS-Panel 服务环境配置（权限 0600，属主 %s）\n' "$SERVICE_USER"
+      printf '# DS-Panel 服务环境配置（权限 0640，属主 root:%s）\n' "$SERVICE_GROUP"
       printf 'DS_DATA_DIR=%s\n' "$DATA_DIR"
       printf 'DS_KEY_FILE=%s\n' "$KEY_FILE"
+      printf 'DS_BACKUP_KEY_FILE=%s\n' "$BACKUP_KEY_FILE"
+      printf 'DS_UPGRADE_BACKUP_DIR=%s\n' "$UPGRADE_BACKUP_DIR"
+      printf 'DS_SYSTEMD_SERVICE=ds-panel.service\n'
       printf 'DS_LISTEN=%s\n' "$listen_val"
       if [ -n "$COMPUTED_ORIGIN" ]; then
         printf 'DS_ORIGIN=%s\n' "$COMPUTED_ORIGIN"
@@ -2844,7 +2968,7 @@ write_native_env_file() {
     } >"$tmp_env"
   )
 
-  run_root install -m 0600 -o "$SERVICE_USER" -g "$SERVICE_GROUP" "$tmp_env" "$ENV_FILE"
+  run_root install -m 0640 -o root -g "$SERVICE_GROUP" "$tmp_env" "$ENV_FILE"
   rm -f "$tmp_env"
 }
 
@@ -2903,7 +3027,7 @@ if [ "$(id -un)" = "ds-panel" ]; then
   # shellcheck disable=SC1091
   . /etc/ds-panel/ds-panel.env
   set +a
-  exec /opt/ds-panel/ds-panel serve "$@"
+  exec /opt/ds-panel/bin/ds-panel serve "$@"
 fi
 
 if command -v runuser >/dev/null 2>&1; then
@@ -2958,7 +3082,7 @@ write_systemd_unit() {
     printf 'PrivateTmp=yes\n'
     printf 'ProtectSystem=strict\n'
     printf 'ProtectHome=yes\n'
-    printf 'ReadWritePaths=%s\n' "$DATA_DIR"
+    printf 'ReadWritePaths=%s %s %s\n' "$DATA_DIR" "$BIN_DIR" "$(effective_upgrade_backup_dir)"
     printf 'LimitNOFILE=65536\n'
     if [ "$need_cap" = "true" ]; then
       printf 'AmbientCapabilities=CAP_NET_BIND_SERVICE\n'
@@ -2981,7 +3105,7 @@ write_openrc_service() {
 
 name="ds-panel"
 description="DS-Panel Self-Hosted Cloud Panel"
-command="/opt/ds-panel/ds-panel"
+command="/opt/ds-panel/bin/ds-panel"
 command_args="serve"
 command_user="ds-panel:ds-panel"
 command_background="yes"
@@ -3038,8 +3162,8 @@ apply_selinux_contexts() {
 
   log "检测到 SELinux 为 Enforcing，正在修复文件上下文标签（不关闭 SELinux）……"
   if command -v semanage >/dev/null 2>&1; then
-    run_root semanage fcontext -a -t bin_t "${BIN_PATH}" 2>/dev/null \
-      || run_root semanage fcontext -m -t bin_t "${BIN_PATH}" 2>/dev/null || true
+    run_root semanage fcontext -a -t bin_t "${BIN_DIR}(/.*)?" 2>/dev/null \
+      || run_root semanage fcontext -m -t bin_t "${BIN_DIR}(/.*)?" 2>/dev/null || true
     run_root semanage fcontext -a -t etc_t "${CONFIG_DIR}(/.*)?" 2>/dev/null \
       || run_root semanage fcontext -m -t etc_t "${CONFIG_DIR}(/.*)?" 2>/dev/null || true
     run_root semanage fcontext -a -t var_lib_t "${DATA_DIR}(/.*)?" 2>/dev/null \
@@ -3110,7 +3234,7 @@ run_native_init_if_tty() {
   step "初始化站点并签发一次性安装码"
   printf '%s==================================================================%s\n' "$C_YELLOW" "$C_RESET"
   printf '%s一次性安装码（%s 分钟内有效，仅显示一次，请勿保存或泄露）：%s\n' "$C_BOLD$C_YELLOW" "$CODE_TTL_MINUTES" "$C_RESET"
-  run_as_user "$SERVICE_USER" /bin/sh -c 'set -a; . /etc/ds-panel/ds-panel.env; set +a; exec /opt/ds-panel/ds-panel init'
+  run_as_user "$SERVICE_USER" /bin/sh -c 'set -a; . /etc/ds-panel/ds-panel.env; set +a; exec /opt/ds-panel/bin/ds-panel init'
   printf '%s==================================================================%s\n' "$C_YELLOW" "$C_RESET"
   INIT_EXECUTED="true"
 }
@@ -3227,9 +3351,11 @@ print_native_summary() {
 
   printf '\n%s配置文件与目录（口令与密钥不在此回显）：%s\n' "$C_BOLD" "$C_RESET"
   printf '  程序文件：%s\n' "$BIN_PATH"
-  printf '  环境配置：%s（0600，属主 %s）\n' "$ENV_FILE" "$SERVICE_USER"
+  printf '  环境配置：%s（0640，属主 root:%s）\n' "$ENV_FILE" "$SERVICE_GROUP"
   printf '  数据目录：%s\n' "$DATA_DIR"
   printf '  根密钥：  %s（init 后生成，请离线备份）\n' "$KEY_FILE"
+  printf '  备份密钥：%s（升级加密备份自动使用，请离线备份）\n' "$BACKUP_KEY_FILE"
+  printf '  备份目录：%s\n' "$(effective_upgrade_backup_dir)"
   if [ "$DB_EFFECTIVE_MODE" = "bundled" ]; then
     printf '  库凭据：  %s、%s\n' "$DB_MIG_PASS_FILE" "$DB_RUN_PASS_FILE"
   fi
@@ -3303,6 +3429,7 @@ install_native_mode() {
   # 写入配置与服务文件
   step "写入服务配置与启动脚本"
   write_native_env_file
+  prepare_native_upgrade_support
   write_run_script
 
   if is_true "$NO_SYSTEMD"; then
@@ -3589,7 +3716,7 @@ install_docker_mode() {
 # ---------------------------------------------------------------- 幂等检测、修复与卸载
 
 detect_existing_native_install() {
-  if [ -f "$ENV_FILE" ] || [ -f "$SYSTEMD_UNIT" ] || [ -f "$OPENRC_SCRIPT" ] || [ -x "$BIN_PATH" ]; then
+  if [ -f "$ENV_FILE" ] || [ -f "$SYSTEMD_UNIT" ] || [ -f "$OPENRC_SCRIPT" ] || [ -x "$BIN_PATH" ] || [ -x "$LEGACY_BIN_PATH" ]; then
     return 0
   fi
   if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1 && sudo -n test -f "$ENV_FILE" 2>/dev/null; then
@@ -3604,13 +3731,41 @@ handle_existing_installation() {
   if [ -f "$ENV_FILE" ] || ([ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1 && sudo -n test -f "$ENV_FILE" 2>/dev/null); then
     printf '  - 配置文件：%s\n' "$ENV_FILE"
   fi
-  [ -x "$BIN_PATH" ] && printf '  - 程序文件：%s\n' "$BIN_PATH"
+  if [ -x "$BIN_PATH" ] || [ -x "$LEGACY_BIN_PATH" ]; then
+    printf '  - 程序文件：%s\n' "$BIN_PATH"
+  fi
   [ -f "$SYSTEMD_UNIT" ] && printf '  - 系统服务：%s\n' "$SYSTEMD_UNIT"
   [ -f "$OPENRC_SCRIPT" ] && printf '  - OpenRC：  %s\n' "$OPENRC_SCRIPT"
   printf '\n'
   log "为保护现有数据，安装脚本绝不会重新初始化或覆盖已有配置/数据目录。"
-  log "如需升级版本，请通过管理后台升级，或备份后替换二进制并按 docs/ops/upgrade.md 执行 ds-panel migrate。"
-  log "如需修复服务文件与权限，请运行：install.sh repair"
+
+  # 对已有原生安装做非破坏的在线升级兼容补齐（不覆盖已有口令、自定义密钥或数据）
+  if run_root test -f "$ENV_FILE"; then
+    require_root_or_sudo
+    ensure_service_user
+    prepare_native_upgrade_support
+    write_run_script
+    local unit_refreshed="false"
+    if run_root test -f "$SYSTEMD_UNIT"; then
+      write_systemd_unit
+      unit_refreshed="true"
+      if is_systemd_running; then
+        run_root systemctl daemon-reload
+      fi
+    fi
+    if run_root test -f "$OPENRC_SCRIPT"; then
+      write_openrc_service
+    fi
+    apply_selinux_contexts
+    if [ "$unit_refreshed" = "true" ] && is_systemd_running; then
+      log "已补齐在线升级所需的权限与加密备份配置（服务单元已更新，重启服务后完全生效；也可运行 install.sh repair 自动重启）。"
+    else
+      log "已补齐在线升级所需的权限与加密备份配置（未改动数据与已有密钥）。"
+    fi
+  fi
+
+  log "如需升级版本，可优先通过管理后台在线升级，或备份后替换二进制并按 docs/ops/upgrade.md 执行 ds-panel migrate。"
+  log "如需修复服务文件、权限并重启服务，请运行：install.sh repair"
 
   if ! is_true "$ASSUME_YES" && has_tty; then
     printf '\n请选择后续操作：\n' >/dev/tty
@@ -3633,22 +3788,22 @@ do_repair() {
   fi
   step "修复 DS-Panel 安装"
 
-  if ! run_root test -f "$ENV_FILE" && ! run_root test -f "$SYSTEMD_UNIT" && ! run_root test -f "$OPENRC_SCRIPT" && ! run_root test -x "$BIN_PATH"; then
+  if ! run_root test -f "$ENV_FILE" && ! run_root test -f "$SYSTEMD_UNIT" && ! run_root test -f "$OPENRC_SCRIPT" && ! run_root test -x "$BIN_PATH" && ! run_root test -x "$LEGACY_BIN_PATH"; then
     die "未检测到已安装的原生 DS-Panel（缺少 ${ENV_FILE} 或程序文件）。"
   fi
   run_root test -f "$ENV_FILE" || die "缺少环境配置文件 ${ENV_FILE}，无法自动修复。"
-  run_root test -x "$BIN_PATH" || die "缺少可执行文件 ${BIN_PATH}，请重新安装或恢复程序文件。"
+  if ! run_root test -x "$BIN_PATH" && ! run_root test -x "$LEGACY_BIN_PATH"; then
+    die "缺少可执行文件 ${BIN_PATH}，请重新安装或恢复程序文件。"
+  fi
 
   ensure_service_user
 
   log "正在修正目录与文件权限（不修改数据内容与密钥内容）……"
   run_root mkdir -p "$INSTALL_DIR" "$CONFIG_DIR" "$KEY_DIR" "$DATA_DIR"
-  run_root chown root:root "$INSTALL_DIR" "$BIN_PATH"
-  run_root chmod 0755 "$INSTALL_DIR" "$BIN_PATH"
+  run_root chown root:root "$INSTALL_DIR"
+  run_root chmod 0755 "$INSTALL_DIR"
   run_root chown "root:${SERVICE_GROUP}" "$CONFIG_DIR"
   run_root chmod 0750 "$CONFIG_DIR"
-  run_root chown "${SERVICE_USER}:${SERVICE_GROUP}" "$ENV_FILE"
-  run_root chmod 0600 "$ENV_FILE"
   run_root chown "${SERVICE_USER}:${SERVICE_GROUP}" "$KEY_DIR"
   run_root chmod 0700 "$KEY_DIR"
 
@@ -3665,6 +3820,8 @@ do_repair() {
 
   run_root chown -R "${SERVICE_USER}:${SERVICE_GROUP}" "$DATA_DIR"
   run_root chmod 0700 "$DATA_DIR"
+
+  prepare_native_upgrade_support
 
   # 重新生成 run.sh 与服务单元
   write_run_script
@@ -3714,7 +3871,7 @@ do_repair() {
 }
 
 stop_running_ds_panel_processes() {
-  # 在无 systemd 场景下安全停止运行中的 /opt/ds-panel/ds-panel 进程
+  # 在无 systemd 场景下安全停止运行中的 DS-Panel 进程（含旧路径与新路径）
   local pid cmdline
   for pid_dir in /proc/[0-9]*; do
     [ -r "${pid_dir}/cmdline" ] || continue
@@ -3722,7 +3879,7 @@ stop_running_ds_panel_processes() {
     [ "$pid" != "$$" ] || continue
     cmdline="$(tr '\0' ' ' <"${pid_dir}/cmdline" 2>/dev/null || true)"
     case "$cmdline" in
-      *"${BIN_PATH}"*)
+      *"${BIN_PATH}"* | *"${LEGACY_BIN_PATH}"*)
         run_root kill "$pid" 2>/dev/null || true
         ;;
     esac
@@ -3734,7 +3891,7 @@ stop_running_ds_panel_processes() {
     [ "$pid" != "$$" ] || continue
     cmdline="$(tr '\0' ' ' <"${pid_dir}/cmdline" 2>/dev/null || true)"
     case "$cmdline" in
-      *"${BIN_PATH}"*)
+      *"${BIN_PATH}"* | *"${LEGACY_BIN_PATH}"*)
         run_root kill -9 "$pid" 2>/dev/null || true
         ;;
     esac
@@ -3868,7 +4025,7 @@ do_uninstall() {
     if [ "$meta_local_db" = "true" ]; then
       drop_local_provisioned_db "$meta_db_name" "$meta_mig_user" "$meta_run_user"
     fi
-    run_root rm -rf "$DATA_DIR" /var/lib/ds-panel-keys "$CONFIG_DIR" "$LOG_DIR"
+    run_root rm -rf "$DATA_DIR" /var/lib/ds-panel-keys "$CONFIG_DIR" "$LOG_DIR" "$UPGRADE_BACKUP_DIR"
 
     if id -u "$SERVICE_USER" >/dev/null 2>&1; then
       if command -v userdel >/dev/null 2>&1; then
@@ -3890,6 +4047,7 @@ do_uninstall() {
     ok "DS-Panel 程序与系统服务已移除，数据已保留："
     run_root test -d "$DATA_DIR" && printf '  - 数据目录：%s\n' "$DATA_DIR"
     run_root test -d "$CONFIG_DIR" && printf '  - 配置密钥：%s\n' "$CONFIG_DIR"
+    run_root test -d "$UPGRADE_BACKUP_DIR" && printf '  - 升级备份：%s\n' "$UPGRADE_BACKUP_DIR"
     if [ "$meta_local_db" = "true" ]; then
       printf '  - 本机数据库：%s（未删除）\n' "$meta_db_name"
     fi

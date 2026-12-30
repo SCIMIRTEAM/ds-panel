@@ -33,14 +33,20 @@ bash <(wget -qO- https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scri
 
 | 路径 | 内容 |
 | --- | --- |
-| `/opt/ds-panel` | 程序二进制、`run.sh` 启动脚本及许可证文件 |
-| `/etc/ds-panel` | 环境配置 `ds-panel.env`、非敏感元数据 `install.meta`、根密钥 `keys/root.key`、随包库凭据文件（权限 0600/0700，属主 `ds-panel`） |
+| `/opt/ds-panel` | root 所有的程序目录（0755）：`run.sh` 启动脚本（root 所有，0755）及许可证文件；不在此处直接放服务二进制 |
+| `/opt/ds-panel/bin` | 程序二进制 `ds-panel`（目录属主 `ds-panel:ds-panel`，0755，供在线升级原子替换）；目录中不放 root 执行的脚本 |
+| `/etc/ds-panel` | 环境配置 `ds-panel.env`（0640，`root:ds-panel`）、非敏感元数据 `install.meta`、根密钥 `keys/root.key` 与备份密钥 `keys/backup.key`（0400，`ds-panel`）、随包库凭据文件（权限 0600/0700，属主 `ds-panel`） |
 | `/var/lib/ds-panel` | 站点数据目录（属主 `ds-panel:ds-panel`，权限 0700） |
+| `/var/lib/ds-panel-backups` | 在线升级前的加密备份目录（`DS_UPGRADE_BACKUP_DIR`，属主 `ds-panel:ds-panel`，权限 0700） |
 | `/etc/systemd/system/ds-panel.service` 或 `/etc/init.d/ds-panel` | systemd 单元或 OpenRC 脚本（指定 `--no-systemd` 时不创建） |
 
 - 使用 systemd：`systemctl status ds-panel`、`systemctl restart ds-panel`、`journalctl -u ds-panel -f`。
 - 使用 OpenRC：`rc-service ds-panel status|restart`，日志在 `/var/log/ds-panel/ds-panel.log`。
 - 指定 `--no-systemd` 或未检测到运行中的 init 系统：执行 `/opt/ds-panel/run.sh` 前台启动。
+
+原生安装开箱支持管理后台「系统升级」一键签名升级、重启与失败回滚：安装时已生成专用备份加密密钥并在 `ds-panel.env` 中配置 `DS_BACKUP_KEY_FILE` 与 `DS_UPGRADE_BACKUP_DIR`，systemd 单元在 `ProtectSystem=strict` 下仅额外放开数据目录、`/opt/ds-panel/bin` 和备份目录。服务仍以 `ds-panel` 用户运行；`run.sh`、systemd 单元、OpenRC 脚本与 `ds-panel.env` 均归 root 所有，服务用户无法替换或篡改 root 可能执行的文件。备份密钥 `keys/backup.key` 请另行离线保存，用于日后解密升级前备份。
+
+对于旧版本安装脚本部署的站点，重新运行 `install.sh` 会非破坏地补齐备份密钥与目录配置、将旧位置 `/opt/ds-panel/ds-panel` 迁移到 `/opt/ds-panel/bin/ds-panel` 并刷新启动脚本与服务单元（保留已有数据和自定义密钥配置；旧 systemd 单元需重启或执行 `repair` 后生效）。也可直接运行 `sudo bash scripts/install.sh repair --yes` 一次性修复并重启服务。若外部数据库站点未在主机环境文件中配置独立迁移凭据（`DS_DB_USER` / `DS_DB_PASSWORD_FILE`），在线升级会跳过自动迁移并按提示给出 `migrate` 指引。Docker 部署保持容器镜像升级方式，不在容器内替换二进制。
 
 数据库模式说明：
 
@@ -110,11 +116,11 @@ bash <(curl -fsSL https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scr
 - **非终端环境安装**（如 CI、后台重定向）后手动获取，或安装码过期重签：
   - 原生模式首次初始化（数据目录为空且未生成根密钥时）：
     ```sh
-    sudo -u ds-panel bash -c 'set -a; . /etc/ds-panel/ds-panel.env; set +a; /opt/ds-panel/ds-panel init'
+    sudo -u ds-panel bash -c 'set -a; . /etc/ds-panel/ds-panel.env; set +a; /opt/ds-panel/bin/ds-panel init'
     ```
   - 原生模式已完成初始化但安装码过期（重签新码）：
     ```sh
-    sudo -u ds-panel bash -c 'set -a; . /etc/ds-panel/ds-panel.env; set +a; /opt/ds-panel/ds-panel reissue-code'
+    sudo -u ds-panel bash -c 'set -a; . /etc/ds-panel/ds-panel.env; set +a; /opt/ds-panel/bin/ds-panel reissue-code'
     ```
   - Docker 模式在部署目录（在线下载默认 `/opt/ds-panel/src/deploy`，见脚本输出的部署目录）的**交互终端**中运行 `sudo docker compose run --rm --no-deps setup init`（首次）或 `sudo docker compose run --rm --no-deps setup reissue-code`（重签）。`init` 拒绝重复初始化已有数据。
 
@@ -125,7 +131,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scr
 `repair` 和 `uninstall` 都会根据 `/etc/ds-panel/install.meta` 与现有配置操作：
 
 ```sh
-# 修复：重写 run.sh 与服务文件、修正属主与权限，并重启服务（不覆盖数据与密钥）
+# 修复：重写 run.sh 与服务文件、修正属主与权限、补齐在线升级配置并重启服务（不覆盖数据与已有密钥）
 sudo bash scripts/install.sh repair --yes
 
 # 卸载但保留数据、配置、根密钥与数据库（交互模式会询问；--yes 默认保留数据）
@@ -138,7 +144,7 @@ sudo bash scripts/install.sh uninstall --yes --purge
 
 卸载（无论是否 `--purge`）都会一并删除 `/opt/ds-panel/toolchain` 下保留的源码构建工具链，不会卸载系统包管理器已安装的基础依赖。源码构建工具链只下载并校验后放入独立目录（不覆盖系统已有 Go/Node）：Go 取自 `go.dev` 官方二进制包（按源码 `go.mod` 版本要求选择），Node.js 在 glibc 发行版上取自官方 Node 24 二进制包，在 Alpine/musl 上优先使用 `apk` 的 `nodejs`、`npm` 软件包（版本不满足前端构建要求时回退到带 SHA256 校验的 musl 构建包）；构建缓存与下载临时文件在脚本退出或中断时自动清理。
 
-若原生安装时使用了 `--no-systemd`，修复时也请加上 `--no-systemd`。升级版本优先使用管理后台升级，或备份后替换二进制并按[升级](../docs/ops/upgrade.md)执行迁移；不要重跑安装覆盖数据。
+若原生安装时使用了 `--no-systemd`，修复时也请加上 `--no-systemd`。原生站点升级版本优先使用管理后台在线升级，或备份后替换二进制并按[升级](../docs/ops/upgrade.md)执行迁移；不要重跑安装覆盖数据。`uninstall` 默认保留升级前加密备份目录，`--purge` 会一并删除默认备份目录 `/var/lib/ds-panel-backups`。
 
 ### 手动源码构建（备选）
 

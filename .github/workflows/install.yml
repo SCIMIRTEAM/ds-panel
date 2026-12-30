@@ -273,12 +273,23 @@ jobs:
             --no-systemd \
             --from-source \
             --source-dir "$PWD"
-          test -x /opt/ds-panel/ds-panel
+          test -x /opt/ds-panel/bin/ds-panel
+          test ! -e /opt/ds-panel/ds-panel
           test -x /opt/ds-panel/run.sh
           test -f /etc/ds-panel/ds-panel.env
           test -f /etc/ds-panel/db-migration.pass
           test -f /etc/ds-panel/db-runtime.pass
           test -d /var/lib/ds-panel
+          # 在线升级前置条件：独立可写二进制目录、加密备份密钥与备份目录，run.sh/安装根目录仍归 root 所有
+          test "$(stat -c '%U:%G:%a' /opt/ds-panel)" = "root:root:755"
+          test "$(stat -c '%U:%G:%a' /opt/ds-panel/run.sh)" = "root:root:755"
+          test "$(stat -c '%U:%G:%a' /opt/ds-panel/bin)" = "ds-panel:ds-panel:755"
+          test "$(stat -c '%U:%G:%a' /etc/ds-panel/ds-panel.env)" = "root:ds-panel:640"
+          test "$(stat -c '%U:%G:%a' /etc/ds-panel/keys/backup.key)" = "ds-panel:ds-panel:400"
+          test "$(stat -c '%s' /etc/ds-panel/keys/backup.key)" = "32"
+          test "$(stat -c '%U:%G:%a' /var/lib/ds-panel-backups)" = "ds-panel:ds-panel:700"
+          grep -q '^DS_BACKUP_KEY_FILE=/etc/ds-panel/keys/backup.key$' /etc/ds-panel/ds-panel.env
+          grep -q '^DS_UPGRADE_BACKUP_DIR=/var/lib/ds-panel-backups$' /etc/ds-panel/ds-panel.env
 
       - name: Start via run.sh and verify health, idempotency, repair and purge
         shell: bash
@@ -336,13 +347,17 @@ jobs:
 
           # 测试修复命令
           bash scripts/install.sh repair --yes --no-systemd
+          test -x /opt/ds-panel/bin/ds-panel
           test -x /opt/ds-panel/run.sh
+          test "$(stat -c '%a' /etc/ds-panel/ds-panel.env)" = "640"
+          test -s /etc/ds-panel/keys/backup.key
 
-          # 测试彻底卸载（--purge）：清理程序、配置、数据与本机建库，但不卸载 PostgreSQL
+          # 测试彻底卸载（--purge）：清理程序、配置、数据、升级备份与本机建库，但不卸载 PostgreSQL
           bash scripts/install.sh uninstall --yes --purge
           test ! -e /opt/ds-panel
           test ! -e /etc/ds-panel
           test ! -e /var/lib/ds-panel
+          test ! -e /var/lib/ds-panel-backups
           command -v psql >/dev/null 2>&1 || test -x /usr/pgsql-18/bin/psql || test -x /usr/pgsql-17/bin/psql || test -x /usr/pgsql-16/bin/psql || test -x /usr/pgsql-15/bin/psql
 
   # 模拟仓库无可用 Release（覆盖 Releases 基础地址为本地不可达端口，未来发布正式 Release 后依然稳定走回退路径）
@@ -454,9 +469,10 @@ jobs:
           grep -q "自动回退到源码构建" /tmp/fallback-install.log
           grep -q "从源码构建 DS-Panel" /tmp/fallback-install.log
           grep -q "独立 Go 工具链已安装到" /tmp/fallback-install.log
-          test -x /opt/ds-panel/ds-panel
+          test -x /opt/ds-panel/bin/ds-panel
           test -x /opt/ds-panel/run.sh
           test -f /etc/ds-panel/ds-panel.env
+          test -s /etc/ds-panel/keys/backup.key
 
           if [ "${{ matrix.cleanup_mode }}" = "clean" ]; then
             test ! -e /opt/ds-panel/toolchain

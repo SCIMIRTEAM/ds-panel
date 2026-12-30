@@ -30,7 +30,7 @@ Docker 镜像不包含 PostgreSQL 客户端工具。使用 Compose 时，在 `de
 - `--key-file`（`DS_BACKUP_KEY_FILE`）：专用的 32 字节备份密钥。在 `backup` 和 `restore` 中，`--key-file` 指备份密钥，而不是站点根密钥。
 - `--allow-unencrypted`：写入或读取未加密归档。
 
-口令文件和备份密钥二选一。
+口令文件和备份密钥二选一。Linux 一键脚本原生安装会自动生成升级前备份专用的 32 字节密钥 `/etc/ds-panel/keys/backup.key`（`DS_BACKUP_KEY_FILE`）并将在线升级备份写入 `/var/lib/ds-panel-backups`；该密钥与站点根密钥不同，恢复备份时需同时提供，请离线妥善保存。
 
 ## 恢复到隔离环境
 

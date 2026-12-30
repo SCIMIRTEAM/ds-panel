@@ -99,13 +99,14 @@ openssl genpkey -algorithm ED25519 | openssl pkcs8 -topk8 -inform PEM -outform D
 ### 部署方式限制与迁移说明
 
 - **Docker**：容器根文件系统只读且版本由镜像决定，后台检测到 `/.dockerenv`（或 `DS_DEPLOY_MODE=docker`）时禁止容器内替换二进制，并显示 `docker compose stop app`、`docker compose pull`（或 `build`）、迁移与 `up -d` 指引。升级 Docker 站点请先备份再按上文「Docker Compose」流程操作。
+- **一键脚本原生部署（systemd / OpenRC / `run.sh`）**：`scripts/install.sh` 已将二进制安装在服务用户可写的独立子目录 `/opt/ds-panel/bin/ds-panel`，并自动生成 32 字节备份密钥 `/etc/ds-panel/keys/backup.key`（0400），在 `ds-panel.env` 中写入 `DS_BACKUP_KEY_FILE`、`DS_UPGRADE_BACKUP_DIR=/var/lib/ds-panel-backups` 与 `DS_SYSTEMD_SERVICE`。systemd 单元在 `ProtectSystem=strict` 下仅将 `ReadWritePaths` 放开到数据目录、`/opt/ds-panel/bin` 与备份目录。`run.sh`（`/opt/ds-panel/run.sh`）、`/opt/ds-panel` 根目录、环境文件（0640，`root:ds-panel`）与 OpenRC 脚本均归 root 所有且服务用户不可写，避免 root 执行服务用户可替换的脚本或环境内容。OpenRC 与 `run.sh` 启动的服务不依赖 `systemctl`，正常升级与回滚通过 `SIGUSR2` 原地 `exec` 新二进制保持 PID 不变。旧脚本安装的原生站点重跑 `install.sh` 或执行 `install.sh repair` 可非破坏地补齐上述配置（`repair` 会重启服务），不会覆盖自定义备份密钥或口令配置。
 - **程序目录不可写**：禁止在线替换并给出 SSH 手动升级指引。
 - **systemd / 普通进程**：服务启动时记录运行元数据到数据目录 `upgrade/server.json`（0600，含 PID、二进制路径、启动参数、用于兜底拉起的非敏感显式启动参数 `launchArgs` 与工作目录、`/readyz` 地址、随机 BootID；`launchArgs` 含数据目录与根密钥文件的绝对路径、监听地址、origin、TLS 模式与监听等，不记录任何口令或密钥内容）。升级由复制到数据目录的独立辅助进程（`ds-panel upgrade --apply --job-file ...`）执行，替换通过同目录临时文件 + `rename` 原子完成，旧二进制保留为 `<二进制路径>.prev`。重启通过向服务进程发送 `SIGUSR2` 触发优雅关闭监听器后原地 `exec` 新二进制（保持 PID 不变，兼容 systemd 监督），失败时再按 `Restart=` 等待、`systemctl restart` 或直接拉起兜底（兜底拉起使用 `launchArgs` 显式传入 `--data` / `--key-file` / `--listen` / `--origin` / TLS 参数，因此服务仅通过环境变量配置时也能在自动回滚、手动回滚后正确恢复）。
 - **数据库迁移凭据**：`ds-panel migrate` 要求独立的 `DS_DB_USER` / `DS_DB_PASSWORD_FILE` 且迁移账号不能等于运行账号。配置了独立迁移凭据时，辅助进程用新二进制执行 `migrate`（凭据仅通过环境变量/文件路径传递，不写入日志、状态文件或前端响应）；未配置时跳过迁移。若新版本需要更高 schema，重启后服务按现有机制进入维护模式，`/readyz` 返回 `migration_required`，升级结果标记为「待执行迁移」并给出在主机执行 `ds-panel migrate` 的命令；完成迁移后服务自动恢复正常。
 
 ### 回滚与备份恢复
 
-- 升级前必须存在备份密钥（`DS_BACKUP_KEY_FILE` / `BACKUP_KEY_FILE` 或 `DS_BACKUP_PASSPHRASE_FILE` / `BACKUP_PASSPHRASE_FILE`），否则拒绝升级，绝不明文备份。默认调用 `backup.Create` 在数据目录之外的目录（默认 `<数据目录父目录>/backups/`，可用 `DS_UPGRADE_BACKUP_DIR` 覆盖）生成加密备份。
+- 升级前必须存在备份密钥（`DS_BACKUP_KEY_FILE` / `BACKUP_KEY_FILE` 或 `DS_BACKUP_PASSPHRASE_FILE` / `BACKUP_PASSPHRASE_FILE`），否则拒绝升级，绝不明文备份。默认调用 `backup.Create` 在数据目录之外的目录（默认 `<数据目录父目录>/backups/`，可用 `DS_UPGRADE_BACKUP_DIR` 覆盖；一键原生安装已显式设为 `/var/lib/ds-panel-backups`）生成加密备份。使用一键脚本自动生成的密钥时，请离线保存 `/etc/ds-panel/keys/backup.key`，以便日后恢复时解密。
 - 重启后 `/readyz` 在超时内未就绪时，自动将 `<二进制路径>.prev` 原子恢复并再次重启校验：
   - 若数据库未发生结构升级且旧版本恢复 `/readyz` 正常，任务标记为「已自动回滚」。
   - 若已执行迁移使 schema 版本高于旧版本要求，或旧版本仍未就绪，界面与日志给出从升级前加密备份恢复的完整指引（不自动覆盖线上数据库，避免丢失升级后产生的交易）。
