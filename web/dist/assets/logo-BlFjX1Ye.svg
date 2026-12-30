@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="5 1 58 62" width="58" height="62">
+  <style>
+    @media (prefers-color-scheme: dark) {
+      .body { fill: #F4F6F8 }
+      .star { fill: #4C8CE0 }
+    }
+  </style>
+  <defs>
+    <mask id="arc" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#fff"/>
+      <path d="M-4 62C14 60 38 50 68 26L68 33C40 57 16 67 -4 70Z" fill="#000"/>
+    </mask>
+  </defs>
+  <path class="body" fill="#0F1B33" fill-rule="evenodd" mask="url(#arc)"
+    d="M6 2H30C48 2 62 13 62 32C62 51 48 62 30 62H6ZM19 14H29C39.5 14 47 21 47 32C47 43 39.5 50 29 50H19Z"/>
+  <path class="star" fill="#336ab5" d="M33 12Q34.76 21.24 44 23Q34.76 24.76 33 34Q31.24 24.76 22 23Q31.24 21.24 33 12Z"/>
+</svg>
