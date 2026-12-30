@@ -35,3 +35,6 @@ var ThemesMarket string
 
 //go:embed 011_domains.sql
 var Domains string
+
+//go:embed 012_catalog_import.sql
+var CatalogImport string

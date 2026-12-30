@@ -163,7 +163,24 @@ func (a *auth) services(w http.ResponseWriter, r *http.Request, run *install.Run
 			if err != nil {
 				return nil, "", err
 			}
+			rows, err := tx.QueryContext(ctx, "SELECT plugin_id,name FROM plugins WHERE kind='upstream' AND state='enabled' ORDER BY name")
+			if err != nil {
+				return nil, "", err
+			}
+			defer rows.Close()
+			plugins := []payload{}
+			for rows.Next() {
+				var id, name string
+				if err = rows.Scan(&id, &name); err != nil {
+					return nil, "", err
+				}
+				plugins = append(plugins, payload{"id": id, "name": name})
+			}
+			if err = rows.Err(); err != nil {
+				return nil, "", err
+			}
 			return payload{
+				"plugins":            plugins,
 				"upstreams":          list,
 				"endpoints":          endpoints,
 				"mockAllowed":        run.Settings.Mode == "demo",

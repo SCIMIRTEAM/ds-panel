@@ -136,14 +136,14 @@ func ReadState(ctx context.Context, q interface {
 }
 
 type accountRow struct {
-	mode               string
-	delaySeconds       int
-	supportsResume     bool
-	supportsLookup     bool
-	unknownStatus      bool
-	staleSyncPending   bool
-	staleSnapshotRaw   []byte
-	vnow               time.Time
+	mode             string
+	delaySeconds     int
+	supportsResume   bool
+	supportsLookup   bool
+	unknownStatus    bool
+	staleSyncPending bool
+	staleSnapshotRaw []byte
+	vnow             time.Time
 }
 
 func lockAccount(ctx context.Context, tx *sql.Tx, accountID string) (accountRow, error) {
@@ -187,6 +187,7 @@ func (a Adapter) Capabilities(ctx context.Context, account upstream.AccountRef) 
 		return upstream.CapabilitySet{}, err
 	}
 	return upstream.CapabilitySet{
+		Catalog:        true,
 		AdapterVersion: a.Version(),
 		Cycles:         []string{"month", "quarter", "year"},
 		Provision:      true,
@@ -263,12 +264,12 @@ func opToResult(op storedOp, vnow time.Time) upstream.OperationResult {
 }
 
 type pendingPayload struct {
-	RemoteSKU     string            `json:"remoteSku,omitempty"`
-	Options       map[string]string `json:"options,omitempty"`
-	Cycle         string            `json:"cycle,omitempty"`
-	CycleCount    int               `json:"cycleCount,omitempty"`
-	ReasonCode    string            `json:"reasonCode,omitempty"`
-	IntentID      string            `json:"intentId,omitempty"`
+	RemoteSKU  string            `json:"remoteSku,omitempty"`
+	Options    map[string]string `json:"options,omitempty"`
+	Cycle      string            `json:"cycle,omitempty"`
+	CycleCount int               `json:"cycleCount,omitempty"`
+	ReasonCode string            `json:"reasonCode,omitempty"`
+	IntentID   string            `json:"intentId,omitempty"`
 }
 
 func captureStaleSnapshot(ctx context.Context, tx *sql.Tx, accountID, remoteID string) error {
@@ -734,4 +735,15 @@ func (a Adapter) SyncStatus(ctx context.Context, ref upstream.InstanceRef) (upst
 		snap.RawStatus = "remote_unrecognized_state"
 	}
 	return snap, nil
+}
+
+func (a Adapter) ListCatalog(ctx context.Context, account upstream.AccountRef) ([]upstream.CatalogItem, error) {
+	if account.Environment != "demo" {
+		return nil, upstream.ErrForbiddenMock
+	}
+	return []upstream.CatalogItem{
+		{RemoteSKU: "demo-1", Group: "通用型", Name: "轻量计算", Description: "日常开发与测试", CPU: 2, MemoryMB: 2048, DiskGB: 40, BandwidthMbps: 10, IPCount: 1, Region: "一区", Costs: map[string]string{"month": "1000", "quarter": "2800", "year": "10000"}, Stock: 12, Available: true, Systems: []string{"标准系统", "精简系统"}},
+		{RemoteSKU: "demo-2", Group: "通用型", Name: "标准计算", CPU: 4, MemoryMB: 8192, DiskGB: 80, BandwidthMbps: 30, IPCount: 1, Region: "二区", Costs: map[string]string{"month": "3000"}, Stock: -1, Available: true},
+		{RemoteSKU: "demo-3", Group: "存储型", Name: "大容量存储", CPU: 4, MemoryMB: 4096, DiskGB: 500, BandwidthMbps: 50, IPCount: 2, Region: "一区", Costs: map[string]string{"month": "4000"}, Stock: 0, Available: true},
+	}, nil
 }

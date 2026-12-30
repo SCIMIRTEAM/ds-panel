@@ -258,6 +258,15 @@ func runSharedAdapterContractSuite(t *testing.T, h *contractHarness) {
 		t.Fatalf("%s unexpected capabilities: %+v", h.name, caps)
 	}
 
+	lister, ok := h.adapter.(upstream.CatalogLister)
+	if !ok || !caps.Catalog {
+		t.Fatalf("%s missing catalog capability", h.name)
+	}
+	items, err := lister.ListCatalog(ctx, upstream.AccountRef{AccountID: h.accountID, PluginID: h.pluginID, Environment: "demo"})
+	if err != nil || len(items) == 0 || items[0].RemoteSKU == "" || items[0].Costs["month"] == "" || !items[0].Available {
+		t.Fatalf("%s invalid catalog: %v", h.name, err)
+	}
+
 	// 2. Sync provision + idempotent duplicate replay (10x same key -> exactly 1 instance!).
 	h.setSyncMode(t)
 	provReq := upstream.ProvisionRequest{

@@ -197,7 +197,7 @@ func SampleV1() Bundle {
   "publisher": "DS-Panel-Sample",
   "license": "Apache-2.0",
   "settings": { "path": "settings.schema.json", "version": 1 },
-  "capabilities": ["upstream.lifecycle", "settings.read", "kv.own", "events.subscribe"],
+  "capabilities": ["upstream.lifecycle", "upstream.catalog", "settings.read", "kv.own", "events.subscribe"],
   "hooks": [
     { "name": "order.beforeCreate", "handler": "beforeOrder", "priority": 10 },
     { "name": "service.beforeTerminate", "handler": "beforeTerminate", "priority": 10 },
@@ -226,7 +226,7 @@ func SampleV2() Bundle {
   "publisher": "DS-Panel-Sample",
   "license": "Apache-2.0",
   "settings": { "path": "settings.schema.json", "version": 2 },
-  "capabilities": ["upstream.lifecycle", "settings.read", "kv.own", "events.subscribe", "ui.slot"],
+  "capabilities": ["upstream.lifecycle", "upstream.catalog", "settings.read", "kv.own", "events.subscribe", "ui.slot"],
   "hooks": [
     { "name": "order.beforeCreate", "handler": "beforeOrder", "priority": 10 },
     { "name": "service.beforeTerminate", "handler": "beforeTerminate", "priority": 10 },
@@ -257,7 +257,7 @@ func SampleV2FailUpgrade() Bundle {
   "publisher": "DS-Panel-Sample",
   "license": "Apache-2.0",
   "settings": { "path": "settings.schema.json", "version": 2 },
-  "capabilities": ["upstream.lifecycle", "settings.read", "kv.own", "events.subscribe"],
+  "capabilities": ["upstream.lifecycle", "upstream.catalog", "settings.read", "kv.own", "events.subscribe"],
   "hooks": [
     { "name": "order.beforeCreate", "handler": "beforeOrder", "priority": 10 }
   ],

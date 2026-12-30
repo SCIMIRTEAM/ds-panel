@@ -16,6 +16,7 @@ func TestUpgradeFrom006(t *testing.T) { testUpgrade(t, 6) }
 func TestUpgradeFrom007(t *testing.T) { testUpgrade(t, 7) }
 func TestUpgradeFrom008(t *testing.T) { testUpgrade(t, 8) }
 func TestUpgradeFrom009(t *testing.T) { testUpgrade(t, 9) }
+func TestUpgradeFrom011(t *testing.T) { testUpgrade(t, 11) }
 func TestUpgradeFrom010(t *testing.T) { testUpgrade(t, 10) }
 func testUpgrade(t *testing.T, version int) {
 	pg, f, _, _, _ := reviewed(t)
@@ -79,7 +80,12 @@ func testUpgrade(t *testing.T, version int) {
 			}
 		}
 		if version >= 10 {
-			return applyThemesMarket(ctx, tx, c.Connection.User)
+			if err := applyThemesMarket(ctx, tx, c.Connection.User); err != nil {
+				return err
+			}
+		}
+		if version >= 11 {
+			return applyDomains(ctx, tx, c.Connection.User)
 		}
 		return nil
 	}); err != nil {
@@ -104,7 +110,7 @@ func testUpgrade(t *testing.T, version int) {
 		}
 	}
 	run, err := dep.Current(ctx)
-	if err != nil || run == nil || schemaVersion(ctx, run.DB) != 11 {
+	if err != nil || run == nil || schemaVersion(ctx, run.DB) != latestSchema {
 		t.Fatal("upgrade unavailable")
 	}
 	var count int

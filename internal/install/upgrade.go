@@ -200,7 +200,25 @@ func applyDomains(ctx context.Context, tx *sql.Tx, user string) error {
 	return err
 }
 
-const latestSchema = 11
+func applyCatalogImport(ctx context.Context, tx *sql.Tx, user string) error {
+	role := pq.QuoteIdentifier(user)
+	for _, stmt := range []string{
+		migrations.CatalogImport,
+		"REVOKE ALL ON product_groups,upstream_catalogs,catalog_sync_log FROM PUBLIC, " + role,
+		"GRANT SELECT,INSERT ON product_groups TO " + role,
+		"GRANT SELECT,INSERT,UPDATE ON upstream_catalogs TO " + role,
+		"GRANT SELECT,INSERT,DELETE ON catalog_sync_log TO " + role,
+		"GRANT UPDATE(group_name,source_account,source_sku,source_data,sold_out,cost_changed) ON products TO " + role,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version,checksum) VALUES(12,$1)", digest([]byte(migrations.CatalogImport)))
+	return err
+}
+
+const latestSchema = 12
 
 func schemaVersion(ctx context.Context, q queryer) int {
 	var count int
@@ -209,7 +227,7 @@ func schemaVersion(ctx context.Context, q queryer) int {
 	if err != nil || count > latestSchema || len(checksums) != count {
 		return 0
 	}
-	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream, migrations.Plugins, migrations.Payments, migrations.GenericRest, migrations.SupportContent, migrations.ThemesMarket, migrations.Domains}
+	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream, migrations.Plugins, migrations.Payments, migrations.GenericRest, migrations.SupportContent, migrations.ThemesMarket, migrations.Domains, migrations.CatalogImport}
 	for i, sum := range checksums {
 		if sum != digest([]byte(sources[i])) {
 			return 0
@@ -322,7 +340,12 @@ func (s Store) Upgrade(ctx context.Context, user, file string) error {
 			if applyDomains(ctx, tx, c.Connection.User) != nil {
 				return ErrUpgrade
 			}
-			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','011','success',gen_random_uuid())`); err != nil {
+			fallthrough
+		case 11:
+			if applyCatalogImport(ctx, tx, c.Connection.User) != nil {
+				return ErrUpgrade
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','012','success',gen_random_uuid())`); err != nil {
 				return ErrUpgrade
 			}
 		default:

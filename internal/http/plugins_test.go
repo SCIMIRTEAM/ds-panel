@@ -101,7 +101,7 @@ func TestPluginLifecycleSettingsUpgradeRollbackHooksEventsAndGuards(t *testing.T
 	// 3. Grant capabilities and configure settings with x-secret encryption & conflict diff.
 	owner.do("admin/plugins/grants", data{
 		"pluginId": "org.dspanel.sample", "version": "1.0.0", "scope": "site",
-		"capabilities": []string{"upstream.lifecycle", "settings.read", "kv.own", "events.subscribe"},
+		"capabilities": []string{"upstream.lifecycle", "upstream.catalog", "settings.read", "kv.own", "events.subscribe"},
 	}, 200)
 
 	// Invalid conditional settings (fixed without regionCode) and unauthorized endpoint rejected.
@@ -242,6 +242,13 @@ func TestPluginLifecycleSettingsUpgradeRollbackHooksEventsAndGuards(t *testing.T
 
 	// 9. Active associated instance prevents normal disable & uninstall!
 	plugAcc := owner.do("admin/upstreams", data{"name": "插件上游", "pluginId": "org.dspanel.sample", "status": "enabled"}, 200)["id"].(string)
+	owner.do("admin/catalog/pull", data{"accountId": plugAcc}, 200)
+	if len(owner.do("admin/catalog?accountId="+plugAcc, nil, 200)["directory"].(data)["items"].([]any)) != 1 {
+		t.Fatal("plugin catalog missing")
+	}
+	execTest(t, db, `UPDATE ds_panel.plugin_grants SET revoked_at=now() WHERE capability='upstream.catalog' AND revoked_at IS NULL`)
+	owner.do("admin/catalog/pull", data{"accountId": plugAcc}, 422)
+	owner.do("admin/catalog?accountId="+plugAcc, nil, 422)
 	pProd := owner.do("admin/products", data{"name": "插件产品", "sku": "PLUG-VM", "optionsSchema": data{}}, 200)["id"].(string)
 	owner.do("admin/mappings", data{"productId": pProd, "accountId": plugAcc, "remoteSku": "R1", "optionMap": data{}}, 200)
 	owner.do("admin/prices", data{"productId": pProd, "cycle": "month", "amountMinor": "1000", "renewMinor": "1000", "currency": "CNY"}, 200)

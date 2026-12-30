@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"ds-panel/internal/backup"
+	"ds-panel/internal/catalog"
 	"ds-panel/internal/content"
 	"ds-panel/internal/domains"
 	"ds-panel/internal/extensions"
@@ -274,6 +275,9 @@ func consume(ctx context.Context, d *install.Deployment, sandbox *extensions.San
 	defer sandbox.Close(context.Background())
 	var svcWorker *services.Worker
 	var boundDB any
+	// Keep slow directory calls off the delivery worker.
+	catalogWorker := make(chan struct{}, 1)
+	defer func() { catalogWorker <- struct{}{} }()
 	var lastDomainRefresh time.Time
 	var lastRenewCheck time.Time
 	for {
@@ -309,6 +313,16 @@ func consume(ctx context.Context, d *install.Deployment, sandbox *extensions.San
 				pluginHost := &extensions.Host{
 					DB: run.DB, Vault: run.Vault, Sandbox: sandbox,
 					SiteID: run.SiteID, DataDir: run.DataDir, Environment: run.Settings.Mode,
+				}
+				select {
+				case catalogWorker <- struct{}{}:
+					go func(f catalog.Fetcher) {
+						defer func() { <-catalogWorker }()
+						if err := f.Due(ctx); err != nil && ctx.Err() == nil {
+							log.Print("DS-J106: catalog synchronization interrupted")
+						}
+					}(catalogFetcher(run, pluginHost))
+				default:
 				}
 				if err = pluginHost.DrainEvents(batch); err != nil && ctx.Err() == nil {
 					log.Print("DS-J103: plugin event delivery interrupted")

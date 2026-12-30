@@ -369,6 +369,10 @@ func BuildSampleWasm(behavior string) []byte {
 	emitReturnPacked(&b, respOKP, respOKL)
 	b.WriteByte(0x0b)
 
+	catalogOp, catalogLen := m.addData("listCatalog")
+	catalogResult, resultLen := m.addData(`{"items":[{"remoteSku":"example-1","group":"通用型","name":"示例计算","cpu":2,"memoryMB":2048,"diskGB":40,"bandwidthMbps":20,"ipCount":1,"region":"一区","costs":{"month":"1200"},"stock":-1,"available":true,"systems":["标准系统"]}]}`)
+	emitOpMatchReturn(&b, strEqIdx, catalogOp, catalogLen, catalogResult, resultLen)
+
 	// validateSettings, onEnable, onDisable
 	emitOpMatchReturn(&b, strEqIdx, opValidateP, opValidateL, respOKP, respOKL)
 	emitOpMatchReturn(&b, strEqIdx, opEnableP, opEnableL, respOKP, respOKL)
@@ -445,7 +449,7 @@ func BuildSampleWasm(behavior string) []byte {
 	emitConstI32(&b, 1024)
 	b.WriteByte(0x10)
 	b.Write(uleb(hostCallIdx))
-	b.Write([]byte{0x21, 0x04}) // local.set 4
+	b.Write([]byte{0x21, 0x04})                   // local.set 4
 	b.Write([]byte{0x20, 0x04, 0x41, 0x00, 0x48}) // i32.lt_s 0
 	b.Write([]byte{0x04, 0x40})
 	emitReturnPacked(&b, respKVErrP, respKVErrL)

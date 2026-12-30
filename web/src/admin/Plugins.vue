@@ -82,7 +82,7 @@ const deliveryLabels: Record<string, string> = {
   queued: '排队中', running: '投递中', done: '已完成', isolated: '已隔离',
 }
 const capLabels: Record<string, string> = {
-  'upstream.lifecycle': '实例生命周期', 'http.request': '受限网络代理', 'credential.attach': '宿主凭据注入',
+  'upstream.catalog': '拉取商品目录', 'upstream.lifecycle': '实例生命周期', 'http.request': '受限网络代理', 'credential.attach': '宿主凭据注入',
   'settings.read': '读取非敏感设置', 'kv.own': '私有 KV 存储', 'events.subscribe': '订阅异步事件',
   'ui.slot': '声明式界面插槽', 'payment.checkout': '发起收银', 'payment.verify': '回调核验', 'payment.refund': '发起退款',
 }
@@ -100,7 +100,7 @@ const hookLabels: Record<string, string> = {
   'catalog.decorate': '商品展示', 'service.decorate': '实例展示',
 }
 const callLabels: Record<string, string> = {
-  validateSettings: '校验设置', healthCheck: '健康检查', migrateSettings: '迁移设置', onEnable: '启用', onDisable: '停用',
+  listCatalog: '拉取商品目录', validateSettings: '校验设置', healthCheck: '健康检查', migrateSettings: '迁移设置', onEnable: '启用', onDisable: '停用',
 }
 const outcomeLabels: Record<string, string> = { success: '成功', error: '失败', denied: '已拒绝' }
 

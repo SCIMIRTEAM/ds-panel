@@ -217,6 +217,12 @@ test('demo · generic-rest config with masked secret, real local REST delivery a
     expect(await page.content()).not.toContain(restSrv.token)
     await checkLayout(page)
 
+    await btn('拉取商品').click()
+    await expect(dlg.getByRole('checkbox', { name: '通用计算示例' })).toBeVisible()
+    await expect(dlg.getByText('月付成本 12.00 元')).toBeVisible()
+    expect(await page.content()).not.toContain(restSrv.token)
+    await btn('关闭弹层').click()
+
     // 2. Publish product mapped to generic-rest, top up wallet, purchase and verify live REST provisioning!
     const setupRes = await page.evaluate(async () => {
       const s = await (await fetch('/api/v1/auth/session')).json()

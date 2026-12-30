@@ -141,7 +141,7 @@ export type MockState = {
   virtualNow: string; clockOffsetSeconds: number; instanceCount: number; operationCount: number
 }
 export type CapabilitySet = {
-  adapterVersion: string; cycles: string[]; provision: boolean; renew: boolean; suspend: boolean; resume: boolean
+  catalog?: boolean; adapterVersion: string; cycles: string[]; provision: boolean; renew: boolean; suspend: boolean; resume: boolean
   terminate: boolean; syncStatus: boolean; idempotent: boolean; asyncQuery: boolean
 }
 export type AuthorizedEndpoint = {
@@ -207,7 +207,25 @@ export function opBadge(state: string): 'normal' | 'unpaid' | 'checking' | 'susp
     default: return 'suspended'
   }
 }
+export type CatalogItem = {
+  remoteSku: string; name: string; group: string; description?: string; region?: string
+  cpu: number; memoryMB: number; diskGB: number; bandwidthMbps: number; ipCount: number
+  stock: number; available: boolean; systems?: string[]; costs: Partial<Record<keyof typeof cycles, string>>
+}
+type PublicSpecs = Pick<CatalogItem, 'cpu' | 'memoryMB' | 'diskGB' | 'bandwidthMbps' | 'ipCount' | 'region'>
+export function specs(item: PublicSpecs) {
+  return [item.region, item.cpu && item.cpu + ' 核', item.memoryMB && '内存 ' + item.memoryMB + ' 兆字节',
+    item.diskGB && '磁盘 ' + item.diskGB + ' 吉字节', item.bandwidthMbps && '带宽 ' + item.bandwidthMbps + ' 兆',
+    item.ipCount && item.ipCount + ' 个地址'].filter(Boolean).join(' · ')
+}
+export function currencyUnit(currency: string) {
+  return ({ CNY: '元', USD: '美元', EUR: '欧元', HKD: '港元', JPY: '日元', KRW: '韩元', SGD: '新元', GBP: '英镑', TWD: '新台币' } as Record<string, string>)[currency]
+}
+export function inventory(item: CatalogItem) {
+  return !item.available || item.stock === 0 ? '售罄' : item.stock === -1 ? '库存不限' : '库存 ' + item.stock
+}
 export type Product = {
+  group?: string; specs?: PublicSpecs; source?: CatalogItem; soldOut?: boolean; costChanged?: boolean
   id: string; sku: string; name: string; version: number; status: keyof typeof publications
   optionsSchema: Record<string, string[]>; purchaseLimit: number; prices: Price[]
   mappings?: { accountId: string; remoteSku: string; optionMap: Record<string, string>; revision: number }[]
@@ -260,6 +278,9 @@ export function refundBadge(state: string): 'normal' | 'unpaid' | 'checking' | '
 export type Catalog = { products: Product[]; accounts?: Upstream[] }
 
 export function money(value: string, currency: string) {
+  return currency + ' ' + amountText(value, currency)
+}
+export function amountText(value: string, currency: string) {
   // Never pass minor units through a JS number, including for presentation.
   const sign = value.startsWith('-') ? '−' : ''
   if (sign) value = value.slice(1)
@@ -267,7 +288,7 @@ export function money(value: string, currency: string) {
   const digits = whole ? value : value.padStart(3, '0')
   const integer = whole ? digits : digits.slice(0, -2)
   const fraction = whole ? '' : '.' + digits.slice(-2)
-  return currency + ' ' + sign + integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + fraction
+  return sign + integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + fraction
 }
 export function localDate(value: string) {
   return new Date(value).toLocaleString('zh-CN', { hour12: false, timeZone: session.value?.timezone })

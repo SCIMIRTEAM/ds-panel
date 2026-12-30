@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import CatalogImport from './CatalogImport.vue'
 import Card from '../ui/Card.vue'
 import Field from '../ui/Field.vue'
 import HintIcon from '../ui/HintIcon.vue'
@@ -25,13 +26,19 @@ const busy = ref(false)
 const failure = ref('')
 const error = ref('')
 const notice = ref('')
+const importer = ref<InstanceType<typeof CatalogImport>>()
+function imported(text: string) {
+  notice.value = text
+  void load()
+}
 
 const open = ref(false)
 const sheetMode = ref<'account' | 'mock' | 'endpoint'>('account')
 const editID = ref('')
 const editVersion = ref(0)
 const name = ref('')
-const pluginId = ref<'placeholder' | 'mock' | 'generic-rest'>('placeholder')
+const pluginId = ref('placeholder')
+const plugins = ref<{ id: string; name: string }[]>([])
 const status = ref<'enabled' | 'disabled'>('enabled')
 const syncMinutes = ref('15')
 
@@ -72,7 +79,7 @@ const needsReauth = computed(() =>
 )
 
 const pluginLabel = (id: string) =>
-  id === 'mock' ? '模拟适配器' : id === 'generic-rest' ? '通用 REST 适配器' : '占位账号'
+  id === 'mock' ? '模拟适配器' : id === 'generic-rest' ? '通用 REST 适配器' : id === 'placeholder' ? '占位账号' : plugins.value.find(p => p.id === id)?.name || '上游插件'
 
 function formatStatusMap(m?: Record<string, string>) {
   if (!m || !Object.keys(m).length) return 'running=active\npaused=suspended\ndestroyed=terminated'
@@ -97,10 +104,11 @@ async function load() {
   failure.value = ''
   try {
     const res = await api<{
-      upstreams: UpstreamSummary[]; endpoints: AuthorizedEndpoint[]
+      upstreams: UpstreamSummary[]; plugins?: { id: string; name: string }[]; endpoints: AuthorizedEndpoint[]
       mockAllowed: boolean; localAllowed: boolean; canManageEndpoints: boolean
     }>('admin/upstreams')
     upstreams.value = res.upstreams
+    plugins.value = res.plugins ?? []
     endpoints.value = res.endpoints ?? []
     mockAllowed.value = res.mockAllowed
     localAllowed.value = res.localAllowed
@@ -125,7 +133,7 @@ function openAccount(item?: UpstreamSummary) {
   editID.value = item?.id ?? ''
   editVersion.value = item?.version ?? 0
   name.value = item?.name ?? ''
-  pluginId.value = item?.pluginId === 'mock' ? 'mock' : item?.pluginId === 'generic-rest' ? 'generic-rest' : 'placeholder'
+  pluginId.value = item?.pluginId ?? 'placeholder'
   status.value = item?.status ?? 'enabled'
   syncMinutes.value = String(item?.syncMinutes ?? 15)
 
@@ -351,12 +359,15 @@ onMounted(load)
       </div>
 
       <template #footer>
+        <PillButton v-if="u.status === 'enabled'" size="small" icon="upstream" @click="importer?.show(u.id)">拉取商品</PillButton>
+        <PillButton v-if="u.status === 'enabled' && u.pluginId !== 'placeholder'" variant="secondary" size="small" icon="refresh" @click="importer?.show(u.id, true)">立即同步</PillButton>
         <PillButton variant="secondary" size="small" icon="edit" @click="openAccount(u)">编辑账号</PillButton>
         <PillButton v-if="u.pluginId === 'mock' && mockAllowed" size="small" icon="sliders" @click="openMock(u)">配置演练</PillButton>
       </template>
     </Card>
   </div>
 
+  <CatalogImport ref="importer" :accounts="upstreams ?? []" @changed="imported" />
   <Sheet v-model="open" :title="sheetMode === 'endpoint' ? '授权出站端点' : sheetMode === 'account' ? '上游账号' : '演练设置'">
     <form class="trade stack" @submit.prevent="save">
       <template v-if="sheetMode === 'endpoint'">
@@ -386,6 +397,7 @@ onMounted(load)
               <option value="placeholder">占位账号</option>
               <option value="generic-rest">通用 REST 适配器</option>
               <option v-if="mockAllowed" value="mock">模拟适配器</option>
+              <option v-for="p in plugins" :key="p.id" :value="p.id">{{ p.name }}</option>
             </select>
           </label>
           <label>账号状态

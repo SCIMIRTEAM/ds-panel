@@ -31,6 +31,7 @@ const labels: Record<string, string> = {
   'ticket.create': '提交工单', 'ticket.reply': '回复工单', 'ticket.close': '关闭工单', 'ticket.reopen': '重开工单',
   'ticket.reply_public': '公开回复', 'ticket.note_internal': '添加内部备注', 'ticket.assign': '分派工单', 'ticket.attachment_upload': '上传附件',
   'admin.users.read': '查看用户', 'admin.audit.read': '查看审计日志', 'admin.product.save': '保存商品', 'admin.product.status': '更新商品状态',
+  'admin.catalog.pull': '请求拉取商品', 'admin.catalog.sync': '请求同步库存与成本', 'admin.catalog.import': '从上游导入商品',
   'admin.price.append': '添加价格', 'admin.mapping.append': '添加映射', 'admin.upstream.save': '保存上游账号',
   'admin.upstream.mock': '配置上游演练', 'admin.upstream.endpoint.save': '保存上游端点', 'admin.order.cancel': '取消订单',
   'admin.ledger.read': '查看账本', 'admin.jobs.read': '查看后台任务', 'admin.reconcile': '对账', 'admin.refund': '整单冲正',

@@ -17,6 +17,7 @@ import (
 	"ds-panel/internal/access"
 	"ds-panel/internal/install"
 	"ds-panel/internal/platform"
+	"ds-panel/internal/upstream"
 	"ds-panel/internal/upstream/mock"
 	"ds-panel/internal/upstream/rest"
 	"github.com/lib/pq"
@@ -37,7 +38,23 @@ type ProductInput struct {
 	Options Schema `json:"optionsSchema"`
 	Limit   int    `json:"purchaseLimit"`
 }
+
+// PublicSpecs explicitly excludes provider IDs, costs and private metadata.
+type PublicSpecs struct {
+	CPU           int    `json:"cpu"`
+	MemoryMB      int    `json:"memoryMB"`
+	DiskGB        int    `json:"diskGB"`
+	BandwidthMbps int    `json:"bandwidthMbps"`
+	IPCount       int    `json:"ipCount"`
+	Region        string `json:"region,omitempty"`
+}
+
 type Product struct {
+	Specs       *PublicSpecs          `json:"specs,omitempty"`
+	Group       string                `json:"group,omitempty"`
+	SoldOut     bool                  `json:"soldOut,omitempty"`
+	CostChanged bool                  `json:"costChanged,omitempty"`
+	Source      *upstream.CatalogItem `json:"source,omitempty"`
 	ProductInput
 	Status   string    `json:"status"`
 	Prices   []Price   `json:"prices"`
@@ -344,8 +361,11 @@ type row interface{ Scan(...any) error }
 
 func readProduct(r row) (Product, error) {
 	var p Product
-	var raw []byte
-	err := r.Scan(&p.ID, &p.SKU, &p.Name, &raw, &p.Limit, &p.Version, &p.Status)
+	var raw, source []byte
+	err := r.Scan(&p.ID, &p.SKU, &p.Name, &raw, &p.Limit, &p.Version, &p.Status, &p.Group, &p.SoldOut, &p.CostChanged, &source)
+	if err == nil && source != nil {
+		err = json.Unmarshal(source, &p.Source)
+	}
 	if err == nil {
 		err = json.Unmarshal(raw, &p.Options)
 	}
@@ -353,7 +373,7 @@ func readProduct(r row) (Product, error) {
 	return p, err
 }
 
-const fields = "id,sku,name,options_schema,purchase_limit,version,status"
+const fields = "id,sku,name,options_schema,purchase_limit,version,status,coalesce(group_name,''),sold_out,cost_changed,source_data"
 
 func (s Store) lock(ctx context.Context, id string, write bool) (Product, error) {
 	if !ValidID(id) {
@@ -364,7 +384,7 @@ func (s Store) lock(ctx context.Context, id string, write bool) (Product, error)
 		lock = " FOR UPDATE"
 	}
 	p, err := readProduct(s.Tx.QueryRowContext(ctx, "SELECT "+fields+" FROM products WHERE id=$1"+lock, id))
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (p.Status == "archived" || !write && p.Status != "published") {
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (p.Status == "archived" || !write && (p.Status != "published" || p.SoldOut)) {
 		return Product{}, Unavailable
 	}
 	return p, err
@@ -417,11 +437,26 @@ func (s Store) AddPrice(ctx context.Context, in PriceInput) (string, error) {
 	_, err = s.Tx.ExecContext(ctx, `INSERT INTO product_prices(product_id,cycle,currency,amount_minor,renew_minor,valid_from,revision)
  SELECT $1,$2,$3,$4,$5,coalesce($6::timestamptz,clock_timestamp()),coalesce(max(revision),0)+1
  FROM product_prices WHERE product_id=$1 AND cycle=$2 AND currency=$3`, p.ID, in.Cycle, s.Currency, amount, renew, in.ValidFrom)
+	if err == nil && p.CostChanged {
+		_, err = s.Tx.ExecContext(ctx, "UPDATE products SET cost_changed=false WHERE id=$1", p.ID)
+	}
 	return p.ID, err
 }
 func (s Store) AddMapping(ctx context.Context, in MappingInput) (string, error) {
 	if !ValidID(in.AccountID) || !text(in.RemoteSKU, 96) {
 		return "", invalid
+	}
+	var enabled bool
+	err := s.Tx.QueryRowContext(ctx, "SELECT status='enabled' FROM upstream_accounts WHERE id=$1 FOR SHARE", in.AccountID).Scan(&enabled)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !enabled {
+		return "", Unavailable
+	}
+	if err != nil {
+		return "", err
+	}
+	// Serialize with imports without blocking quotes on other products.
+	if _, err = s.Tx.ExecContext(ctx, "SELECT account_id FROM upstream_catalogs WHERE account_id=$1 FOR UPDATE", in.AccountID); err != nil {
+		return "", err
 	}
 	p, err := s.lock(ctx, in.ProductID, true)
 	if err != nil {
@@ -434,16 +469,12 @@ func (s Store) AddMapping(ctx context.Context, in MappingInput) (string, error) 
 	if err != nil {
 		return p.ID, err
 	}
-	var enabled bool
-	err = s.Tx.QueryRowContext(ctx, "SELECT status='enabled' FROM upstream_accounts WHERE id=$1 FOR SHARE", in.AccountID).Scan(&enabled)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !enabled {
-		return p.ID, Unavailable
-	}
-	if err != nil {
-		return p.ID, err
-	}
 	_, err = s.Tx.ExecContext(ctx, `INSERT INTO product_mappings(product_id,account_id,remote_sku,option_map,revision)
  SELECT $1,$2,$3,$4,coalesce(max(revision),0)+1 FROM product_mappings WHERE product_id=$1`, p.ID, in.AccountID, in.RemoteSKU, string(raw))
+	if err == nil && p.Source != nil {
+		_, err = s.Tx.ExecContext(ctx, `UPDATE products SET source_account=NULL,source_sku=NULL,source_data=NULL,sold_out=false,cost_changed=false
+ WHERE id=$1 AND (source_account<>$2 OR source_sku<>$3)`, p.ID, in.AccountID, in.RemoteSKU)
+	}
 	return p.ID, err
 }
 func (s Store) mapping(ctx context.Context, p Product) (string, int, error) {

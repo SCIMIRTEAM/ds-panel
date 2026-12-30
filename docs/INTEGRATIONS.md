@@ -29,14 +29,26 @@ type Adapter interface {
 }
 ```
 
-在 [internal/http/services.go](../internal/http/services.go) 的 `upstreamRegistry` 中注册适配器。数据库目前将上游账号限制为 `placeholder`、`mock` 和 `generic-rest`（见 [008_generic_rest.sql](../db/migrations/008_generic_rest.sql)）；新增适配器类型需要编写迁移，并在 [internal/catalog](../internal/catalog/catalog.go) 中增加账号配置支持。
+在 [internal/http/services.go](../internal/http/services.go) 的 `upstreamRegistry` 中注册适配器。内置适配器可额外实现 [CatalogLister](../internal/upstream/catalog.go)。上游插件见[商品目录授权](PLUGINS.md#商品目录授权)。
+
+## 批量导入商品
+
+在「上游账号」点「拉取商品」，或在「商品管理」点「从上游导入」并选择账号。首次打开自动拉取，之后显示缓存和拉取时间。同一账号一次只能拉取或同步一次。
+
+1. 按名称、分组或规格筛选，勾选商品或点「选择当前结果」。本地分组按名称匹配，可填写新名称。
+2. 按百分比或固定金额加价，再逐项核对各周期售价。百分比加价四舍五入至最小货币单位。新商品的续费价初始等于新购价。
+3. 复核身份后导入。默认保存为草稿，也可直接上架。已导入项默认跳过，勾选「更新价格/资料」后仅刷新上游资料和成本，保留本站名称、分组、价格和状态。
+
+已导入且未归档的商品按账号同步间隔（5 至 1440 分钟）更新，也可点「立即同步」。库存为零、隐藏或从完整目录消失时停止新购，恢复后自动解除售罄。成本变化会提示管理员，追加本站价格后清除提示。每个账号保留最近十次同步记录。
+
+目录须一次返回完整的 `{"items":[...]}`，最多 1000 件，受现有响应大小限制。字段见 [CatalogItem](../sdk/v1/types.go)。`remoteSku` 在账号内唯一，`costs` 使用站点币种的最小单位整数字符串。通用接口按账号周期映射转换键名。必须提供 `stock`（无限为 -1）和 `available`（隐藏为假）。空数组表示没有商品，拉取失败或数据无效时保留原缓存和库存。
 
 ## 通用 REST
 
 1. 打开 `/admin/upstreams`。
 2. 授权并启用提供方的端点。
 3. 创建绑定到该端点的 `generic-rest` 账号，并保存凭据。
-4. 在 `/admin/products` 创建商品，添加价格，将商品映射到该账号后上架。
+4. 在「商品管理」批量导入，或手动创建商品、添加价格和映射后上架。
 
 ### 接口
 
@@ -44,6 +56,7 @@ type Adapter interface {
 
 | 方法 | 路径 | 操作 |
 | --- | --- | --- |
+| GET | `/catalog` | 可选，读取完整商品目录 |
 | POST | `/instances` | 开通 |
 | POST | `/instances/{id}/renewals` | 续费 |
 | POST | `/instances/{id}/suspend` | 暂停 |

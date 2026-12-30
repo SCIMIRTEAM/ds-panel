@@ -365,6 +365,7 @@ func (s Store) ListUpstreams(ctx context.Context) ([]UpstreamSummary, error) {
 			}
 			u.Rest = summary
 			caps := upstream.CapabilitySet{
+				Catalog:        true,
 				AdapterVersion: "generic-rest/v1",
 				Cycles:         cfg.SupportedCycles(),
 				Provision:      true,
@@ -389,6 +390,7 @@ func (s Store) ListUpstreams(ctx context.Context) ([]UpstreamSummary, error) {
 			if err == nil {
 				out[i].Mock = &st
 				caps := upstream.CapabilitySet{
+					Catalog:        true,
 					AdapterVersion: "mock/v1",
 					Cycles:         []string{"month", "quarter", "year"},
 					Provision:      true,

@@ -50,6 +50,9 @@ func (s Store) Resolve(ctx context.Context, in Selection) (Offer, error) {
 	if !cycle(in.Cycle) || !p.Options.allows(in.Options) {
 		return o, access.Problem{Status: 422, Code: "invalid_options"}
 	}
+	if p.Source != nil && p.Source.Costs[in.Cycle] == "" {
+		return o, Unavailable
+	}
 	o.ProductID, o.Name, o.SKU, o.Options, o.Version, o.Limit = p.ID, p.Name, p.SKU, in.Options, p.Version, p.Limit
 	o.MappingID, o.MappingRevision, err = s.mapping(ctx, p)
 	if err != nil {

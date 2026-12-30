@@ -22,7 +22,7 @@ var (
 	AllowedKinds = []string{"upstream", "payment", "theme", "extension"}
 
 	AllowedCapabilities = []string{
-		"upstream.lifecycle", "http.request", "credential.attach",
+		"upstream.lifecycle", "upstream.catalog", "http.request", "credential.attach",
 		"settings.read", "kv.own", "events.subscribe", "ui.slot",
 		"payment.checkout", "payment.verify", "payment.refund",
 	}

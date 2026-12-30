@@ -55,6 +55,9 @@ func commerceRoute(route string, r *http.Request, run *install.Runtime) (commerc
 }
 func (a *auth) commerce(w http.ResponseWriter, r *http.Request, run *install.Runtime, token string) bool {
 	route := r.Method + " " + strings.TrimPrefix(r.URL.Path, "/api/v1/")
+	if a.catalogRoute(w, r, run, token, route) {
+		return true
+	}
 	op, ok := commerceRoute(route, r, run)
 	if !ok {
 		return false

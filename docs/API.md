@@ -57,6 +57,9 @@
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `products`、`admin/products` | 已上架商品；管理端返回全部商品和修订记录 |
+| GET | `admin/catalog?accountId=…` | 读取目录缓存、版本、已导入映射、本地分组和同步记录 |
+| POST | `admin/catalog/pull`、`admin/catalog/sync` | 提交 `accountId` 拉取完整目录，后者同时同步已导入商品 |
+| POST | `admin/catalog/import` | 需近期复核，提交 `accountId`、`revision`、`status`（默认 `draft`，可选 `published`）和 `items`。每项含 `remoteSku`、可选 `group` 和各周期售价 `prices`（最小单位整数字符串）。更新已有资料时只传 `remoteSku` 和对应本地商品标识 `updateId` |
 | POST | `admin/products` | 使用 `sku`、`name`、`purchaseLimit` 和 `optionsSchema` 创建；编辑时附带 `id` 和 `version` |
 | POST | `admin/products/status` | 附带 `id` 和 `version`，将 `status` 设为 `published`、`offline` 或 `archived` |
 | POST | `admin/prices` | 添加价格，参数为 `productId`、`cycle`、`amountMinor`、`renewMinor`、`currency` 和可选的 `validFrom` |

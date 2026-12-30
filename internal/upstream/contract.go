@@ -72,6 +72,7 @@ type OperationHeader struct {
 }
 
 type CapabilitySet struct {
+	Catalog        bool     `json:"catalog,omitempty"`
 	AdapterVersion string   `json:"adapterVersion"`
 	Cycles         []string `json:"cycles"`
 	Provision      bool     `json:"provision"`

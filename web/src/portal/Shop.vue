@@ -9,7 +9,7 @@ import PillButton from '../ui/PillButton.vue'
 import Segments from '../ui/Segments.vue'
 import Sheet from '../ui/Sheet.vue'
 import { api, message, session } from './api'
-import { cycles, money, type Catalog, type Order, type Price, type Product, type Quote } from './commerce'
+import { cycles, money, specs, type Catalog, type Order, type Price, type Product, type Quote } from './commerce'
 import SnapshotInfo from './SnapshotInfo.vue'
 
 const catalog = ref<Catalog>()
@@ -29,7 +29,7 @@ const filtered = computed(() => {
   const items = catalog.value?.products ?? []
   const q = query.value.trim().toLowerCase()
   return items.filter(p => {
-    if (q && !p.name.toLowerCase().includes(q) && !p.sku.toLowerCase().includes(q)) return false
+    if (q && !p.name.toLowerCase().includes(q) && !p.sku.toLowerCase().includes(q) && !p.group?.toLowerCase().includes(q)) return false
     if (cycleFilter.value && !p.prices.some(plan => plan.cycle === cycleFilter.value)) return false
     return true
   })
@@ -111,14 +111,15 @@ onMounted(load)
       <Card v-for="(p, i) in filtered" :key="p.id" :entrance="i" class="product">
         <template #title><Icon name="server" module />{{ p.name }}</template>
         <div class="product-body stack">
-          <div class="sku-line"><span class="chip sku-chip">{{ p.sku }}</span></div>
+          <div class="sku-line"><span v-if="p.group" class="chip">{{ p.group }}</span><span class="chip sku-chip">{{ p.sku }}</span></div>
+          <div v-if="p.specs && specs(p.specs)" class="small secondary">{{ specs(p.specs) }}</div>
           <div v-if="specEntries(p).length" class="spec-chips">
             <span v-for="([key, values]) in specEntries(p)" :key="key" class="spec-chip">
               <span class="spec-key">{{ key }}</span>
               <strong>{{ values.join(' / ') }}</strong>
             </span>
           </div>
-          <div v-else class="spec-chips"><span class="chip">标准配置</span></div>
+          <div v-else-if="!p.specs" class="spec-chips"><span class="chip">标准配置</span></div>
 
           <div v-if="leadPrice(p)" class="price-panel">
             <div class="price-top row spread">
@@ -138,7 +139,7 @@ onMounted(load)
         </div>
 
         <template #footer>
-          <PillButton class="buy-cta" :disabled="!p.prices.length || busy" icon="sliders" @click="configure(p)">选择配置</PillButton>
+          <PillButton class="buy-cta" :disabled="p.soldOut || !p.prices.length || busy" icon="sliders" @click="configure(p)">{{ p.soldOut ? '售罄' : '选择配置' }}</PillButton>
         </template>
       </Card>
     </div>

@@ -166,6 +166,14 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 
 	path := r.URL.Path
 	switch {
+	case r.Method == http.MethodGet && path == "/catalog":
+		if s.applyPreFaults(w, beh) {
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": []map[string]any{{
+			"remoteSku": "example", "name": "通用计算示例", "group": "通用型", "cpu": 2, "memoryMB": 2048, "diskGB": 40,
+			"bandwidthMbps": 10, "ipCount": 1, "region": "一区", "stock": -1, "available": true, "costs": map[string]string{"month": "1200"},
+		}}})
 	case r.Method == http.MethodPost && path == "/instances":
 		s.handleProvision(w, r, beh)
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/instances/"):

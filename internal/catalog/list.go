@@ -31,7 +31,17 @@ func (s Store) List(ctx context.Context, admin bool) (Listing, error) {
 	if err = rows.Err(); err != nil {
 		return list, err
 	}
-	if err = s.prices(ctx, admin, byID); err != nil || !admin {
+	if err = s.prices(ctx, admin, byID); err != nil {
+		return list, err
+	}
+	if !admin {
+		for _, p := range list.Products {
+			if i := p.Source; i != nil {
+				p.Specs = &PublicSpecs{CPU: i.CPU, MemoryMB: i.MemoryMB, DiskGB: i.DiskGB, BandwidthMbps: i.BandwidthMbps, IPCount: i.IPCount, Region: i.Region}
+				p.Source = nil
+				p.CostChanged = false
+			}
+		}
 		return list, err
 	}
 	if err = s.mappings(ctx, byID); err != nil {
@@ -70,7 +80,7 @@ func (s Store) prices(ctx context.Context, admin bool, products map[string]*Prod
 			return err
 		}
 		p.ValidFrom = p.ValidFrom.UTC()
-		if product := products[id]; product != nil {
+		if product := products[id]; product != nil && (admin || product.Source == nil || product.Source.Costs[p.Cycle] != "") {
 			product.Prices = append(product.Prices, p)
 		}
 	}

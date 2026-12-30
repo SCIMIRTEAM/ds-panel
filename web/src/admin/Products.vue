@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import CatalogImport from './CatalogImport.vue'
 import Card from '../ui/Card.vue'
 import Field from '../ui/Field.vue'
 import HintIcon from '../ui/HintIcon.vue'
@@ -10,7 +11,7 @@ import PillButton from '../ui/PillButton.vue'
 import Sheet from '../ui/Sheet.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
 import { api, message, session } from '../portal/api'
-import { cycles, localDate, money, publications, type Catalog, type Product, type Upstream } from '../portal/commerce'
+import { amountText, currencyUnit, cycles, inventory, specs, localDate, money, publications, type Catalog, type Product, type Upstream } from '../portal/commerce'
 
 const catalog = ref<Catalog>()
 const accounts = computed(() => catalog.value?.accounts ?? [])
@@ -20,6 +21,11 @@ const currency = session.value!.currency
 const failure = ref('')
 const error = ref('')
 const notice = ref('')
+const importer = ref<InstanceType<typeof CatalogImport>>()
+function imported(text: string) {
+  notice.value = text
+  void load()
+}
 const open = ref(false)
 const busy = ref(false)
 const forms = { product: '商品资料', price: '追加价格', account: '上游账号', mapping: '追加映射', status: '变更商品状态' }
@@ -123,6 +129,7 @@ onMounted(load)
         <Icon name="order" :size="16" />订单管理
       </a>
       <PillButton variant="ghost" icon="refresh" :disabled="busy" @click="load">刷新</PillButton>
+      <PillButton icon="upstream" variant="secondary" :disabled="busy" @click="importer?.show()">从上游导入</PillButton>
       <PillButton icon="plus" :disabled="busy" @click="edit('product')">新增商品</PillButton>
     </template>
   </PageHeader>
@@ -149,11 +156,13 @@ onMounted(load)
         <div v-for="a in accounts" :key="a.id" class="account-item">
           <div class="row">
             <strong>{{ a.name }}</strong>
-            <StatusBadge status="checking" icon="layers" :label="a.pluginId === 'mock' ? '模拟交付' : a.pluginId === 'generic-rest' ? '通用 REST' : '占位'" />
+            <StatusBadge status="checking" icon="layers" :label="a.pluginId === 'mock' ? '模拟交付' : a.pluginId === 'generic-rest' ? '通用接口' : a.pluginId === 'placeholder' ? '占位' : '上游插件'" />
           </div>
           <div class="row">
             <StatusBadge :status="a.status === 'enabled' ? 'normal' : 'suspended'" :label="a.status === 'enabled' ? '已启用' : '已停用'" />
-            <PillButton variant="ghost" size="small" icon="edit" :disabled="busy" @click="edit('account', undefined, a)">编辑账号</PillButton>
+            <PillButton v-if="a.status === 'enabled'" variant="secondary" size="small" :disabled="busy" @click="importer?.show(a.id)">拉取商品</PillButton>
+            <a v-if="a.pluginId && a.pluginId !== 'placeholder'" href="/admin/upstreams">编辑账号</a>
+            <PillButton v-else variant="ghost" size="small" icon="edit" :disabled="busy" @click="edit('account', undefined, a)">编辑账号</PillButton>
           </div>
         </div>
       </div>
@@ -175,6 +184,19 @@ onMounted(load)
             <span class="small secondary">{{ p.purchaseLimit ? '限购 ' + p.purchaseLimit + ' 份' : '不限购' }}</span>
           </div>
 
+          <div v-if="p.source" class="stack">
+            <div class="row">
+              <strong v-if="p.group">{{ p.group }}</strong>
+              <span class="option-tag">{{ inventory(p.source) }}</span>
+              <StatusBadge v-if="p.costChanged" status="checking" label="成本已变化" />
+            </div>
+            <span class="small secondary">{{ specs(p.source) }}</span>
+            <span v-if="p.source.systems?.length" class="small secondary">系统 · {{ p.source.systems.join('、') }}</span>
+            <div class="row">
+              <span v-for="(cost, c) in p.source.costs" :key="c" class="small">{{ cycles[c] }}成本 {{ amountText(cost!, currency) + currencyUnit(currency) }}</span>
+              <HintIcon v-if="p.source.description" label="上游说明" :text="p.source.description" />
+            </div>
+          </div>
           <div v-if="Object.keys(p.optionsSchema).length" class="row">
             <span v-for="(values, k) in p.optionsSchema" :key="k" class="option-tag">{{ k }} · {{ values.join(' / ') }}</span>
           </div>
@@ -217,6 +239,7 @@ onMounted(load)
     </div>
   </template>
 
+  <CatalogImport ref="importer" :accounts="accounts" @changed="imported" />
   <Sheet v-model="open" :title="forms[form]">
     <form class="trade stack" @submit.prevent="save">
       <h3 v-if="selected" class="selected-ref">{{ selected.name }} · {{ selected.sku }}</h3>

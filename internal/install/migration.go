@@ -57,7 +57,7 @@ func migrate(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requ
 	if err := applyDomains(ctx, tx, c.Connection.User); err != nil {
 		return err
 	}
-	return nil
+	return applyCatalogImport(ctx, tx, c.Connection.User)
 }
 
 func migrateInitial(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requestID string) error {

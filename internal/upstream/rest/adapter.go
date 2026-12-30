@@ -38,6 +38,7 @@ func (a *Adapter) Capabilities(ctx context.Context, account upstream.AccountRef)
 	}
 	clear(acc.Secret)
 	return upstream.CapabilitySet{
+		Catalog:        true,
 		AdapterVersion: a.Version(),
 		Cycles:         acc.Config.SupportedCycles(),
 		Provision:      true,
@@ -705,4 +706,37 @@ func defaultMsg(msg, fallback string) string {
 		return fallback
 	}
 	return msg
+}
+
+func (a *Adapter) ListCatalog(ctx context.Context, account upstream.AccountRef) ([]upstream.CatalogItem, error) {
+	acc, err := a.load(ctx, account.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(acc.Secret)
+	resp, err := a.call(ctx, acc, http.MethodGet, "/catalog", "", "", 0, nil)
+	if err != nil {
+		return nil, err
+	}
+	switch resp.StatusCode {
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		return nil, upstream.ErrUnsupported
+	case http.StatusOK:
+		items, err := upstream.DecodeCatalog(resp.Body)
+		if err != nil {
+			return nil, err
+		}
+		for i, item := range items {
+			costs := map[string]string{}
+			for local, remote := range acc.Config.CycleMap {
+				if cost, ok := item.Costs[remote]; ok {
+					costs[local] = cost
+				}
+			}
+			items[i].Costs = costs
+		}
+		return items, nil
+	default:
+		return nil, errors.New("catalog request failed")
+	}
 }

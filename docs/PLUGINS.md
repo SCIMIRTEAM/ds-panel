@@ -50,6 +50,12 @@ ZIP 根目录必须包含 `manifest.json`：
 
 订阅事件需要 `events.subscribe` 权限；界面插槽需要 `ui.slot`。允许的全部权限、钩子和事件见 [internal/extensions/manifest.go](../internal/extensions/manifest.go)。
 
+## 商品目录授权
+
+类型为 `upstream` 的插件可声明 `upstream.catalog`。管理员需为当前版本授予站点权限并启用插件，再在「上游账号」中选择它。未授权的插件无法拉取目录。
+
+宿主调用 `listCatalog`，调用信封中的载荷为 [CatalogRequest](../sdk/v1/types.go)，只含账号标识。返回 `CatalogResult`，周期使用 `month`、`quarter`、`year`。目录须遵守[完整快照约定](INTEGRATIONS.md#批量导入商品)。调用限时 5 秒，可按授权读取非敏感设置，沿用沙箱的响应上限。示例见 [wasmgen.go](../extensions/samples/wasmgen.go)。目录权限不提供实例交付能力。
+
 ## 签名与安装
 
 在 `/admin/plugins` 注册发布者公钥。只有管理员可以添加可信密钥。正式站点会拒绝未签名的包和标记为测试用的密钥。

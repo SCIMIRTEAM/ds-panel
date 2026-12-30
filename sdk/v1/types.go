@@ -53,3 +53,28 @@ type LifecycleResult struct {
 	Message string         `json:"message,omitempty"`
 	Values  map[string]any `json:"values,omitempty"`
 }
+
+// CatalogResult represents a complete snapshot. Costs use canonical cycles and
+// decimal strings in the site's minor currency unit. Only -1 means unlimited.
+type CatalogResult struct {
+	Items []CatalogItem `json:"items"`
+}
+type CatalogRequest struct {
+	AccountID string `json:"accountId"`
+}
+type CatalogItem struct {
+	RemoteSKU     string            `json:"remoteSku"`
+	Group         string            `json:"group"`
+	Name          string            `json:"name"`
+	Description   string            `json:"description,omitempty"`
+	CPU           int               `json:"cpu"`
+	MemoryMB      int               `json:"memoryMB"`
+	DiskGB        int               `json:"diskGB"`
+	BandwidthMbps int               `json:"bandwidthMbps"`
+	IPCount       int               `json:"ipCount"`
+	Region        string            `json:"region,omitempty"`
+	Costs         map[string]string `json:"costs"`
+	Stock         int               `json:"stock"`
+	Available     bool              `json:"available"`
+	Systems       []string          `json:"systems,omitempty"`
+}

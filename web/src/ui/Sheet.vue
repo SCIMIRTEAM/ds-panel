@@ -2,7 +2,7 @@
 import { onBeforeUnmount, ref, useId, watch } from 'vue'
 import Icon from './Icon.vue'
 
-defineProps<{ title: string; drawer?: boolean }>()
+defineProps<{ title: string; drawer?: boolean; wide?: boolean }>()
 const open = defineModel<boolean>({ required: true })
 const id = useId()
 const dialog = ref<HTMLDialogElement>()
@@ -41,7 +41,7 @@ function trap(event: KeyboardEvent) {
 
 <template>
   <Teleport to="body">
-    <dialog ref="dialog" :class="{ drawer }" :aria-label="drawer ? title : undefined" :aria-labelledby="drawer ? undefined : id" @keydown.tab="trap"
+    <dialog ref="dialog" :class="{ drawer, wide }" :aria-label="drawer ? title : undefined" :aria-labelledby="drawer ? undefined : id" @keydown.tab="trap"
       @cancel.prevent="open = false" @click.self="open = false">
       <div class="body">
         <span class="handle" aria-hidden="true" />
@@ -73,6 +73,7 @@ dialog {
   border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
   box-shadow: var(--raised);
 }
+dialog.wide { width: min(100%, 1040px) }
 dialog::backdrop { background: var(--scrim) }
 dialog[open] { animation: slide var(--slow) var(--ease-drawer) }
 dialog[open]::backdrop { animation: dim var(--normal) var(--ease) }
