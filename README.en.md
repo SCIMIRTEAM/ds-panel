@@ -2,13 +2,7 @@
 
 [中文](README.md) | English
 
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-344563)](LICENSE) [![Go 1.27](https://img.shields.io/badge/Go-1.27-007D9C?logo=go&logoColor=white)](go.mod) [![Vue 3](https://img.shields.io/badge/Vue-3-237A58?logo=vuedotjs&logoColor=white)](web/package.json) [![PostgreSQL 15+](https://img.shields.io/badge/PostgreSQL-15%2B-4169E1?logo=postgresql&logoColor=white)](deploy/README.md#数据库)
-
-<!-- Enable the following badges after the repository becomes public. The Release badge requires a published release.
-[![CI](https://github.com/SCIMIRTEAM/ds-panel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/SCIMIRTEAM/ds-panel/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/SCIMIRTEAM/ds-panel?include_prereleases=true)](https://github.com/SCIMIRTEAM/ds-panel/releases)
-[![Stars](https://img.shields.io/github/stars/SCIMIRTEAM/ds-panel)](https://github.com/SCIMIRTEAM/ds-panel/stargazers)
--->
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-344563)](LICENSE) [![Go 1.27](https://img.shields.io/badge/Go-1.27-007D9C?logo=go&logoColor=white)](go.mod) [![Vue 3](https://img.shields.io/badge/Vue-3-237A58?logo=vuedotjs&logoColor=white)](web/package.json) [![PostgreSQL 15+](https://img.shields.io/badge/PostgreSQL-15%2B-4169E1?logo=postgresql&logoColor=white)](deploy/README.md#数据库) [![CI](https://github.com/SCIMIRTEAM/ds-panel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/SCIMIRTEAM/ds-panel/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/tag/SCIMIRTEAM/ds-panel?label=release)](https://github.com/SCIMIRTEAM/ds-panel/tags) [![Stars](https://img.shields.io/github/stars/SCIMIRTEAM/ds-panel)](https://github.com/SCIMIRTEAM/ds-panel/stargazers)
 
 DS-Panel is a self-hosted panel for selling and managing cloud servers. It includes a customer portal, an administration interface, billing, service provisioning and support.
 
