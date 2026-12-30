@@ -5,7 +5,7 @@
 #   - 交互引导安装与非交互参数/环境变量安装（DS_INSTALL_*）
 #   - 原生安装（systemd / OpenRC / --no-systemd）与 Docker Compose 安装
 #   - 本机自动安装 PostgreSQL 15+（含 PGDG 源与无 systemd 容器启动回退）或外部 PostgreSQL
-#   - Release 二进制下载 + SHA256 校验；无可用 Release 时可自动回退源码构建（自动准备 Go/Node 工具链）
+#   - Release 二进制下载、官方清单验签与 SHA256 校验，无可用 Release 时可自动回退源码构建
 #   - 幂等检测、修复（repair）与卸载（uninstall / --keep-data / --purge）
 #
 # 兼容 bash 3.2+ / 4+（不使用关联数组等 bash 4 专有特性）。
@@ -25,6 +25,7 @@ unset _ds_sbin_dir
 # ---------------------------------------------------------------- 常量与默认路径
 
 readonly DEFAULT_REPO="SCIMIRTEAM/ds-panel"
+readonly RELEASE_PUBLIC_KEY="RG9H+UCyJD2IPcw2pQbwG6mOY0UJFxdPJt9gwNbVSC4="
 readonly INSTALL_DIR="/opt/ds-panel"
 readonly BIN_DIR="/opt/ds-panel/bin"
 readonly BIN_PATH="/opt/ds-panel/bin/ds-panel"
@@ -2187,6 +2188,36 @@ acquire_remote_source() {
   return 1
 }
 
+verify_release_signature() {
+  local base_url="$1" dir="$2"
+  # 自定义仓库和镜像沿用原有 SHA256 校验。
+  if [ "$(release_base_url)" != "https://github.com/${DEFAULT_REPO}/releases" ]; then
+    return 0
+  fi
+  if ! command -v openssl >/dev/null 2>&1 ||
+     ! openssl pkeyutl -help 2>&1 | grep -w rawin >/dev/null ||
+     ! openssl list -signature-algorithms 2>/dev/null | grep -iw ED25519 >/dev/null; then
+    warn "本机 OpenSSL 不支持 Ed25519 验签，仅通过 HTTPS 下载并校验 SHA256。"
+    return 0
+  fi
+
+  # 支持验签时，缺失或无效的签名必须中止安装，不能自动回退源码构建。
+  http_download "${base_url}/checksums.txt.sig" "$dir/checksums.txt.sig" ||
+    die "下载官方 Release 签名 checksums.txt.sig 失败。"
+  # Ed25519 SubjectPublicKeyInfo 的 12 字节固定头，后接 32 字节公钥。
+  printf '%s\n' '-----BEGIN PUBLIC KEY-----' "MCowBQYDK2VwAyEA${RELEASE_PUBLIC_KEY}" '-----END PUBLIC KEY-----' >"$dir/release.pem" ||
+    die "写入发布公钥失败。"
+  local signature
+  signature="$(tr -d '\r\n' <"$dir/checksums.txt.sig")" || die "读取 Release 签名失败。"
+  if ! [[ "$signature" =~ ^[A-Za-z0-9+/]{86}==$ ]] ||
+     ! printf '%s' "$signature" | openssl base64 -d -A -out "$dir/signature.bin" ||
+     ! openssl pkeyutl -verify -rawin -pubin -inkey "$dir/release.pem" \
+         -in "$dir/checksums.txt" -sigfile "$dir/signature.bin" >/dev/null 2>&1; then
+    die "官方 Release 的 checksums.txt 未通过 Ed25519 签名校验，已中止安装。"
+  fi
+  ok "官方 Release 的 checksums.txt 签名校验通过。"
+}
+
 acquire_binary_from_release() {
   local out_dir="$1"
   step "下载并校验 DS-Panel Release 二进制"
@@ -2213,6 +2244,8 @@ acquire_binary_from_release() {
     rm -rf "$dl_dir"
     return 1
   fi
+
+  verify_release_signature "$base_url" "$dl_dir"
 
   local tarball_name="ds-panel_${ver}_linux_${ARCH}.tar.gz"
   local expected_sha=""

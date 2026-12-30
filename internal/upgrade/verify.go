@@ -79,7 +79,12 @@ func ParsePrivateKey(raw string) (ed25519.PrivateKey, error) {
 	case ed25519.SeedSize:
 		return ed25519.NewKeyFromSeed(decoded), nil
 	case ed25519.PrivateKeySize:
-		return ed25519.PrivateKey(decoded), nil
+		// Derive the public key from the seed instead of trusting the appended bytes.
+		key := ed25519.NewKeyFromSeed(decoded[:ed25519.SeedSize])
+		if !key.Equal(ed25519.PrivateKey(decoded)) {
+			return nil, errors.New("Ed25519 private key contains an inconsistent public key")
+		}
+		return key, nil
 	default:
 		return nil, fmt.Errorf("expected 32-byte seed or 64-byte Ed25519 private key, got %d bytes", len(decoded))
 	}

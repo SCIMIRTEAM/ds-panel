@@ -79,7 +79,7 @@ docker compose up -d app
 
 受信公钥来源（可并存）：
 
-1. 内置公钥：正式构建通过 `-ldflags -X ds-panel/internal/buildinfo.ReleasePublicKey=<base64>` 注入；`deploy/Dockerfile` 对应构建参数 `DS_RELEASE_PUBKEY`。未内置公钥且未配置额外公钥时拒绝在线升级。默认编译产物不内置任何 TEST-ONLY 公钥。
+1. 源码、Docker 和官方发布包默认只内置正式 Ed25519 公钥 `RG9H+UCyJD2IPcw2pQbwG6mOY0UJFxdPJt9gwNbVSC4=`。Docker 构建参数 `DS_RELEASE_PUBKEY` 为空时保留该公钥。测试可显式注入独立的 TEST-ONLY 公钥。
 2. 环境变量 `DS_UPGRADE_PUBLIC_KEYS`（逗号或换行分隔的 Base64 公钥）。
 3. 后台「更新设置」中的额外可信公钥（自建更新源使用）。
 
@@ -94,7 +94,9 @@ DS_PANEL_RELEASE_SIGNING_KEY='<base64私钥>' go run scripts/release-sign.go -pu
 openssl genpkey -algorithm ED25519 | openssl pkcs8 -topk8 -inform PEM -outform DER -nocrypt | tail -c 32 | base64 -w0
 ```
 
-`release.yml` 在 tag `v*` 推送时构建并签名，从 `CHANGELOG.md` 对应版本段落提取 release notes（缺失时回退为最近提交列表），创建 **草稿（draft）** GitHub Release，绝不自动公开发布；预发布后缀版本（如 `v0.1.0-rc1`）自动标记 prerelease。**未配置 `DS_PANEL_RELEASE_SIGNING_KEY` secret 时，工作流在 `prepare` 阶段明确报错失败**（不会生成未签名发布物）。构建时从该私钥派生公钥并注入 `ReleasePublicKey`，签名后立即用同一公钥自验。维护者审核草稿后再手动发布，发布前请确认 `ReleasePublicKey` 与长期发布私钥一致（更换私钥需用旧私钥签发过渡版本或手动升级）。
+推送 `v*` 标签时，`release.yml` 在构建前核对签名密钥派生的公钥与源码内置公钥。密钥缺失或公钥不一致即终止。构建保留内置公钥，签名后用该公钥验签。可运行 `go run scripts/release-sign.go -builtin-pubkey` 查看内置公钥。
+
+发布说明取自 `CHANGELOG.md` 对应版本，缺失时回退到最近提交列表。工作流创建 GitHub Release 草稿，带预发布后缀的版本自动标记为预发布版，由维护者审核后手动发布。轮换密钥时需用旧密钥签发过渡版本或安排手动升级。
 
 ### 部署方式限制与迁移说明
 

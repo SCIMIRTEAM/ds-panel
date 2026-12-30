@@ -2,7 +2,7 @@ name: Release artifacts
 
 # tag v* 触发：构建产物、生成 SHA256 清单、用 Ed25519 私钥（Secret DS_PANEL_RELEASE_SIGNING_KEY）签名，
 # 并创建 GitHub Release 草稿（draft: true，绝不自动公开发布）。
-# 未配置 DS_PANEL_RELEASE_SIGNING_KEY 时，prepare 阶段明确失败并终止构建。
+# 未配置签名密钥或派生公钥与内置公钥不一致时，prepare 阶段明确失败并终止构建。
 
 on:
   workflow_dispatch:
@@ -54,11 +54,12 @@ jobs:
       - name: Check DS_PANEL_RELEASE_SIGNING_KEY and compute metadata
         id: meta
         env:
+          INPUT_VERSION: ${{ inputs.version }}
           DS_PANEL_RELEASE_SIGNING_KEY: ${{ secrets.DS_PANEL_RELEASE_SIGNING_KEY }}
         run: |
           set -euo pipefail
           if [ -z "${DS_PANEL_RELEASE_SIGNING_KEY:-}" ]; then
-            echo "::error::未配置 GitHub Secret DS_PANEL_RELEASE_SIGNING_KEY。发布包必须签名，工作流明确失败。请先用 go run scripts/release-sign.go -genkey 生成密钥并配置 secret。"
+            echo "::error::未配置 GitHub Secret DS_PANEL_RELEASE_SIGNING_KEY。发布包必须签名，工作流明确失败。请配置与内置发布公钥配对的签名密钥。"
             exit 1
           fi
           if [ "${{ github.ref_type }}" = "tag" ]; then
@@ -66,7 +67,7 @@ jobs:
             VER="${TAG#v}"
             VERSION_DISPLAY="$TAG"
           else
-            VER="${{ inputs.version }}"
+            VER="$INPUT_VERSION"
             VER="${VER#v}"
             TAG="v${VER}"
             if [ "$VER" = "dev" ]; then
@@ -81,7 +82,16 @@ jobs:
           fi
           PRERELEASE=false
           case "$VER" in *-*) PRERELEASE=true ;; esac
-          PUBKEY="$(go run scripts/release-sign.go -pubkey)"
+          PUBKEY="$(go run scripts/release-sign.go -builtin-pubkey)"
+          DERIVED_PUBKEY="$(go run scripts/release-sign.go -pubkey)"
+          if [ -z "$PUBKEY" ] || [ "$DERIVED_PUBKEY" != "$PUBKEY" ]; then
+            echo "::error::签名密钥派生的公钥与源码内置的正式发布公钥不一致。"
+            exit 1
+          fi
+          if ! grep -Fxq "readonly RELEASE_PUBLIC_KEY=\"$PUBKEY\"" scripts/install.sh; then
+            echo "::error::安装脚本的发布公钥与源码内置公钥不一致。"
+            exit 1
+          fi
           {
             echo "version=$VER"
             echo "version_display=$VERSION_DISPLAY"
@@ -137,7 +147,7 @@ jobs:
           set -euo pipefail
           BUILD_TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           VER="${{ needs.prepare.outputs.version }}"
-          LDFLAGS="-s -w -X ds-panel/internal/buildinfo.Version=${LD_VERSION} -X ds-panel/internal/buildinfo.Commit=${GITHUB_SHA} -X ds-panel/internal/buildinfo.BuildTime=${BUILD_TS} -X ds-panel/internal/buildinfo.ReleasePublicKey=${{ needs.prepare.outputs.pubkey }}"
+          LDFLAGS="-s -w -X ds-panel/internal/buildinfo.Version=${LD_VERSION} -X ds-panel/internal/buildinfo.Commit=${GITHUB_SHA} -X ds-panel/internal/buildinfo.BuildTime=${BUILD_TS}"
           mkdir -p stage dist
           go build -trimpath -ldflags "$LDFLAGS" -o "stage/ds-panel${{ matrix.ext }}" ./cmd/ds-panel
           # Verify embedded buildinfo matches release metadata.
@@ -170,7 +180,7 @@ jobs:
 
   release:
     name: Sign checksums and create draft release
-    needs: build
+    needs: [prepare, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write

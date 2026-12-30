@@ -6,7 +6,7 @@
 
 DS-Panel is a self-hosted panel for selling and managing cloud servers. It includes a customer portal, an administration interface, billing, service provisioning and support.
 
-It is a Go server with an embedded Vue 3 frontend and uses PostgreSQL. Current status: pre-release (0.1.0-rc1).
+DS-Panel uses Go, an embedded Vue 3 frontend and PostgreSQL. The current stable release is [v0.1.0](CHANGELOG.md#010---2026-12-30).
 
 - Products, quotes, orders and a double-entry balance ledger
 - Service provisioning, renewal, suspension and termination
@@ -34,7 +34,7 @@ bash <(wget -qO- https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scri
 
 The Chinese-language interactive wizard lets you choose native (systemd/OpenRC) or Docker Compose, and a local or external PostgreSQL database, installing required dependencies automatically. Supported systems: Ubuntu 20.04+, Debian 11+, RHEL / CentOS Stream / Rocky / Alma / Fedora, openSUSE Leap, Arch, and Alpine (amd64 / arm64).
 
-A native install prefers the SHA256-verified GitHub Release binary and automatically falls back to building from source—fetching and verifying the required Go and Node.js toolchains itself—when no usable Release is available or its download/checksum fails (pass `--no-source-fallback` after `<(...)` to disable fallback).
+Native installs verify the GitHub Release archive with SHA256. When OpenSSL supports Ed25519, the installer also verifies the official checksum signature and stops if verification fails. If no release is available, it can fetch Go and Node.js and build from source. Pass `--no-source-fallback` to disable this fallback.
 
 See [Installation and configuration](deploy/README.md) (in Chinese) for non-interactive options, repair, and uninstall. After installation, open the URL printed in the terminal and enter the one-time installation code (valid for 15 minutes).
 
@@ -147,7 +147,6 @@ The guides below are written in Chinese.
 ## Roadmap
 
 - Remove experimental status from Docker Compose and Windows deployments.
-- Prepare the 0.1.0 stable release.
 
 ## License
 

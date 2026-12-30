@@ -4,13 +4,20 @@
 // 私钥仅通过环境变量或 0600 文件读取，不通过命令行参数传递。
 //
 // 生成密钥（仅输出一次，请妥善离线保存）：
-//   go run scripts/release-sign.go -genkey
+//
+//	go run scripts/release-sign.go -genkey
+//
 // 从私钥派生 Base64 公钥：
-//   DS_PANEL_RELEASE_SIGNING_KEY=<base64> go run scripts/release-sign.go -pubkey
+//
+//	DS_PANEL_RELEASE_SIGNING_KEY=<base64> go run scripts/release-sign.go -pubkey
+//
 // 签名 checksums.txt：
-//   DS_PANEL_RELEASE_SIGNING_KEY=<base64> go run scripts/release-sign.go -sign -in checksums.txt -out checksums.txt.sig
+//
+//	DS_PANEL_RELEASE_SIGNING_KEY=<base64> go run scripts/release-sign.go -sign -in checksums.txt -out checksums.txt.sig
+//
 // 验证签名：
-//   DS_PANEL_RELEASE_PUBLIC_KEY=<base64> go run scripts/release-sign.go -verify -in checksums.txt -sig checksums.txt.sig
+//
+//	DS_PANEL_RELEASE_PUBLIC_KEY=<base64> go run scripts/release-sign.go -verify -in checksums.txt -sig checksums.txt.sig
 package main
 
 import (
@@ -24,6 +31,7 @@ import (
 	"os"
 	"strings"
 
+	"ds-panel/internal/buildinfo"
 	"ds-panel/internal/upgrade"
 )
 
@@ -44,6 +52,7 @@ func readSecret(envKey, filePath string) (string, error) {
 
 func run() error {
 	genKey := flag.Bool("genkey", false, "generate a new Ed25519 release keypair")
+	builtinPubKey := flag.Bool("builtin-pubkey", false, "print the official release public key embedded in the source")
 	pubKey := flag.Bool("pubkey", false, "print base64 public key derived from private key")
 	sign := flag.Bool("sign", false, "sign checksums file with Ed25519 private key")
 	verify := flag.Bool("verify", false, "verify checksums.txt signature")
@@ -57,13 +66,18 @@ func run() error {
 	flag.Parse()
 
 	modes := 0
-	for _, b := range []bool{*genKey, *pubKey, *sign, *verify} {
+	for _, b := range []bool{*genKey, *builtinPubKey, *pubKey, *sign, *verify} {
 		if b {
 			modes++
 		}
 	}
 	if modes != 1 {
-		return errors.New("必须且只能指定 -genkey、-pubkey、-sign、-verify 之一")
+		return errors.New("必须且只能指定 -genkey、-builtin-pubkey、-pubkey、-sign、-verify 之一")
+	}
+
+	if *builtinPubKey {
+		fmt.Println(buildinfo.ReleasePublicKey)
+		return nil
 	}
 
 	if *genKey {
@@ -73,7 +87,7 @@ func run() error {
 		}
 		seed := priv.Seed()
 		fmt.Printf("私钥（Base64 编码的 32 字节种子，配置为 GitHub Secret %s）:\n%s\n\n", *keyEnv, base64.StdEncoding.EncodeToString(seed))
-		fmt.Printf("公钥（Base64 编码的 32 字节公钥，注入 ReleasePublicKey 或配置额外可信公钥）:\n%s\n", base64.StdEncoding.EncodeToString(pub))
+		fmt.Printf("公钥（Base64 编码的 32 字节公钥，自建更新源可配置为额外可信公钥）:\n%s\n", base64.StdEncoding.EncodeToString(pub))
 		return nil
 	}
 

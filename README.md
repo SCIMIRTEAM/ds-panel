@@ -6,7 +6,7 @@
 
 DS-Panel 是一个自托管的云服务器销售与管理面板，包含用户端、管理后台、计费、服务开通和客户支持。
 
-服务端使用 Go，内嵌 Vue 3 前端，数据库使用 PostgreSQL。当前版本：预发布版（0.1.0-rc1）。
+服务端使用 Go，内嵌 Vue 3 前端，数据库使用 PostgreSQL。当前正式版为 [v0.1.0](CHANGELOG.md#010---2026-12-30)。
 
 - 商品、报价、订单和复式记账的余额账本
 - 服务开通、续费、暂停和终止
@@ -34,7 +34,7 @@ bash <(wget -qO- https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scri
 
 脚本提供中文交互引导，可选择原生（systemd/OpenRC）或 Docker Compose、本机自动安装或外部 PostgreSQL，并自动安装依赖。支持 Ubuntu 20.04+、Debian 11+、RHEL / CentOS Stream / Rocky / Alma / Fedora、openSUSE Leap、Arch、Alpine（amd64 / arm64）。
 
-原生安装默认优先下载 GitHub Release 预编译二进制，找不到可用 Release 或下载/校验失败时会自动回退到源码构建并自动下载校验所需的 Go、Node.js 工具链，无需手动安装依赖（可加 `--no-source-fallback` 关闭回退，参数写在 `<(...)` 之后）。
+原生安装优先下载 GitHub Release 并校验 SHA256。若 OpenSSL 支持 Ed25519，脚本还会验证官方清单签名，验签失败立即中止。没有可用的发行包时，脚本可自动准备 Go 和 Node.js 并从源码构建（可用 `--no-source-fallback` 关闭回退）。
 
 非交互参数、修复与卸载说明见[安装与配置](deploy/README.md)。安装完成后按终端提示的地址打开安装向导，输入一次性安装码（15 分钟内有效）。
 
@@ -145,7 +145,6 @@ export DS_KEY_FILE="$HOME/.ds-panel/keys/root.key"
 ## 路线图
 
 - 使 Docker Compose 和 Windows 部署脱离实验状态。
-- 准备发布 0.1.0 稳定版。
 
 ## 许可证
 

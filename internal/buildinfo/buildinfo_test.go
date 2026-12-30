@@ -5,14 +5,15 @@ import (
 	"testing"
 )
 
-func TestBuildInfoDefaultsAndOverrides(t *testing.T) {
-	origV, origC, origT, origKey := Version, Commit, BuildTime, ReleasePublicKey
-	defer func() { Version, Commit, BuildTime, ReleasePublicKey = origV, origC, origT, origKey }()
-
-	ReleasePublicKey = ""
-	if ReleasePublicKey != "" {
-		t.Fatal("release public key must be empty by default so release builds never trust TEST-ONLY keys")
+func TestOfficialReleasePublicKey(t *testing.T) {
+	if ReleasePublicKey != "RG9H+UCyJD2IPcw2pQbwG6mOY0UJFxdPJt9gwNbVSC4=" {
+		t.Fatal("default build must trust the official release public key")
 	}
+}
+
+func TestBuildInfoDefaultsAndOverrides(t *testing.T) {
+	origV, origC, origT := Version, Commit, BuildTime
+	defer func() { Version, Commit, BuildTime = origV, origC, origT }()
 
 	Version, Commit, BuildTime = "", "", ""
 	info := Current()

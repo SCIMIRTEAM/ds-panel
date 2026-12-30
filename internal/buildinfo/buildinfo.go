@@ -11,10 +11,11 @@ import (
 //
 //	-ldflags "-X ds-panel/internal/buildinfo.Version=v0.1.0 ..."
 var (
-	Version          = "dev"
-	Commit           = "unknown"
-	BuildTime        = "unknown"
-	ReleasePublicKey = ""
+	Version   = "dev"
+	Commit    = "unknown"
+	BuildTime = "unknown"
+	// ReleasePublicKey is the official Ed25519 key for release checksums.
+	ReleasePublicKey = "RG9H+UCyJD2IPcw2pQbwG6mOY0UJFxdPJt9gwNbVSC4="
 )
 
 type Info struct {

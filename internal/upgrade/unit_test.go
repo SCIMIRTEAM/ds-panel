@@ -20,6 +20,8 @@ import (
 	"strings"
 	"testing"
 
+	"ds-panel/internal/buildinfo"
+	"ds-panel/internal/install"
 	"ds-panel/internal/platform"
 	"ds-panel/internal/upgrade"
 )
@@ -75,6 +77,15 @@ func TestVersionCompareAndUpgradeOrder(t *testing.T) {
 	}
 }
 
+func TestDefaultReleaseTrust(t *testing.T) {
+	t.Setenv("DS_UPGRADE_PUBLIC_KEYS", "")
+	cfg := upgrade.ConfigFromEnv(install.Store{Data: t.TempDir()}, "", nil)
+	keys := upgrade.NewManager(cfg).TrustedPublicKeys()
+	if len(keys) != 1 || base64.StdEncoding.EncodeToString(keys[0]) != buildinfo.ReleasePublicKey {
+		t.Fatal("default update settings must trust only the built-in release key")
+	}
+}
+
 func TestSignatureKeyParsingAndChecksums(t *testing.T) {
 	// TEST-ONLY ephemeral Ed25519 keypair generated in memory, never persisted or trusted by release builds.
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -106,6 +117,10 @@ func TestSignatureKeyParsingAndChecksums(t *testing.T) {
 	}
 	// A different TEST-ONLY key must not verify.
 	_, otherPriv, _ := ed25519.GenerateKey(rand.Reader)
+	mismatched := append(otherPriv.Seed(), pub...)
+	if _, err := upgrade.ParsePrivateKey(base64.StdEncoding.EncodeToString(mismatched)); err == nil {
+		t.Fatal("accepted a private key with an unrelated public key")
+	}
 	otherSig := base64.StdEncoding.EncodeToString(ed25519.Sign(otherPriv, []byte("data")))
 	if err := upgrade.VerifyChecksumsSignature([]byte("data"), otherSig, []ed25519.PublicKey{pub}); !errors.Is(err, upgrade.ErrSignatureInvalid) {
 		t.Fatalf("wrong signing key must fail, got %v", err)
