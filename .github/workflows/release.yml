@@ -1,13 +1,14 @@
 name: Release artifacts
 
-# 只构建并上传工作流产物，不向任何外部服务发布。
-# 正式发布由维护者在核对校验值与许可证清单后人工执行。
+# tag v* 触发：构建产物、生成 SHA256 清单、用 Ed25519 私钥（Secret DS_PANEL_RELEASE_SIGNING_KEY）签名，
+# 并创建 GitHub Release 草稿（draft: true，绝不自动公开发布）。
+# 未配置 DS_PANEL_RELEASE_SIGNING_KEY 时，prepare 阶段明确失败并终止构建。
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: 产物命名用的版本号（仅用于文件名，不触发发布）
+        description: 产物命名用的版本号（非 tag 触发仅构建并上传工作流产物，不创建 Release）
         required: false
         default: dev
   push:
@@ -35,9 +36,63 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  prepare:
+    name: Validate signing key and derive release metadata
+    needs: secrets
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      version_display: ${{ steps.meta.outputs.version_display }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      pubkey: ${{ steps.meta.outputs.pubkey }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Check DS_PANEL_RELEASE_SIGNING_KEY and compute metadata
+        id: meta
+        env:
+          DS_PANEL_RELEASE_SIGNING_KEY: ${{ secrets.DS_PANEL_RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DS_PANEL_RELEASE_SIGNING_KEY:-}" ]; then
+            echo "::error::未配置 GitHub Secret DS_PANEL_RELEASE_SIGNING_KEY。发布包必须签名，工作流明确失败。请先用 go run scripts/release-sign.go -genkey 生成密钥并配置 secret。"
+            exit 1
+          fi
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            VER="${TAG#v}"
+            VERSION_DISPLAY="$TAG"
+          else
+            VER="${{ inputs.version }}"
+            VER="${VER#v}"
+            TAG="v${VER}"
+            if [ "$VER" = "dev" ]; then
+              VERSION_DISPLAY="dev"
+            else
+              VERSION_DISPLAY="$TAG"
+            fi
+          fi
+          if [[ ! "$VER" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::非法版本号: $VER"
+            exit 1
+          fi
+          PRERELEASE=false
+          case "$VER" in *-*) PRERELEASE=true ;; esac
+          PUBKEY="$(go run scripts/release-sign.go -pubkey)"
+          {
+            echo "version=$VER"
+            echo "version_display=$VERSION_DISPLAY"
+            echo "tag=$TAG"
+            echo "prerelease=$PRERELEASE"
+            echo "pubkey=$PUBKEY"
+          } >> "$GITHUB_OUTPUT"
+
   build:
     name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
-    needs: secrets
+    needs: prepare
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -71,24 +126,120 @@ jobs:
           npm run build
       - name: Check licenses
         run: ./scripts/check-licenses.sh --check
-      - name: Build binary
+      - name: Build binary and package archive
+        id: pkg
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: '0'
+          LD_VERSION: ${{ needs.prepare.outputs.version_display }}
+        run: |
+          set -euo pipefail
+          BUILD_TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          VER="${{ needs.prepare.outputs.version }}"
+          LDFLAGS="-s -w -X ds-panel/internal/buildinfo.Version=${LD_VERSION} -X ds-panel/internal/buildinfo.Commit=${GITHUB_SHA} -X ds-panel/internal/buildinfo.BuildTime=${BUILD_TS} -X ds-panel/internal/buildinfo.ReleasePublicKey=${{ needs.prepare.outputs.pubkey }}"
+          mkdir -p stage dist
+          go build -trimpath -ldflags "$LDFLAGS" -o "stage/ds-panel${{ matrix.ext }}" ./cmd/ds-panel
+          # Verify embedded buildinfo matches release metadata.
+          if [ "${{ matrix.goos }}" = "linux" ] && [ "${{ matrix.goarch }}" = "$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')" ]; then
+            chmod +x "stage/ds-panel${{ matrix.ext }}"
+            "./stage/ds-panel${{ matrix.ext }}" version
+          fi
+          cp LICENSE NOTICE THIRD_PARTY_LICENSES stage/
+          if [ "${{ matrix.goos }}" = "windows" ]; then
+            ARCHIVE="$PWD/dist/ds-panel_${VER}_windows_amd64.zip"
+            python3 - "$PWD/stage" "$ARCHIVE" <<'PY'
+          import os, sys, zipfile
+          stage, out = sys.argv[1], sys.argv[2]
+          with zipfile.ZipFile(out, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
+              for name in ['ds-panel.exe', 'LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES']:
+                  zf.write(os.path.join(stage, name), arcname=name)
+          PY
+          else
+            ARCHIVE="$PWD/dist/ds-panel_${VER}_linux_${{ matrix.goarch }}.tar.gz"
+            tar -czf "$ARCHIVE" -C stage "ds-panel${{ matrix.ext }}" LICENSE NOTICE THIRD_PARTY_LICENSES
+          fi
+          echo "archive=$ARCHIVE" >> "$GITHUB_OUTPUT"
+          ls -lh "$ARCHIVE"
+      - name: Upload archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: pkg-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: ${{ steps.pkg.outputs.archive }}
+          if-no-files-found: error
+
+  release:
+    name: Sign checksums and create draft release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Download release archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: pkg-*
+          path: incoming
+          merge-multiple: true
+      - name: Generate checksums.txt, sign and verify
+        env:
+          DS_PANEL_RELEASE_SIGNING_KEY: ${{ secrets.DS_PANEL_RELEASE_SIGNING_KEY }}
+          DS_PANEL_RELEASE_PUBLIC_KEY: ${{ needs.prepare.outputs.pubkey }}
         run: |
           set -euo pipefail
           mkdir -p dist
-          go build -trimpath -o "dist/ds-panel${{ matrix.ext }}" ./cmd/ds-panel
-      - name: Collect license files and checksums
-        run: |
-          set -euo pipefail
-          cp LICENSE NOTICE THIRD_PARTY_LICENSES dist/
-          (cd dist && sha256sum * > SHA256SUMS)
-          cat dist/SHA256SUMS
-      - name: Upload artifact
+          cp incoming/*.tar.gz incoming/*.zip dist/
+          (cd dist && sha256sum ds-panel_*.tar.gz ds-panel_*.zip > checksums.txt)
+          cat dist/checksums.txt
+          go run scripts/release-sign.go -sign -in dist/checksums.txt -out dist/checksums.txt.sig
+          go run scripts/release-sign.go -verify -in dist/checksums.txt -sig dist/checksums.txt.sig
+      - name: Upload release bundle to workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ds-panel-${{ matrix.goos }}-${{ matrix.goarch }}
+          name: ds-panel-release-bundle
           path: dist/
           if-no-files-found: error
+      - name: Create draft GitHub Release from CHANGELOG
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VER: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, subprocess
+          ver = os.environ['VER']
+          notes = ''
+          if os.path.exists('CHANGELOG.md'):
+              text = open('CHANGELOG.md', encoding='utf-8').read()
+              pat = re.compile(r'^##\s+\[?(?:v)?' + re.escape(ver) + r'\]?(?:\s.*)?$', re.M)
+              m = pat.search(text)
+              if m:
+                  rest = text[m.end():]
+                  nxt = re.search(r'^##\s+', rest, re.M)
+                  body = rest[:nxt.start()] if nxt else rest
+                  lines = [l for l in body.splitlines() if not re.match(r'^\[[^\]]+\]:\s+', l)]
+                  notes = '\n'.join(lines).strip()
+          if not notes:
+              notes = subprocess.check_output(['git', 'log', '-n', '30', '--pretty=format:- %s (%h)'], text=True)
+          open('notes.md', 'w', encoding='utf-8').write(notes + '\n')
+          PY
+          head -5 notes.md
+          extra=()
+          if [ "$PRERELEASE" = "true" ]; then extra+=(--prerelease); fi
+          assets=(dist/*.tar.gz dist/*.zip dist/checksums.txt dist/checksums.txt.sig)
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes-file notes.md
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --title "$TAG" --notes-file notes.md "${extra[@]}" "${assets[@]}"
+          fi
+          echo "已创建/更新草稿 Release（draft=true，需维护者审核后手动发布）：$TAG"

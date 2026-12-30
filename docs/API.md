@@ -138,3 +138,16 @@
 | GET、POST | `admin/announcements` | 查询、创建或编辑公告 |
 | POST | `admin/announcements/publish`、`admin/announcements/withdraw` | 立即发布或定时发布；撤回 |
 | GET | `admin/overview` | 管理概览 |
+
+## 系统升级
+
+仅具有 `site.manage` 权限的账号（管理员、站点所有者）可用；所有非 GET 请求需携带 CSRF 令牌。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `admin/upgrade` | 当前构建信息、部署方式与限制、更新设置、缓存的更新检查、当前任务状态与升级历史 |
+| GET | `admin/upgrade/status` | 升级/回滚任务实时步骤、日志与历史记录（轮询接口） |
+| POST | `admin/upgrade/check` | 强制检查更新（受更新源开关、缓存与限流约束） |
+| PUT | `admin/upgrade/settings` | 保存更新源 URL、渠道（`stable` / `prerelease`）、检查开关与额外可信公钥 |
+| POST | `admin/upgrade/apply` | 启动在线升级（`version`、`allowDowngrade`），返回 202 与初始任务状态 |
+| POST | `admin/upgrade/rollback` | 启动回滚至上一版本二进制备份（`force` 可选），返回 202 与初始任务状态 |

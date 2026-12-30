@@ -12,6 +12,7 @@ import (
 	"ds-panel/internal/domains"
 	"ds-panel/internal/identity"
 	"ds-panel/internal/install"
+	"ds-panel/internal/upgrade"
 )
 
 const (
@@ -27,6 +28,7 @@ type Config struct {
 	Gate            *install.Gate
 	Access          Access
 	Domains         *domains.Manager
+	Upgrade         *upgrade.Manager
 	RenewalInterval time.Duration
 }
 

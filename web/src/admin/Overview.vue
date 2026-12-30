@@ -59,6 +59,10 @@ onMounted(load)
             <span class="secondary">运行中实例</span>
             <strong class="hero-stat">{{ overview.activeServices }}</strong>
           </div>
+          <div v-if="overview.version">
+            <span class="secondary">当前版本</span>
+            <strong class="hero-version mono">{{ overview.version }}</strong>
+          </div>
         </div>
         <div class="row">
           <StatusBadge status="normal" label="已安装" />
@@ -206,7 +210,8 @@ onMounted(load)
 }
 .metric-body { display: grid; align-content: start; gap: var(--space-md); min-width: 0 }
 .hero-stat { font: var(--kpi); color: var(--on-paper); font-variant-numeric: tabular-nums }
-.hero-stats > div { min-width: 0 }
+.hero-version { font: var(--section-title); font-size: 1.05rem; color: var(--on-paper); overflow-wrap: anywhere }
+.hero-stats > div { min-width: 0; display: grid; align-content: start; gap: var(--space-xs) }
 
 .metric-card .metric-value { color: var(--heading) }
 .sub-metrics { display: grid; border-top: var(--line) solid var(--divider); margin-top: var(--space-xs) }

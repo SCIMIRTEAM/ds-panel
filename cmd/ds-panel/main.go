@@ -12,15 +12,20 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"ds-panel/internal/domains"
 	httpapi "ds-panel/internal/http"
 	"ds-panel/internal/install"
+	"ds-panel/internal/upgrade"
 	"golang.org/x/crypto/acme"
 )
+
+var errRestartSelf = errors.New("restart requested")
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -49,6 +54,12 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		command, args = args[0], args[1:]
 	}
 	switch command {
+	case "version":
+		return runVersion(args, stdout)
+	case "upgrade":
+		return runUpgrade(ctx, args, stdout)
+	case "rollback":
+		return runRollback(ctx, args, stdout)
 	case "backup":
 		return runBackup(ctx, args, stdout)
 	case "restore", "restore-resume":
@@ -124,97 +135,167 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		return nil
 	case "serve":
-		db := install.Database{
-			Schema: env("DB_SCHEMA", "ds_panel"), RuntimeUser: env("DB_RUNTIME_USER", ""), RuntimePasswordFile: env("DB_RUNTIME_PASSWORD_FILE", ""),
-			Address: env("DB_ADDR", ""), Name: env("DB_NAME", ""), User: env("DB_USER", ""),
-			PasswordFile: env("DB_PASSWORD_FILE", ""), TLSName: env("DB_TLS_NAME", ""), CAFile: env("DB_CA_FILE", ""),
+		initialBin, _ := os.Executable()
+		if realBin, err := filepath.EvalSymlinks(initialBin); err == nil && realBin != "" {
+			initialBin = realBin
 		}
-		ext := install.ExternalTarget{Address: env("EXTERNAL_DB_ADDR", ""), Host: env("EXTERNAL_DB_HOST", ""), Name: env("EXTERNAL_DB_NAME", "")}
-		domCfg := domains.Config{
-			TLSMode:            mode,
-			HTTPListen:         *httpListen,
-			HTTPSListen:        *httpsListen,
-			DefaultACMEEmail:   *acmeEmail,
-			DefaultACMEStaging: *acmeStaging,
-			ACMEDirectory:      *acmeDirectory,
-			PublicIPs:          domains.ParsePublicIPs(*publicIP),
+		err := runServe(ctx, store, initialBin, mode, *listen, *origin, *proxy, *httpListen, *httpsListen, *acmeEmail, *acmeStaging, *acmeDirectory, *publicIP)
+		if errors.Is(err, errRestartSelf) {
+			if initialBin == "" {
+				return errors.New("cannot resolve binary path for self-restart")
+			}
+			return upgrade.ExecSelf(initialBin, os.Args, os.Environ())
 		}
+		return err
+	default:
+		return errors.New("usage: ds-panel version|init|reissue-code|recover|migrate|serve|health|backup|restore|restore-resume|upgrade|rollback ...")
+	}
+}
 
-		if mode == "auto" {
-			httpLn, err := net.Listen("tcp", *httpListen)
-			if err != nil {
-				return bindError("HTTP", *httpListen, err)
-			}
-			defer httpLn.Close()
-			httpsLn, err := net.Listen("tcp", *httpsListen)
-			if err != nil {
-				return bindError("HTTPS", *httpsListen, err)
-			}
-			defer httpsLn.Close()
+func runServe(ctx context.Context, store install.Store, initialBin, mode, listen, origin, proxy, httpListen, httpsListen, acmeEmail string, acmeStaging bool, acmeDirectory, publicIP string) error {
+	db := install.Database{
+		Schema: env("DB_SCHEMA", "ds_panel"), RuntimeUser: env("DB_RUNTIME_USER", ""), RuntimePasswordFile: env("DB_RUNTIME_PASSWORD_FILE", ""),
+		Address: env("DB_ADDR", ""), Name: env("DB_NAME", ""), User: env("DB_USER", ""),
+		PasswordFile: env("DB_PASSWORD_FILE", ""), TLSName: env("DB_TLS_NAME", ""), CAFile: env("DB_CA_FILE", ""),
+	}
+	ext := install.ExternalTarget{Address: env("EXTERNAL_DB_ADDR", ""), Host: env("EXTERNAL_DB_HOST", ""), Name: env("EXTERNAL_DB_NAME", "")}
+	domCfg := domains.Config{
+		TLSMode:            mode,
+		HTTPListen:         httpListen,
+		HTTPSListen:        httpsListen,
+		DefaultACMEEmail:   acmeEmail,
+		DefaultACMEStaging: acmeStaging,
+		ACMEDirectory:      acmeDirectory,
+		PublicIPs:          domains.ParsePublicIPs(publicIP),
+	}
 
-			if strings.HasSuffix(*httpListen, ":0") {
-				domCfg.HTTPListen = httpLn.Addr().String()
-			}
-			if strings.HasSuffix(*httpsListen, ":0") {
-				domCfg.HTTPSListen = httpsLn.Addr().String()
-			}
-			if *origin == "" {
-				host, _, _ := net.SplitHostPort(*httpListen)
-				_, port, _ := net.SplitHostPort(httpLn.Addr().String())
-				if host == "" || host == "0.0.0.0" || host == "::" {
-					host = "127.0.0.1"
-				}
-				*origin = "http://" + net.JoinHostPort(host, port)
-			}
-			access, err := httpapi.ParseAccessWithMode(*origin, *proxy, true)
-			if err != nil {
-				return err
-			}
-			domainMgr := domains.NewManager(domCfg)
-			handler := httpapi.New(httpapi.Config{
-				WorkerContext: ctx,
-				DemoTopUp:     env("DEMO_TOPUP", "") == "true",
-				Gate:          install.NewGate(store),
-				Access:        access,
-				Database:      db,
-				External:      ext,
-				Domains:       domainMgr,
+	restartCh, stopRestart := notifyRestartSignal()
+	defer stopRestart()
+	serveCtx, cancelServe := context.WithCancel(ctx)
+	defer cancelServe()
+	var restarting atomic.Bool
+	go func() {
+		select {
+		case <-restartCh:
+			restarting.Store(true)
+			cancelServe()
+		case <-serveCtx.Done():
+		}
+	}()
+
+	recordServerMeta := func(readyzURL string) *upgrade.Manager {
+		upgCfg := upgrade.ConfigFromEnv(store, readyzURL, os.Args[1:])
+		if initialBin != "" {
+			upgCfg.BinaryPath = initialBin
+		}
+		mgr := upgrade.NewManager(upgCfg)
+		if store.Installed() {
+			_ = upgrade.WriteServerMeta(store.Data, upgrade.ServerMeta{
+				PID:        os.Getpid(),
+				BinaryPath: upgCfg.BinaryPath,
+				Args:       os.Args[1:],
+				ReadyzURL:  readyzURL,
+				DeployMode: mgr.DetectDeployMode(),
 			})
-			tlsCfg := &tls.Config{
-				MinVersion:     tls.VersionTLS12,
-				GetCertificate: domainMgr.GetCertificate,
-				NextProtos:     []string{"h2", "http/1.1", acme.ALPNProto},
-			}
-			return serveAutoTLS(ctx, httpLn, httpsLn, tlsCfg, handler)
 		}
+		return mgr
+	}
 
-		ln, err := net.Listen("tcp", *listen)
+	if mode == "auto" {
+		httpLn, err := net.Listen("tcp", httpListen)
 		if err != nil {
-			return errors.New("cannot bind HTTP listener")
+			return bindError("HTTP", httpListen, err)
 		}
-		defer ln.Close()
-		if *origin == "" {
-			host, _, _ := net.SplitHostPort(*listen)
-			_, port, _ := net.SplitHostPort(ln.Addr().String())
-			*origin = "http://" + net.JoinHostPort(host, port)
+		defer httpLn.Close()
+		httpsLn, err := net.Listen("tcp", httpsListen)
+		if err != nil {
+			return bindError("HTTPS", httpsListen, err)
 		}
-		access, err := httpapi.ParseAccess(*origin, *proxy)
+		defer httpsLn.Close()
+
+		if strings.HasSuffix(httpListen, ":0") {
+			domCfg.HTTPListen = httpLn.Addr().String()
+		}
+		if strings.HasSuffix(httpsListen, ":0") {
+			domCfg.HTTPSListen = httpsLn.Addr().String()
+		}
+		_, httpPort, _ := net.SplitHostPort(httpLn.Addr().String())
+		readyzURL := "http://127.0.0.1:" + httpPort + "/readyz"
+		if origin == "" {
+			host, _, _ := net.SplitHostPort(httpListen)
+			if host == "" || host == "0.0.0.0" || host == "::" {
+				host = "127.0.0.1"
+			}
+			origin = "http://" + net.JoinHostPort(host, httpPort)
+		}
+		access, err := httpapi.ParseAccessWithMode(origin, proxy, true)
 		if err != nil {
 			return err
 		}
 		domainMgr := domains.NewManager(domCfg)
-		return serve(ctx, ln, httpapi.New(httpapi.Config{
-			WorkerContext: ctx,
+		upgMgr := recordServerMeta(readyzURL)
+		handler := httpapi.New(httpapi.Config{
+			WorkerContext: serveCtx,
 			DemoTopUp:     env("DEMO_TOPUP", "") == "true",
 			Gate:          install.NewGate(store),
 			Access:        access,
 			Database:      db,
 			External:      ext,
 			Domains:       domainMgr,
-		}))
-	default:
-		return errors.New("usage: ds-panel init|reissue-code|recover|migrate|serve|health|backup|restore|restore-resume ...")
+			Upgrade:       upgMgr,
+		})
+		tlsCfg := &tls.Config{
+			MinVersion:     tls.VersionTLS12,
+			GetCertificate: domainMgr.GetCertificate,
+			NextProtos:     []string{"h2", "http/1.1", acme.ALPNProto},
+		}
+		err = serveAutoTLS(serveCtx, httpLn, httpsLn, tlsCfg, handler)
+		if restarting.Load() && err == nil {
+			return errRestartSelf
+		}
+		if !restarting.Load() {
+			upgrade.RemoveServerMeta(store.Data, os.Getpid())
+		}
+		return err
 	}
+
+	ln, err := net.Listen("tcp", listen)
+	if err != nil {
+		return errors.New("cannot bind HTTP listener")
+	}
+	defer ln.Close()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	readyzURL := "http://127.0.0.1:" + port + "/readyz"
+	if origin == "" {
+		host, _, _ := net.SplitHostPort(listen)
+		if host == "" || host == "0.0.0.0" || host == "::" {
+			host = "127.0.0.1"
+		}
+		origin = "http://" + net.JoinHostPort(host, port)
+	}
+	access, err := httpapi.ParseAccess(origin, proxy)
+	if err != nil {
+		return err
+	}
+	domainMgr := domains.NewManager(domCfg)
+	upgMgr := recordServerMeta(readyzURL)
+	err = serve(serveCtx, ln, httpapi.New(httpapi.Config{
+		WorkerContext: serveCtx,
+		DemoTopUp:     env("DEMO_TOPUP", "") == "true",
+		Gate:          install.NewGate(store),
+		Access:        access,
+		Database:      db,
+		External:      ext,
+		Domains:       domainMgr,
+		Upgrade:       upgMgr,
+	}))
+	if restarting.Load() && err == nil {
+		return errRestartSelf
+	}
+	if !restarting.Load() {
+		upgrade.RemoveServerMeta(store.Data, os.Getpid())
+	}
+	return err
 }
 
 func isPermissionError(err error) bool {

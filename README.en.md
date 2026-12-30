@@ -14,6 +14,7 @@ It is a Go server with an embedded Vue 3 frontend and uses PostgreSQL. Current s
 - Roles, MFA and audit logs
 - Signed WASM plugins, themes and a plugin marketplace
 - Domain binding and automatic HTTPS (ACME issuance, custom certificates and primary domain redirect)
+- One-click online upgrades (Ed25519 signature and SHA256 verification, encrypted backup, automatic rollback on health check failure)
 
 ![Admin overview](docs/screenshots/admin-overview.png)
 
@@ -135,7 +136,7 @@ The guides below are written in Chinese.
 | --- | --- |
 | [Installation and configuration](deploy/README.md) | Linux, Docker Compose, Windows, database and reverse proxy |
 | [Operations](docs/ops/README.md) | Commands, monitoring and troubleshooting |
-| [Upgrades](docs/ops/upgrade.md) | Database migrations and rollback |
+| [Upgrades](docs/ops/upgrade.md) | Online upgrades, database migrations and rollback |
 | [Backup and restore](docs/ops/backup-restore.md) | Encrypted backups and isolated restore |
 | [Plugins and themes](docs/PLUGINS.md) | Plugin API, hooks, themes and marketplace |
 | [Upstream providers and payments](docs/INTEGRATIONS.md) | Adapter interfaces and REST protocol |

@@ -75,6 +75,7 @@ export type Announcement = {
 export type AdminOverview = {
   mode: string
   currency: string
+  version?: string
   upstreamConfigured: boolean
   paymentConfigured: boolean
   unpaidOrders: number

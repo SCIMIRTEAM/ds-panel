@@ -6,7 +6,7 @@ export type User = {
 }
 export type Account = User & { theme?: Mode; permissions: string[]; recent: boolean }
 export type State = {
-  account: Account; site: string; mode: string; demoTopUp: boolean; mockAllowed: boolean
+  account: Account; site: string; mode: string; version?: string; demoTopUp: boolean; mockAllowed: boolean
   demoPaymentAllowed: boolean; paymentConfigured: boolean; upstreamConfigured: boolean
   currency: string; timezone: string; registration: boolean; challenge: boolean; csrf: string
 }
@@ -122,6 +122,27 @@ const messages: Record<string, string> = {
   cert_issue_failed: '自动证书申请失败，请确认 DNS 解析已生效且 80 端口可从公网访问。',
   primary_required: '请先设置至少一个主域名后再开启此跳转选项。',
   bad_hsts_max_age: 'HSTS max-age 须为非负整数秒数。',
+  upgrade_in_progress: '已有升级或回滚任务正在执行，请等待当前任务完成。',
+  upgrade_check_disabled: '已关闭在线更新检查，请在更新设置中开启后再试。',
+  upgrade_rate_limited: '检查更新过于频繁或触发更新源限流，请稍后再试。',
+  upgrade_source_unavailable: '无法连接更新源，请检查网络或更新源地址。',
+  release_not_found: '更新源中未找到指定的发布版本。',
+  asset_not_found: '该版本缺少当前系统架构的安装包、校验和或签名文件。',
+  invalid_version: '目标版本号格式无效。',
+  already_installed: '目标版本与当前运行版本一致，无需重复升级。',
+  downgrade_not_allowed: '默认禁止降级到旧版本，如需降级请显式确认。',
+  no_trusted_public_key: '未配置受信任的发布公钥，已拒绝在线升级。',
+  invalid_public_key: '公钥格式无效，须为 Base64 编码的 32 字节 Ed25519 公钥。',
+  upgrade_signature_invalid: '发布签名校验未通过，已拒绝升级。',
+  upgrade_checksum_mismatch: '安装包 SHA256 校验不一致，已拒绝升级。',
+  backup_key_required: '未配置备份加密密钥（BACKUP_KEY_FILE / BACKUP_PASSPHRASE_FILE），不允许明文备份。',
+  docker_deployment: 'Docker 容器部署不支持在线替换程序，请按指引通过镜像升级。',
+  binary_dir_readonly: '程序所在目录不可写，请通过 SSH 或手动方式升级。',
+  restore_paused: '站点处于恢复隔离状态，请先完成恢复验证后再升级。',
+  no_rollback_target: '未找到可回滚的上一版本程序备份。',
+  schema_incompatible_rollback: '当前数据库结构高于旧版本要求，禁止仅回退程序，请先使用加密备份恢复数据库。',
+  invalid_upgrade_settings: '请核对更新源 URL、渠道与公钥格式。',
+  upgrade_failed: '升级启动或执行失败，请查看进度日志。',
 }
 export class ApiError extends Error {
   data: Record<string, unknown>

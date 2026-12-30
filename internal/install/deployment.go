@@ -198,3 +198,77 @@ func (d *Deployment) Current(ctx context.Context) (*Runtime, error) {
 	}
 	return &Runtime{DB: d.run.DB, Settings: c.Settings, Vault: Vault{s, c.Marker.SiteID}, SiteID: c.Marker.SiteID, DataDir: s.Data}, nil
 }
+
+// DBInfo exposes the sealed runtime database connection parameters to internal
+// local maintenance subsystems (such as pre-upgrade backup). Callers must never
+// log, serialize, or expose Password.
+type DBInfo struct {
+	Address  string
+	Host     string
+	Name     string
+	Schema   string
+	User     string
+	Password string
+	TLS      string
+	CA       string
+}
+
+func (s Store) RuntimeDBInfo() (DBInfo, error) {
+	c, _, err := s.readConfig(configFile)
+	if err != nil {
+		return DBInfo{}, err
+	}
+	return DBInfo{
+		Address:  c.Connection.Address,
+		Host:     c.Connection.Host,
+		Name:     c.Connection.Name,
+		Schema:   c.Connection.Schema,
+		User:     c.Connection.User,
+		Password: c.Connection.Password,
+		TLS:      c.Connection.TLS,
+		CA:       c.Connection.CA,
+	}, nil
+}
+
+// SchemaVersion returns the currently applied database schema version using the
+// sealed runtime connection.
+func (s Store) SchemaVersion(ctx context.Context) (int, error) {
+	c, _, err := s.readConfig(configFile)
+	if err != nil {
+		return 0, err
+	}
+	run, err := c.Connection.open()
+	if err != nil {
+		return 0, err
+	}
+	defer run.close()
+	return schemaVersion(ctx, run), nil
+}
+
+// NeedsMigration reports whether the installation is intact and reachable, but
+// its database schema is older than this binary's required version.
+func (d *Deployment) NeedsMigration(ctx context.Context) bool {
+	s := d.Store
+	if !s.evidence() || !s.validGuard() || exists(s.state(pendingFile)) || exists(s.state("bootstrap.json")) {
+		return false
+	}
+	c, _, err := s.readConfig(configFile)
+	if err != nil || c.Settings.Origin != d.Origin {
+		return false
+	}
+	marker, _ := json.Marshal(c.Marker)
+	actual, err := readPrivate(s.state(markerFile))
+	if err != nil || !bytes.Equal(actual, marker) {
+		return false
+	}
+	run, err := c.Connection.open()
+	if err != nil {
+		return false
+	}
+	defer run.close()
+	if !c.matches(ctx, run) {
+		return false
+	}
+	v := schemaVersion(ctx, run)
+	return v > 0 && v < latestSchema
+}

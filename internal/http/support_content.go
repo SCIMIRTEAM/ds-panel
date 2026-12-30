@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"ds-panel/internal/access"
+	"ds-panel/internal/buildinfo"
 	"ds-panel/internal/catalog"
 	"ds-panel/internal/content"
 	"ds-panel/internal/identity"
@@ -132,6 +133,7 @@ func parseAnnouncementFilter(rawQuery string) (content.AdminFilter, error) {
 type adminOverview struct {
 	Mode                   string `json:"mode"`
 	Currency               string `json:"currency"`
+	Version                string `json:"version,omitempty"`
 	UpstreamConfigured     bool   `json:"upstreamConfigured"`
 	PaymentConfigured      bool   `json:"paymentConfigured"`
 	UnpaidOrders           int    `json:"unpaidOrders"`
@@ -453,6 +455,7 @@ func loadAdminOverview(ctx context.Context, run *install.Runtime) (adminOverview
 	ov := adminOverview{
 		Mode:     run.Settings.Mode,
 		Currency: run.Settings.Currency,
+		Version:  buildinfo.Current().Version,
 	}
 	now := time.Now().UTC()
 	var suspense int64

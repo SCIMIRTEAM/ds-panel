@@ -435,8 +435,8 @@ func (p *OutboundProxy) Do(ctx context.Context, req OutboundRequest) (OutboundRe
 	}
 	defer resp.Body.Close()
 
-	// Reject any 3xx response explicitly as well.
-	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+	// Reject redirect responses explicitly; 304 carries no Location and is a valid cache revalidation result.
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.StatusCode != http.StatusNotModified {
 		return OutboundResponse{StatusCode: resp.StatusCode, Duration: dur}, ErrRedirectBlocked
 	}
 
@@ -448,9 +448,9 @@ func (p *OutboundProxy) Do(ctx context.Context, req OutboundRequest) (OutboundRe
 		return OutboundResponse{StatusCode: resp.StatusCode, Duration: dur}, ErrResponseTooLarge
 	}
 
-	// Copy only non-sensitive response headers (Retry-After, Content-Type, X-Request-Id).
+	// Copy only non-sensitive response headers.
 	safeHeaders := http.Header{}
-	for _, h := range []string{"Content-Type", "Retry-After", "X-Request-Id"} {
+	for _, h := range []string{"Content-Type", "Retry-After", "X-Request-Id", "ETag", "X-RateLimit-Remaining", "X-RateLimit-Reset"} {
 		if vals := resp.Header.Values(h); len(vals) > 0 {
 			safeHeaders[h] = append([]string(nil), vals...)
 		}
@@ -461,6 +461,276 @@ func (p *OutboundProxy) Do(ctx context.Context, req OutboundRequest) (OutboundRe
 		Body:       limited,
 		Duration:   dur,
 	}, nil
+}
+
+const (
+	DefaultMaxDownloadBytes = 256 << 20 // 256 MiB
+	DefaultDownloadTimeout  = 2 * time.Minute
+	MaxDownloadTimeout      = 10 * time.Minute
+	MaxDownloadRedirects    = 5
+)
+
+// DownloadRequest describes a bounded, SSRF-hardened streaming HTTP GET download.
+// Unlike Do, Download supports query parameters (needed for signed release CDN
+// URLs) and optional per-hop SSRF-validated redirects, while applying identical
+// IP blocking, anti-DNS-rebinding IP pinning, TLS 1.2+, and no-proxy rules.
+type DownloadRequest struct {
+	URL            string
+	Headers        map[string]string
+	AllowLocal     bool // Only honored when Environment == "demo" (strictly loopback only)
+	AllowRedirects bool
+	MaxRedirects   int
+	MaxBytes       int64
+	Timeout        time.Duration
+}
+
+type DownloadResult struct {
+	StatusCode int
+	Headers    http.Header
+	Written    int64
+	Duration   time.Duration
+}
+
+// ValidateDownloadURL validates a full download URL against SSRF and scheme rules.
+func ValidateDownloadURL(rawURL string, allowLocal bool, environment string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return nil, ErrEndpointUnauthorized
+	}
+	if strings.ContainsAny(rawURL, "\r\n\x00") {
+		return nil, ErrInvalidOutboundPath
+	}
+	if allowLocal {
+		if environment != "demo" {
+			return nil, ErrLocalForbidden
+		}
+		if u.Scheme != "http" && u.Scheme != "https" {
+			return nil, ErrLocalForbidden
+		}
+		host := strings.ToLower(u.Hostname())
+		if host != "127.0.0.1" && host != "localhost" && host != "::1" {
+			return nil, ErrSSRFBlocked
+		}
+		return u, nil
+	}
+	if u.Scheme != "https" {
+		return nil, ErrLocalForbidden
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return nil, ErrSSRFBlocked
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if IsBlockedIP(ip) {
+			return nil, ErrSSRFBlocked
+		}
+	}
+	return u, nil
+}
+
+func (p *OutboundProxy) pinnedTransport(target *url.URL, allowLoopback bool, headerTimeout time.Duration) *http.Transport {
+	expectedHost := strings.ToLower(target.Hostname())
+	expectedPort := target.Port()
+	if expectedPort == "" {
+		if target.Scheme == "https" {
+			expectedPort = "443"
+		} else {
+			expectedPort = "80"
+		}
+	}
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 0}
+	dialContext := func(dctx context.Context, network, address string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, ErrSSRFBlocked
+		}
+		if !strings.EqualFold(host, expectedHost) || port != expectedPort {
+			return nil, ErrSSRFBlocked
+		}
+		addrs, err := p.resolveHost(dctx, host)
+		if err != nil || len(addrs) == 0 {
+			return nil, ErrSSRFBlocked
+		}
+		validAddrs := make([]netip.Addr, 0, len(addrs))
+		for _, a := range addrs {
+			a = a.Unmap()
+			if allowLoopback {
+				if !a.IsLoopback() {
+					return nil, ErrSSRFBlocked
+				}
+			} else {
+				if IsBlockedIP(a) {
+					return nil, ErrSSRFBlocked
+				}
+			}
+			validAddrs = append(validAddrs, a)
+		}
+		var lastErr error
+		for _, a := range validAddrs {
+			conn, err := dialer.DialContext(dctx, network, net.JoinHostPort(a.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+			lastErr = err
+		}
+		if lastErr == nil {
+			lastErr = ErrSSRFBlocked
+		}
+		return nil, lastErr
+	}
+
+	tlsCfg := &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		ServerName: target.Hostname(),
+	}
+	if p.TLSConfig != nil {
+		tlsCfg = p.TLSConfig.Clone()
+		if tlsCfg.MinVersion < tls.VersionTLS12 {
+			tlsCfg.MinVersion = tls.VersionTLS12
+		}
+		if tlsCfg.ServerName == "" {
+			tlsCfg.ServerName = target.Hostname()
+		}
+	}
+
+	return &http.Transport{
+		DialContext:           dialContext,
+		TLSClientConfig:       tlsCfg,
+		DisableKeepAlives:     true,
+		MaxIdleConns:          0,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: headerTimeout,
+		Proxy:                 nil,
+	}
+}
+
+// Download streams an HTTP GET response into dst while enforcing SSRF IP pinning,
+// redirect re-validation, size caps, timeouts and concurrency caps.
+func (p *OutboundProxy) Download(ctx context.Context, req DownloadRequest, dst io.Writer) (DownloadResult, error) {
+	if dst == nil {
+		return DownloadResult{}, ErrInvalidOutboundPath
+	}
+	_, _, _, concLimit := p.limits()
+	release, err := p.acquire(ctx, concLimit)
+	if err != nil {
+		return DownloadResult{}, err
+	}
+	defer release()
+
+	maxBytes := req.MaxBytes
+	if maxBytes <= 0 || maxBytes > DefaultMaxDownloadBytes {
+		maxBytes = DefaultMaxDownloadBytes
+	}
+	timeout := req.Timeout
+	if timeout <= 0 {
+		timeout = DefaultDownloadTimeout
+	}
+	if timeout > MaxDownloadTimeout {
+		timeout = MaxDownloadTimeout
+	}
+	maxRedirects := req.MaxRedirects
+	if !req.AllowRedirects {
+		maxRedirects = 0
+	} else if maxRedirects <= 0 || maxRedirects > MaxDownloadRedirects {
+		maxRedirects = MaxDownloadRedirects
+	}
+
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	allowLoopback := req.AllowLocal && p.Environment == "demo"
+	curURL, err := ValidateDownloadURL(req.URL, req.AllowLocal, p.Environment)
+	if err != nil {
+		return DownloadResult{}, err
+	}
+
+	start := time.Now()
+	for hop := 0; hop <= maxRedirects; hop++ {
+		tr := p.pinnedTransport(curURL, allowLoopback, min(timeout, 30*time.Second))
+		client := &http.Client{
+			Transport: tr,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+		httpReq, err := http.NewRequestWithContext(callCtx, http.MethodGet, curURL.String(), nil)
+		if err != nil {
+			tr.CloseIdleConnections()
+			return DownloadResult{}, ErrInvalidOutboundPath
+		}
+		for k, v := range req.Headers {
+			lk := strings.ToLower(strings.TrimSpace(k))
+			if lk == "" || lk == "host" || lk == "authorization" || lk == "cookie" || lk == "x-api-key" {
+				continue
+			}
+			if strings.ContainsAny(k+v, "\r\n\x00") {
+				tr.CloseIdleConnections()
+				return DownloadResult{}, ErrInvalidOutboundPath
+			}
+			httpReq.Header.Set(k, v)
+		}
+
+		resp, err := client.Do(httpReq)
+		if err != nil {
+			tr.CloseIdleConnections()
+			return DownloadResult{Duration: time.Since(start)}, sanitizeOutboundErr(err)
+		}
+
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			loc := resp.Header.Get("Location")
+			resp.Body.Close()
+			tr.CloseIdleConnections()
+			if !req.AllowRedirects || hop == maxRedirects || loc == "" {
+				return DownloadResult{StatusCode: resp.StatusCode, Duration: time.Since(start)}, ErrRedirectBlocked
+			}
+			nextRef, parseErr := url.Parse(loc)
+			if parseErr != nil {
+				return DownloadResult{StatusCode: resp.StatusCode, Duration: time.Since(start)}, ErrRedirectBlocked
+			}
+			resolved := curURL.ResolveReference(nextRef)
+			validated, valErr := ValidateDownloadURL(resolved.String(), req.AllowLocal, p.Environment)
+			if valErr != nil {
+				return DownloadResult{StatusCode: resp.StatusCode, Duration: time.Since(start)}, valErr
+			}
+			curURL = validated
+			continue
+		}
+
+		safeHeaders := http.Header{}
+		for _, h := range []string{"Content-Type", "Content-Length", "Retry-After", "X-Request-Id", "ETag", "X-RateLimit-Remaining", "X-RateLimit-Reset"} {
+			if vals := resp.Header.Values(h); len(vals) > 0 {
+				safeHeaders[h] = append([]string(nil), vals...)
+			}
+		}
+
+		if resp.StatusCode != http.StatusOK {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			resp.Body.Close()
+			tr.CloseIdleConnections()
+			return DownloadResult{
+				StatusCode: resp.StatusCode,
+				Headers:    safeHeaders,
+				Duration:   time.Since(start),
+			}, nil
+		}
+
+		n, copyErr := io.Copy(dst, io.LimitReader(resp.Body, maxBytes+1))
+		resp.Body.Close()
+		tr.CloseIdleConnections()
+		if copyErr != nil {
+			return DownloadResult{StatusCode: resp.StatusCode, Headers: safeHeaders, Written: n, Duration: time.Since(start)}, sanitizeOutboundErr(copyErr)
+		}
+		if n > maxBytes {
+			return DownloadResult{StatusCode: resp.StatusCode, Headers: safeHeaders, Written: n, Duration: time.Since(start)}, ErrResponseTooLarge
+		}
+		return DownloadResult{
+			StatusCode: resp.StatusCode,
+			Headers:    safeHeaders,
+			Written:    n,
+			Duration:   time.Since(start),
+		}, nil
+	}
+	return DownloadResult{Duration: time.Since(start)}, ErrRedirectBlocked
 }
 
 // sanitizeOutboundErr ensures raw URLs, credentials, or internal IPs never leak

@@ -125,6 +125,9 @@ func (m *Monitor) readiness(ctx context.Context) (bool, string) {
 		return false, "not_installed"
 	}
 	if hasInstallEvidence(m.cfg.DataDir) {
+		if m.cfg.Deployment.NeedsMigration(cctx) {
+			return false, "migration_required"
+		}
 		return false, "database_unavailable"
 	}
 	return false, "not_installed"

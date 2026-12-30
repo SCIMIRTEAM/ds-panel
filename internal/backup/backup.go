@@ -277,6 +277,9 @@ func excludedDataFile(slashRel string) bool {
 	case PauseFileName, LastBackupFileName, "state/" + manifestSnapshot, "state/bootstrap.guard", "state/bootstrap.json", "state/install.pending":
 		return true
 	}
+	if strings.HasPrefix(slashRel, "upgrade/") && slashRel != "upgrade/settings.json" && slashRel != "upgrade/history.json" {
+		return true
+	}
 	base := path.Base(slashRel)
 	if strings.HasSuffix(base, ".key") || strings.HasPrefix(base, ".tmp-") || strings.HasPrefix(base, ".ds-") {
 		return true

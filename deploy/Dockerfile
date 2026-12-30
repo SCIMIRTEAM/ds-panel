@@ -16,7 +16,13 @@ COPY db/migrations/ db/migrations/
 COPY web/embed.go web/
 COPY web/theme/ web/theme/
 COPY --from=frontend /src/web/dist web/dist
-RUN CGO_ENABLED=0 go build -trimpath -o /out/ds-panel ./cmd/ds-panel && \
+ARG DS_VERSION=dev
+ARG DS_COMMIT=unknown
+ARG DS_BUILD_TIME=unknown
+ARG DS_RELEASE_PUBKEY=
+RUN CGO_ENABLED=0 go build -trimpath \
+    -ldflags "-s -w -X ds-panel/internal/buildinfo.Version=${DS_VERSION} -X ds-panel/internal/buildinfo.Commit=${DS_COMMIT} -X ds-panel/internal/buildinfo.BuildTime=${DS_BUILD_TIME} -X ds-panel/internal/buildinfo.ReleasePublicKey=${DS_RELEASE_PUBKEY}" \
+    -o /out/ds-panel ./cmd/ds-panel && \
     mkdir -p /out/licenses && cp /usr/local/go/LICENSE /out/licenses/go && \
     cp "$(go list -m -f '{{.Dir}}' github.com/lib/pq)/LICENSE" /out/licenses/pq && \
     cp "$(go list -m -f '{{.Dir}}' golang.org/x/crypto)/LICENSE" /out/licenses/x-crypto && \

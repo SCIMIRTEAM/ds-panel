@@ -22,6 +22,7 @@ import (
 	"ds-panel/internal/monitor"
 	"ds-panel/internal/platform"
 	"ds-panel/internal/services"
+	"ds-panel/internal/upgrade"
 	"ds-panel/web"
 )
 
@@ -31,6 +32,10 @@ func New(c Config) http.Handler {
 	if domainMgr == nil {
 		domainMgr = domains.NewManager(domains.Config{TLSMode: "off"})
 	}
+	upgradeMgr := c.Upgrade
+	if upgradeMgr == nil {
+		upgradeMgr = upgrade.NewManager(upgrade.ConfigFromEnv(c.Gate.Store, "", nil))
+	}
 	sandbox := extensions.NewSandbox(extensions.DefaultSandboxLimits())
 	accounts := auth{
 		productionMarket: marketProxy("production"),
@@ -39,6 +44,7 @@ func New(c Config) http.Handler {
 		key:              []byte(identity.Token()),
 		sandbox:          sandbox,
 		domainMgr:        domainMgr,
+		upgradeMgr:       upgradeMgr,
 	}
 	deployment := &install.Deployment{Store: c.Gate.Store, Origin: c.Access.origin}
 	refreshDomains := func(ctx context.Context) {
@@ -46,6 +52,7 @@ func New(c Config) http.Handler {
 			if err := domainMgr.Refresh(ctx, run.DB, run.Vault); err != nil {
 				log.Printf("DS-D101: domain snapshot refresh failed: %v", err)
 			}
+			upgradeMgr.RecordServerMeta()
 		}
 	}
 	c.register(mux, refreshDomains)
@@ -159,6 +166,10 @@ func New(c Config) http.Handler {
 			reject(w, http.StatusServiceUnavailable, "restore_paused")
 			return
 		}
+		if r.Method == http.MethodPost && isCallback && upgrade.Paused(c.Gate.Store.Data) {
+			reject(w, http.StatusServiceUnavailable, "upgrade_in_progress")
+			return
+		}
 		if r.URL.Path != "/healthz" {
 			if r.Method == "POST" && isCallback {
 				if !c.Access.allowedMachineWithDomains(r, domainMgr) {
@@ -230,7 +241,7 @@ func consume(ctx context.Context, d *install.Deployment, sandbox *extensions.San
 			return
 		case <-tick.C:
 			batch, cancel := context.WithTimeout(ctx, 10*time.Second)
-			if backup.Paused(d.Store.Data) {
+			if backup.Paused(d.Store.Data) || upgrade.Paused(d.Store.Data) {
 				cancel()
 				continue
 			}

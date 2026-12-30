@@ -47,6 +47,7 @@ export const groups: { label: string; items: NavItem[] }[] = [
     items: [
       { path: '/admin/plugins', label: '插件宿主', title: '插件宿主管理', icon: 'plug', tab: 'user', permissions: ['extensions.manage'] },
       { path: '/admin/domains', label: '域名与证书', title: '站点域名与 HTTPS', icon: 'globe', tab: 'user', permissions: ['site.manage'] },
+      { path: '/admin/upgrade', label: '系统升级', title: '系统升级与版本', icon: 'download', tab: 'user', permissions: ['site.manage'] },
       { path: '/admin', label: '管理后台', icon: 'users', tab: 'user', permissions: ['users.read'] },
     ],
   },

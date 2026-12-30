@@ -14,6 +14,7 @@ DS-Panel 是一个自托管的云服务器销售与管理面板，包含用户�
 - 角色、多因素认证和审计日志
 - 签名 WASM 插件、主题和插件市场
 - 域名绑定与自动 HTTPS（ACME 自动签发、自有证书上传与主域名跳转）
+- 后台在线升级（Ed25519 签名与 SHA256 校验、加密备份、健康检查失败自动回滚）
 
 ![管理后台概览](docs/screenshots/admin-overview.png)
 
@@ -133,7 +134,7 @@ export DS_KEY_FILE="$HOME/.ds-panel/keys/root.key"
 | --- | --- |
 | [安装与配置](deploy/README.md) | Linux、Docker Compose、Windows、数据库和反向代理 |
 | [运维](docs/ops/README.md) | 命令、监控和故障排查 |
-| [升级](docs/ops/upgrade.md) | 数据库迁移和回退 |
+| [升级](docs/ops/upgrade.md) | 在线升级、数据库迁移和回退 |
 | [备份与恢复](docs/ops/backup-restore.md) | 加密备份和隔离恢复 |
 | [插件与主题](docs/PLUGINS.md) | 插件 API、钩子、主题和市场 |
 | [上游与支付](docs/INTEGRATIONS.md) | 适配器接口和 REST 协议 |

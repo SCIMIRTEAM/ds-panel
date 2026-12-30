@@ -8,7 +8,10 @@
 
 | 命令 | 说明 |
 | --- | --- |
+| `ds-panel version` | 输出当前版本、提交与构建时间 |
 | `ds-panel serve` | 启动服务和后台任务（默认命令） |
+| `ds-panel upgrade` | 检查更新（`--check`）或执行在线升级（`--yes`、`--version`、`--allow-downgrade`） |
+| `ds-panel rollback` | 回滚到上一版本程序备份（`--yes`、`--force`） |
 | `ds-panel init` | 初始化新的数据目录，输出一次性安装码 |
 | `ds-panel reissue-code` | 在安装完成前重新签发安装码 |
 | `ds-panel recover` | 恢复中断的首次安装 |
@@ -44,6 +47,7 @@ docker compose exec app ds-panel health
 | --- | --- |
 | `not_installed` | 完成安装向导 |
 | `database_unavailable` | 检查数据库和安装状态 |
+| `migration_required` | 数据库结构版本低于当前程序要求，执行 `ds-panel migrate` |
 | `restore_paused` | 完成[恢复后的步骤](backup-restore.md#恢复站点运行) |
 
 采集 `/metrics` 时使用 `Authorization: Bearer <token>`，令牌为服务端的 `METRICS_TOKEN`；也可以使用具有 `users.manage` 或 `owner.manage` 权限的登录会话。默认 Compose 文件不传递 `METRICS_TOKEN`，需要时将其添加到 `app` 服务的环境变量中。

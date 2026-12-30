@@ -45,3 +45,81 @@ docker compose up -d app
 迁移失败时，检查数据库权限、磁盘空间和[诊断编号](README.md#诊断编号)。不要删除安装标记，也不要重新运行 `init`。
 
 只有旧版本程序支持当前数据库结构时，才能仅回退程序。否则，恢复升级前的备份，并使用对应的旧版本程序。恢复前先核对升级后产生的交易。
+
+## 在线升级
+
+### 后台操作
+
+管理员与站点所有者可在 `/admin/upgrade`（导航「系统」分组 →「系统升级」，后端校验 `site.manage`）查看当前版本、提交、构建时间、部署方式、最新版本、各版本更新内容（服务端与前端均解析为受限节点渲染，不执行原始 HTML 或 `javascript:` 链接）、发布时间与升级历史。
+
+- **检查更新**：从更新源拉取版本列表并写入缓存（默认缓存 10 分钟，手动检查有最小间隔与限流退避；支持 `ETag` 条件请求）。关闭「启用在线更新检查」后不再发起出站请求，适用于离线/内网环境。
+- **更新源**：默认 `https://api.github.com/repos/SCIMIRTEAM/ds-panel/releases`，可在更新设置中改为遵循 GitHub Releases API JSON 格式的自建 HTTPS 地址。更新源请求与安装包下载均走出站加固客户端（公网 IP 校验、IP 固定防 DNS 重绑定、禁止环境代理、逐跳校验重定向、大小与超时限制）。生产环境禁止 HTTP 与内网/回环地址；仅测试环境显式设置 `DS_UPGRADE_ALLOW_LOCAL_TEST=true` 时放行 `127.0.0.1` / `localhost` 回环 HTTP mock 源。
+- **渠道**：稳定版（过滤 `prerelease` 标记或带预发布后缀的版本）或预发布版。
+- **一键升级 / 回滚**：实时轮询步骤（下载→校验→备份→停止任务→替换→迁移→重启→健康检查）与日志。仅允许升级到更高版本；降级必须在确认弹窗勾选确认（或 API 传 `allowDowngrade: true`）。同一时间仅允许一个升级/回滚任务（跨进程文件锁 `upgrade/upgrade.lock`）。关键动作与结果均写入 `audit_logs`。
+
+### 命令行（SSH）
+
+```sh
+./ds-panel version
+./ds-panel upgrade --check --data /path/to/data --key-file /path/to/root.key
+./ds-panel upgrade [--version v0.2.0] [--allow-downgrade] [--yes] --data /path/to/data --key-file /path/to/root.key
+./ds-panel rollback --yes --data /path/to/data --key-file /path/to/root.key
+```
+
+非交互终端必须传 `--yes`；未传 `--version` 时升级到当前渠道最新版本。CLI 与后台共用 `internal/upgrade` 逻辑。
+
+### 签名校验与密钥配置
+
+发布产物命名：`ds-panel_<version>_linux_<amd64|arm64>.tar.gz`（内含 `ds-panel`、`LICENSE`、`NOTICE`、`THIRD_PARTY_LICENSES`）与 `ds-panel_<version>_windows_amd64.zip`。同时发布：
+
+- `checksums.txt`：`sha256sum` 格式（`<64位hex>  <文件名>`）。
+- `checksums.txt.sig`：对 `checksums.txt` 原始字节做 Ed25519 签名后的 Base64 文本。
+
+升级前依次校验：受信公钥非空 → Ed25519 签名 → 安装包 SHA256 → 解压仅取根目录可执行文件（拒绝符号链接）→ 新二进制 `version` 自检，任一失败即中止且不替换现有程序。
+
+受信公钥来源（可并存）：
+
+1. 内置公钥：正式构建通过 `-ldflags -X ds-panel/internal/buildinfo.ReleasePublicKey=<base64>` 注入；`deploy/Dockerfile` 对应构建参数 `DS_RELEASE_PUBKEY`。未内置公钥且未配置额外公钥时拒绝在线升级。默认编译产物不内置任何 TEST-ONLY 公钥。
+2. 环境变量 `DS_UPGRADE_PUBLIC_KEYS`（逗号或换行分隔的 Base64 公钥）。
+3. 后台「更新设置」中的额外可信公钥（自建更新源使用）。
+
+私钥格式与生成：GitHub Actions secret 名称为 **`DS_PANEL_RELEASE_SIGNING_KEY`**，内容为 Base64 编码的 32 字节 Ed25519 种子或 64 字节私钥（推荐 32 字节种子）。生成与公钥导出：
+
+```sh
+# 生成新密钥对（私钥只显示一次，请离线妥善保存）
+go run scripts/release-sign.go -genkey
+# 已有私钥导出公钥（也可用于核对内置公钥）
+DS_PANEL_RELEASE_SIGNING_KEY='<base64私钥>' go run scripts/release-sign.go -pubkey
+# 也可使用 openssl 导出 32 字节种子：
+openssl genpkey -algorithm ED25519 | openssl pkcs8 -topk8 -inform PEM -outform DER -nocrypt | tail -c 32 | base64 -w0
+```
+
+`release.yml` 在 tag `v*` 推送时构建并签名，从 `CHANGELOG.md` 对应版本段落提取 release notes（缺失时回退为最近提交列表），创建 **草稿（draft）** GitHub Release，绝不自动公开发布；预发布后缀版本（如 `v0.1.0-rc1`）自动标记 prerelease。**未配置 `DS_PANEL_RELEASE_SIGNING_KEY` secret 时，工作流在 `prepare` 阶段明确报错失败**（不会生成未签名发布物）。构建时从该私钥派生公钥并注入 `ReleasePublicKey`，签名后立即用同一公钥自验。维护者审核草稿后再手动发布，发布前请确认 `ReleasePublicKey` 与长期发布私钥一致（更换私钥需用旧私钥签发过渡版本或手动升级）。
+
+### 部署方式限制与迁移说明
+
+- **Docker**：容器根文件系统只读且版本由镜像决定，后台检测到 `/.dockerenv`（或 `DS_DEPLOY_MODE=docker`）时禁止容器内替换二进制，并显示 `docker compose stop app`、`docker compose pull`（或 `build`）、迁移与 `up -d` 指引。升级 Docker 站点请先备份再按上文「Docker Compose」流程操作。
+- **程序目录不可写**：禁止在线替换并给出 SSH 手动升级指引。
+- **systemd / 普通进程**：服务启动时记录运行元数据到数据目录 `upgrade/server.json`（PID、二进制路径、启动参数、`/readyz` 地址、随机 BootID）。升级由复制到数据目录的独立辅助进程（`ds-panel upgrade --apply --job-file ...`）执行，替换通过同目录临时文件 + `rename` 原子完成，旧二进制保留为 `<二进制路径>.prev`。重启通过向服务进程发送 `SIGUSR2` 触发优雅关闭监听器后原地 `exec` 新二进制（保持 PID 不变，兼容 systemd 监督），失败时再按 `Restart=` 等待、`systemctl restart` 或直接拉起兜底。
+- **数据库迁移凭据**：`ds-panel migrate` 要求独立的 `DS_DB_USER` / `DS_DB_PASSWORD_FILE` 且迁移账号不能等于运行账号。配置了独立迁移凭据时，辅助进程用新二进制执行 `migrate`（凭据仅通过环境变量/文件路径传递，不写入日志、状态文件或前端响应）；未配置时跳过迁移。若新版本需要更高 schema，重启后服务按现有机制进入维护模式，`/readyz` 返回 `migration_required`，升级结果标记为「待执行迁移」并给出在主机执行 `ds-panel migrate` 的命令；完成迁移后服务自动恢复正常。
+
+### 回滚与备份恢复
+
+- 升级前必须存在备份密钥（`DS_BACKUP_KEY_FILE` / `BACKUP_KEY_FILE` 或 `DS_BACKUP_PASSPHRASE_FILE` / `BACKUP_PASSPHRASE_FILE`），否则拒绝升级，绝不明文备份。默认调用 `backup.Create` 在数据目录之外的目录（默认 `<数据目录父目录>/backups/`，可用 `DS_UPGRADE_BACKUP_DIR` 覆盖）生成加密备份。
+- 重启后 `/readyz` 在超时内未就绪时，自动将 `<二进制路径>.prev` 原子恢复并再次重启校验：
+  - 若数据库未发生结构升级且旧版本恢复 `/readyz` 正常，任务标记为「已自动回滚」。
+  - 若已执行迁移使 schema 版本高于旧版本要求，或旧版本仍未就绪，界面与日志给出从升级前加密备份恢复的完整指引（不自动覆盖线上数据库，避免丢失升级后产生的交易）。
+- 手动回滚（后台按钮或 `ds-panel rollback`）会先校验 `.prev` 二进制 SHA256，并检查当前 schema 是否高于升级前 schema（高于则拒绝仅回退二进制；仅在已确认旧版本兼容当前数据库结构时才使用 `ds-panel rollback --force`）。手动回滚后的恢复隔离与核对步骤参见[备份与恢复](backup-restore.md)。
+
+### 其他环境变量
+
+| 变量 | 说明 |
+| --- | --- |
+| `DS_UPGRADE_SOURCE_URL` | 默认更新源 URL（未保存过设置时生效） |
+| `DS_UPGRADE_CHANNEL` | `stable` 或 `prerelease` |
+| `DS_UPGRADE_ENABLED` | `false` / `0` 时默认关闭检查 |
+| `DS_UPGRADE_PUBLIC_KEYS` | 额外受信 Ed25519 公钥（Base64，逗号/换行分隔） |
+| `DS_DEPLOY_MODE` | 强制指定部署方式：`docker`、`systemd` 或 `standalone` |
+| `DS_SYSTEMD_SERVICE` | systemd 单元名（进程异常退出后兜底 `systemctl restart` 使用） |
+| `DS_UPGRADE_BACKUP_DIR` | 升级前加密备份输出目录（必须在数据目录之外） |
+| `DS_UPGRADE_ALLOW_LOCAL_TEST` | 仅测试用：设为 `true` 时允许 `127.0.0.1` / `localhost` 的 HTTP mock 更新源，生产严禁开启 |

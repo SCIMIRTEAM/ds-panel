@@ -31,6 +31,7 @@ import AdminServices from '../admin/Services.vue'
 import Upstreams from '../admin/Upstreams.vue'
 import Plugins from '../admin/Plugins.vue'
 import Domains from '../admin/Domains.vue'
+import Upgrade from '../admin/Upgrade.vue'
 import Users from '../admin/Users.vue'
 import { api, message, refresh, session } from './api'
 import type { Announcement } from './support'
@@ -190,6 +191,7 @@ onUnmounted(() => {
         <Upstreams v-if="path === '/admin/upstreams'" />
         <Plugins v-if="path === '/admin/plugins'" />
         <Domains v-if="path === '/admin/domains'" />
+        <Upgrade v-if="path === '/admin/upgrade'" />
         <AdminServices v-if="path === '/admin/services'" />
         <PortalServices v-if="path === '/services'" />
         <PortalTickets v-if="path === '/tickets'" />
