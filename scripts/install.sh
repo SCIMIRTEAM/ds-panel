@@ -1362,6 +1362,15 @@ setup_pgdg_rpm_repo() {
     run_root rpm --import "$key_file" 2>/dev/null || true
   fi
   if run_root "$PKG_MGR" install -y -q "$rpm_url"; then
+    # pgdg-redhat-repo >= 42.0-69 使用 $releasever_major.$releasever_minor；
+    # CentOS Stream 等无 minor releasever 的系统会展开为 rhel-9.- 导致 404，改用主版本目录 rhel-<major>
+    local repo_file="/etc/yum.repos.d/pgdg-redhat-all.repo"
+    if [ -f "$repo_file" ] && grep -q 'releasever_major' "$repo_file"; then
+      if [ "$OS_ID" = "centos" ] || ! rpm -q --whatprovides 'system-release(releasever_minor)' >/dev/null 2>&1; then
+        run_root sed -i "s/\\\$releasever_major\\.\\\$releasever_minor/${el_major}/g" "$repo_file" \
+          || warn "调整 PGDG 仓库 baseurl 失败。"
+      fi
+    fi
     if [ "$PKG_MGR" = "dnf" ]; then
       run_root dnf -qy module disable postgresql 2>/dev/null || true
     fi
@@ -1402,22 +1411,23 @@ install_local_postgresql() {
         if setup_pgdg_rpm_repo; then
           local v
           for v in 16 17 15; do
-            if run_root "$PKG_MGR" list available "postgresql${v}-server" >/dev/null 2>&1; then
-              log "正在安装 postgresql${v}-server ……"
-              if run_root "$PKG_MGR" install -y -q "postgresql${v}-server" "postgresql${v}"; then
-                installed="true"
-                break
-              fi
+            log "正在安装 postgresql${v}-server ……"
+            if run_root "$PKG_MGR" install -y -q \
+              --enablerepo="pgdg${v}" --enablerepo="pgdg-common" \
+              "postgresql${v}-server" "postgresql${v}"; then
+              installed="true"
+              break
             fi
+            warn "安装 postgresql${v}-server 未完成（详见上方 dnf 输出），尝试其他版本。"
           done
         fi
         if [ "$installed" != "true" ] && [ "$PKG_MGR" = "dnf" ]; then
           warn "PGDG 仓库安装未完成，尝试使用系统 AppStream 模块流安装 PostgreSQL 15+ ……"
           local stream
           for stream in 16 15; do
-            if run_root dnf -qy module reset postgresql 2>/dev/null \
-              && run_root dnf -qy module enable "postgresql:${stream}" 2>/dev/null \
-              && run_root dnf install -y -q postgresql-server postgresql; then
+            if run_root dnf -qy --disablerepo='pgdg*' module reset postgresql \
+              && run_root dnf -qy --disablerepo='pgdg*' module enable "postgresql:${stream}" \
+              && run_root dnf install -y -q --disablerepo='pgdg*' postgresql-server postgresql; then
               installed="true"
               break
             fi
