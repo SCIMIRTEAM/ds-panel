@@ -11,13 +11,18 @@ async function dimensions(node: Locator) {
 }
 
 test('wordmark, outline icons, cards, navigation and control geometry', async ({ page }) => {
-  const mark = page.getByRole('img', { name: 'DS-Panel' })
-  expect((await dimensions(mark))[0]).toBe(164)
-  await expect(mark.locator('circle').last()).toHaveAttribute('r', '4')
+  const brand = page.locator('.site-brand')
+  const mark = brand.locator('img.brand-mark')
+  await expect(mark).toHaveAttribute('alt', '')
+  expect(await dimensions(mark)).toEqual([24, 24])
+  await expect(mark).toHaveJSProperty('naturalWidth', 58)
+  const wordmark = brand.getByRole('img', { name: 'DS-Panel' })
+  expect((await dimensions(wordmark))[0]).toBe(164)
+  await expect(wordmark.locator('circle').last()).toHaveAttribute('r', '4')
   const card = page.locator('.metric').first()
   const icon = card.locator('.module')
-  expect(await dimensions(icon)).toEqual([40, 40])
-  expect(await dimensions(icon.locator('svg'))).toEqual([22, 22])
+  expect(await dimensions(icon)).toEqual([36, 36])
+  expect(await dimensions(icon.locator('svg'))).toEqual([20, 20])
   for (const [attribute, value] of Object.entries({
     viewBox: '0 0 24 24', 'stroke-width': '1.65', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', fill: 'none',
   })) await expect(icon.locator('svg')).toHaveAttribute(attribute, value)
@@ -33,7 +38,7 @@ test('wordmark, outline icons, cards, navigation and control geometry', async ({
   await expect(nav.locator('.count')).toHaveCSS('height', '17px')
   await expect(page.getByRole('button', { name: '保存更改' })).toHaveCSS('height', '44px')
   await expect(page.getByRole('button', { name: '重置' })).toHaveCSS('height', '44px')
-  await expect(page.locator('.well').first()).toHaveCSS('height', '46px')
+  await expect(page.locator('.well').first()).toHaveCSS('height', '44px')
   await expect(page.locator('.well').last()).toHaveCSS('height', '76px')
   await expect(page.locator('.well').first()).toHaveCSS('border-radius', '18px')
   expect(await dimensions(page.getByRole('button', { name: '显示密码' }))).toEqual([44, 44])
@@ -113,7 +118,7 @@ test('sheet traps Tab in both directions, restores focus, and checks the target'
   const cancel = sheet.getByRole('button', { name: '取消' })
   const confirm = sheet.getByRole('button', { name: '确认终止' })
   await expect(confirm).toBeDisabled()
-  await expect(confirm).toHaveCSS('height', '50px')
+  await expect(confirm).toHaveCSS('height', '40px')
   await expect(close).toBeFocused()
   await page.keyboard.press('Shift+Tab')
   await expect(cancel).toBeFocused()

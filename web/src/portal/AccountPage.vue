@@ -167,17 +167,17 @@ onUnmounted(() => {
         <div v-if="desktop" class="breadcrumb row">
           <Icon :name="admin ? 'shield' : 'layers'" :size="16" />
           <span>{{ admin ? '管理后台' : '用户中心' }}</span>
-          <Icon name="right" :size="14" />
+          <Icon name="right" :size="16" />
           <strong>{{ path === '/admin' ? '用户管理' : page.label }}</strong>
         </div>
         <div v-else class="mobile-brand">
           <button class="icon-action" type="button" aria-label="打开菜单" aria-haspopup="dialog"
-            :aria-expanded="drawer" @click="drawer = true"><Icon name="menu" :size="22" /></button>
+            :aria-expanded="drawer" @click="drawer = true"><Icon name="menu" :size="24" /></button>
           <SiteBrand />
         </div>
         <ThemeSwitcher />
       </header>
-      <main class="account workspace stack">
+      <main class="account workspace page stack">
         <p v-if="error" role="alert">{{ error }}</p>
         <Dashboard v-if="path === '/home'" :state="session" :announcements="announcements" @navigate="navigate" />
         <AdminOverview v-if="path === '/admin/overview'" />
@@ -236,12 +236,11 @@ onUnmounted(() => {
 .breadcrumb { font: var(--label); color: var(--text-secondary) }
 .breadcrumb strong { font: var(--body-strong); color: var(--text-primary) }
 .mobile-brand { display: flex; align-items: center; min-width: 0; margin-left: -10px; gap: 2px }
-.mobile-brand .site-brand { width: 130px }
+.mobile-brand .site-brand { width: 152px }
 .workspace {
   width: min(100%, 1280px);
   margin-inline: auto;
   padding: var(--gutter);
-  gap: var(--grid-gap);
   container-type: inline-size;
 }
 @media (max-width: 767px) {
@@ -283,11 +282,6 @@ onUnmounted(() => {
 .commerce-grid { display: grid; gap: var(--space-md); grid-template-columns: minmax(0, 1fr) }
 .commerce-grid .row > *, .trade .row > * { min-width: 0; max-width: 100% }
 .trade label { font: var(--label) }
-.trade select, .account select {
-  min-width: 0; max-width: 100%;
-  color: inherit; font: var(--body); border: var(--line) solid var(--field-edge); min-height: 46px; width: 100%;
-  background: var(--well); border-radius: var(--radius-control); padding: var(--space-md);
-}
 @container (min-width: 580px) {
   .commerce-grid, .account .pair { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }

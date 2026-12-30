@@ -54,8 +54,7 @@ const running = useVisibleMotion(root)
   opacity: var(--press-opacity, 1);
   transition: background-color var(--selection) ease;
 }
-.small { padding-inline: 12px; font: var(--label) }
-.large { min-height: 50px }
+.pill.small { min-height: var(--small-control-height); padding-inline: var(--space-md); font: var(--label) }
 .secondary { --fill: var(--well); color: var(--text-primary) }
 .secondary::before { border: var(--line) solid var(--border) }
 .ghost, .outline { --fill: transparent; background: transparent; color: var(--link) }
@@ -87,9 +86,6 @@ const running = useVisibleMotion(root)
   border: 2px solid;
   border-right-color: transparent;
   border-radius: 50%;
-}
-@media (min-width: 768px) {
-  .small { min-height: var(--small-control-height, 38px) }
 }
 .running { animation: spin 1s linear infinite }
 @keyframes spin { to { transform: rotate(1turn) } }

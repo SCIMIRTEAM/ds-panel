@@ -107,7 +107,7 @@ for (const scheme of ['light', 'dark'] as const) {
 test('type scales with the root, geometry and motion tokens stay stable', async ({ page }) => {
   await page.goto('/')
   const roles = {
-    display: [32, 36, 500], 'page-title': [25, 28, 500], 'app-bar-title': [22, 29, 600],
+    display: [32, 36, 500], 'page-title': [25, 28, 600], 'app-bar-title': [22, 29, 600],
     'section-title': [16, 22, 600], body: [14, 20, 400], 'body-strong': [14, 20, 600],
     'body-small': [13, 18, 400], label: [13, 18, 500], caption: [12, 16, 400],
     'tab-label': [12, 14, 500], button: [14, 20, 600], code: [12, 17, 400],

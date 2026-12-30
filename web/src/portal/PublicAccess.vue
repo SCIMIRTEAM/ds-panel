@@ -86,9 +86,8 @@ async function submit() {
         <ThemeSwitcher />
       </div>
       <div class="intro stack">
-        <span class="eyebrow">{{ state.site }} · SECURE ACCESS</span>
+        <span class="site-name">{{ state.site }}</span>
         <h1>{{ title }}</h1>
-        <p class="intro-sub">使用账号凭据安全登录，管理你的云资源与订单。</p>
       </div>
       <p v-if="result" role="status">{{ result }}</p>
       <p v-else-if="register && !state.registration">站点已关闭注册。</p>
@@ -143,7 +142,7 @@ async function submit() {
 .tools { display: flex; justify-content: space-between; align-items: center; gap: var(--space-sm) }
 .intro { gap: var(--space-sm) }
 .intro h1 { font: var(--hero-title) }
-.intro-sub { color: var(--text-secondary); font: var(--body-small) }
+.site-name { color: var(--text-secondary); font: var(--label) }
 form { gap: var(--space-lg); min-width: 0 }
 form p { font: var(--body-small); line-height: 1.6 }
 form button { margin-top: var(--space-sm) }
@@ -166,7 +165,7 @@ form button { margin-top: var(--space-sm) }
   .access-panel, .public-news { width: min(100%, 980px) }
   .access-panel { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr) }
   .tools { justify-content: end }
-  .tools .site-brand, .intro .eyebrow { display: none }
+  .tools .site-brand, .site-name { display: none }
   .showcase {
     --mark-accent: var(--chart-selected);
     display: grid;
@@ -178,7 +177,7 @@ form button { margin-top: var(--space-sm) }
     min-height: 540px;
   }
   .showcase-brand { justify-content: space-between; gap: var(--space-md) }
-  .showcase-brand .site-brand { filter: none }
+  .showcase-brand .site-brand { color-scheme: dark }
   .mode-chip { flex: none }
   .site-block { position: relative; z-index: 1; gap: var(--space-sm); max-width: 90% }
   .site-block strong { font: 600 clamp(1.5rem, 2.4vw, 2.1rem)/1.25 var(--sans); color: var(--on-paper) }

@@ -4,7 +4,7 @@
   --sans: system-ui, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   --mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   --display: 500 2rem/2.25rem var(--sans);
-  --page-title: 500 1.5625rem/1.75rem var(--sans);
+  --page-title: 600 1.5625rem/1.75rem var(--sans);
   --app-bar-title: 600 1.375rem/1.8125rem var(--sans);
   --section-title: 600 1rem/1.375rem var(--sans);
   --body: 400 .875rem/1.25rem var(--sans);
@@ -40,9 +40,20 @@
   --touch: 44px;
   --app-bar: 56px;
   --gutter: 16px;
+  --section-gap: 16px;
+  --page-header-gap: var(--space-md);
+  --page-subtitle-gap: var(--space-xs);
   --grid-gap: 16px;
   --card-padding: var(--space-lg);
+  --module-size: 36px;
+  --radius-module: 12px;
   --control-height: var(--touch);
+  --small-control-height: var(--touch);
+  --field-gap: 6px;
+  --field-padding: 14px;
+  --field-border: color-mix(in srgb, var(--field-edge) 36%, var(--border));
+  --table-cell-padding: 14px 16px;
+  --empty-padding: var(--space-xxl) var(--space-lg);
   --avatar: 36px;
   --mark: 56px;
   --dot: 6px;
@@ -98,7 +109,7 @@ button:disabled { cursor: default }
 svg { display: block; flex: none }
 [hidden] { display: none !important }
 .row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-sm) }
-.stack { display: flex; flex-direction: column; gap: var(--space-md); min-width: 0 }
+.stack, .page { display: flex; flex-direction: column; gap: var(--space-md); min-width: 0 }
 .amount { text-align: right; font: var(--value) }
 .kpi { font: var(--kpi); color: var(--heading) }
 .secondary { color: var(--text-secondary) }
@@ -126,15 +137,15 @@ svg { display: block; flex: none }
 .fade-enter-from, .fade-leave-to { opacity: 0 }
 
 /* Responsive page structure */
+.page { gap: var(--section-gap) }
 .page-header, .action-row, .toolbar, .hero-stats {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-md);
 }
-.page-header { justify-content: space-between }
-.page-header h1 { font-weight: 600 }
-.page-header p { margin-top: var(--space-xs); color: var(--text-secondary) }
+.page-header { justify-content: space-between; gap: var(--page-header-gap) }
+.page-header p { margin-top: var(--page-subtitle-gap); font: var(--body); color: var(--text-secondary) }
 .action-row { gap: var(--space-sm) }
 .toolbar > .field { flex: 1 1 14rem }
 .kpi-grid, .bento-grid, .card-grid {
@@ -143,6 +154,69 @@ svg { display: block; flex: none }
   gap: var(--grid-gap);
 }
 :is(.kpi-grid, .bento-grid, .card-grid) > * { min-width: 0 }
+
+/* Filters are their own card. Place fields first, then a button or .form-actions. */
+.filter-bar, .form-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+  min-width: 0;
+}
+.filter-bar {
+  align-items: end;
+  padding: var(--card-padding);
+  border: var(--line) solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+:is(.filter-bar, .form-grid) > * { min-width: 0; max-width: 100% }
+:is(.filter-bar, .form-grid) > label:not(:has([type=checkbox], [type=radio])) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--field-gap);
+  text-align: left;
+  font: var(--label);
+}
+:where(.trade, .account, .filter-bar, .form-grid) select,
+:where(.filter-bar, .form-grid) input:not(.well input, [type=checkbox], [type=radio], [type=file]) {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  min-height: var(--control-height);
+  padding: var(--space-sm) var(--field-padding);
+  border: var(--line) solid var(--field-border);
+  border-radius: var(--radius-control);
+  color: inherit;
+  background: var(--well);
+  font: var(--body);
+}
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-sm);
+}
+:is(.filter-bar, .form-actions) > button { min-height: var(--control-height) }
+.form-grid > :is(.form-actions, .full) { grid-column: 1 / -1 }
+.form-help { font: var(--caption); color: var(--text-secondary) }
+@media (width < 640px) {
+  .page-header { flex-direction: column; align-items: stretch }
+  .filter-bar > button, .filter-bar > .form-actions > button { width: 100% }
+}
+@media (min-width: 640px) {
+  .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .filter-bar {
+    grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)) minmax(7.25rem, max-content);
+  }
+  .filter-bar > :is(button, .form-actions) { grid-column: -2 / -1 }
+  @container (width < 42rem) {
+    .filter-bar { grid-template-columns: minmax(0, 1fr) auto }
+    .filter-bar:has(> :nth-child(3)) { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+    .filter-bar:has(> :nth-child(odd):last-child) > :first-child { grid-column: 1 / -1 }
+  }
+}
+
 .metric-value { font: var(--metric-type); font-variant-numeric: tabular-nums; letter-spacing: -.025em }
 .eyebrow, .section-label { font: var(--eyebrow); letter-spacing: .05em; color: var(--text-muted) }
 .section-label { display: flex; gap: var(--space-sm); align-items: center }
@@ -165,7 +239,7 @@ svg { display: block; flex: none }
   align-content: center;
   text-align: center;
   gap: var(--space-sm);
-  padding: var(--space-xxl) var(--space-lg);
+  padding: var(--empty-padding);
   color: var(--text-secondary);
   border-radius: var(--radius-control);
   border: var(--line) dashed var(--border);
@@ -210,15 +284,26 @@ svg { display: block; flex: none }
   border-radius: var(--radius-control);
 }
 .data-table { width: 100%; text-align: left; border-collapse: collapse; overflow-wrap: anywhere }
-.data-table :is(th, td) { padding: 14px var(--space-lg); vertical-align: middle }
+.data-table :is(th, td) { padding: var(--table-cell-padding); vertical-align: middle }
 .data-table thead { background: var(--surface-subtle); color: var(--text-secondary) }
 .data-table th { font: var(--label); text-align: inherit }
 .data-table tbody tr + tr { border-top: var(--line) solid var(--divider) }
+.pager {
+  --control-height: var(--small-control-height);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  font: var(--label);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.pager > button { min-height: var(--control-height); padding-inline: var(--space-md); font: var(--button) }
 @media (hover: hover) and (pointer: fine) {
   .data-table tbody tr:hover { background: var(--surface-hover) }
 }
 @media (max-width: 640px) {
-  .page-header { flex-direction: column; align-items: stretch }
   /* Put the column title in data-label on each cell. Keep the header for screen readers. */
   .data-table-wrap { border: 0; background: transparent; border-radius: 0; overflow: visible }
   .data-table, .data-table tbody { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md) }
@@ -260,7 +345,13 @@ svg { display: block; flex: none }
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
 @media (min-width: 768px) {
-  :root { --gutter: 24px; --control-height: 40px; --card-padding: var(--space-xl) }
+  :root {
+    --gutter: 24px;
+    --section-gap: 20px;
+    --control-height: 40px;
+    --small-control-height: 36px;
+    --card-padding: var(--space-xl);
+  }
   .bento-grid, .card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .bento-grid > .span-12 { grid-column: 1 / -1 }
 }

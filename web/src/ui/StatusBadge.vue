@@ -22,7 +22,7 @@ defineProps<{ status: Status; prefix?: string; label?: string; icon?: IconName }
     color: 'var(--' + statuses[status][1] + ')',
     backgroundColor: 'var(--' + statuses[status][1] + '-soft)',
   }">
-    <Icon :name="icon ?? statuses[status][2]" :size="14" />
+    <Icon :name="icon ?? statuses[status][2]" :size="16" />
     <span>{{ prefix }}{{ label ?? statuses[status][0] }}</span>
   </span>
 </template>

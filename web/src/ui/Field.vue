@@ -21,7 +21,7 @@ defineExpose({ focus: () => control.value?.focus() })
   <div class="field">
     <label :for="id">{{ label }}</label>
     <div class="well" :class="{ invalid: error }">
-      <Icon v-if="icon" class="lead" :name="icon" :size="18" />
+      <Icon v-if="icon" class="lead" :name="icon" />
       <textarea v-if="type === 'multiline'" :id="id" ref="control" v-model="model" rows="2" v-bind="$attrs"
         :aria-invalid="!!error" :aria-describedby="error ? id + '-error' : undefined" />
       <input v-else :id="id" ref="control" v-model="model" v-bind="$attrs"
@@ -38,25 +38,26 @@ defineExpose({ focus: () => control.value?.focus() })
 </template>
 
 <style scoped>
-.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0 }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--field-gap); min-width: 0 }
 label { font: var(--label) }
 .well {
   display: flex;
   align-items: center;
   position: relative;
-  padding-inline: 14px;
+  padding-inline: var(--field-padding);
   gap: var(--space-sm);
   background: var(--well);
   border-radius: var(--radius-control);
-  border: var(--line) solid color-mix(in srgb, var(--field-edge) 36%, var(--border));
+  border: var(--line) solid var(--field-border);
   transition: border-color var(--selection) ease, box-shadow var(--selection) ease;
-  min-height: 46px;
+  min-height: var(--control-height);
 }
-input, textarea { width: 100%; outline: none; padding-block: var(--space-sm); min-height: 44px }
+input, textarea { width: 100%; outline: none; padding-block: var(--space-sm) }
+input { min-height: calc(var(--control-height) - 2 * var(--line)) }
 textarea { resize: vertical; min-height: 74px }
 ::placeholder { color: var(--text-secondary); opacity: 1 }
 .lead, button { color: var(--text-secondary) }
-button { margin-right: -10px }
+button.icon-action { min-height: var(--control-height); margin-block: calc(-1 * var(--line)); margin-right: -10px }
 .well:has(:disabled) { color: var(--text-muted) }
 @media (hover: hover) and (pointer: fine) {
   .well:where(:hover:not(:has(:disabled))) { border-color: var(--field-edge) }

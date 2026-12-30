@@ -6,7 +6,7 @@ defineProps<{ name: IconName; size?: number; module?: boolean; strokeWidth?: num
 
 <template>
   <span :class="{ module }" aria-hidden="true">
-    <svg :width="module ? 22 : size ?? 20" :height="module ? 22 : size ?? 20"
+    <svg :width="module ? 20 : size ?? 20" :height="module ? 20 : size ?? 20"
       viewBox="0 0 24 24" fill="none" stroke="currentColor" :stroke-width="strokeWidth ?? 1.75"
       stroke-linecap="round" stroke-linejoin="round">
       <path :d="paths[name]" />
@@ -17,9 +17,9 @@ defineProps<{ name: IconName; size?: number; module?: boolean; strokeWidth?: num
 <style scoped>
 span { display: inline-grid; place-items: center; flex: none; vertical-align: middle }
 .module {
-  width: 40px;
-  height: 40px;
-  border-radius: 14px;
+  width: var(--module-size);
+  height: var(--module-size);
+  border-radius: var(--radius-module);
   background: var(--brand-soft);
   color: var(--brand-primary);
 }

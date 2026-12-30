@@ -16,13 +16,13 @@ const running = useVisibleMotion(root)
 </script>
 
 <template>
-  <div ref="root" class="state" role="status">
+  <div ref="root" class="state empty-box" role="status">
     <div v-if="state === 'loading'" class="skeleton stack" :class="{ running }" aria-busy="true" aria-label="加载中">
       <i /><i /><i />
     </div>
     <template v-else>
       <Icon module :class="{ error: state === 'error' }" :name="state === 'empty' ? 'inbox' : 'alert'" />
-      <h3 v-if="title">{{ title }}</h3>
+      <h3 v-if="title || state === 'empty'">{{ title || '暂无数据' }}</h3>
       <p v-if="description" class="secondary">{{ description }}</p>
       <PillButton v-if="state === 'error'" variant="secondary" icon="refresh" @click="$emit('retry')">
         重新加载
@@ -35,16 +35,7 @@ const running = useVisibleMotion(root)
 </template>
 
 <style scoped>
-.state {
-  display: grid;
-  justify-items: center;
-  align-content: center;
-  gap: var(--space-sm);
-  min-height: 180px;
-  padding-block: var(--space-xl);
-  text-align: center;
-}
-.state .module { width: 48px; height: 48px; border-radius: 50%; margin-bottom: var(--space-xs) }
+.state { min-height: 148px; border: 0 }
 .state .error { color: var(--danger); background: var(--danger-soft) }
 .state p { max-width: 32em; line-height: 1.6 }
 .state button { margin-top: var(--space-xs) }

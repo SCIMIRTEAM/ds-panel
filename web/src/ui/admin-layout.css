@@ -30,18 +30,18 @@
   .admin-card-table .data-table tbody tr {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    padding: 4px var(--space-lg);
+    padding-inline: var(--space-lg);
     background: var(--surface);
     border: var(--line) solid var(--border);
     border-radius: var(--radius-card);
   }
   .admin-card-table .data-table tbody td {
     display: grid;
-    grid-template-columns: minmax(96px, 30%) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 36%) minmax(0, 1fr);
     gap: var(--space-sm);
     align-items: center;
     min-width: 0;
-    padding: 10px 0;
+    padding: var(--space-md) 0;
     text-align: right;
     justify-items: end;
   }
@@ -54,7 +54,7 @@
     text-align: left;
     color: var(--text-secondary);
     font: var(--label);
-    white-space: nowrap;
+    white-space: normal;
   }
   .admin-card-table .data-table tbody td > * {
     grid-column: 2;

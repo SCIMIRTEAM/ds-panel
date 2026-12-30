@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { themeStyle } from '../themes/appearance'
 import type { Theme } from '../themes/validate'
+import BrandMark from '../ui/BrandMark.vue'
 import Card from '../ui/Card.vue'
 import Icon from '../ui/Icon.vue'
 import PillButton from '../ui/PillButton.vue'
@@ -56,9 +57,7 @@ const page = ref(2)
         </label>
         <section :style="themeStyle(theme, scheme)" class="preview stack" aria-label="主题预览" inert>
           <h2 class="row">
-            <svg v-if="theme.mark" width="28" height="28" viewBox="0 0 24 24">
-              <path :d="theme.mark.path" :fill="theme.mark.fill" :stroke="theme.mark.stroke" />
-            </svg>
+            <BrandMark :style="{ colorScheme: scheme }" />
             {{ samples[page][0] }}
           </h2>
           <Card :paper="page === 2">
