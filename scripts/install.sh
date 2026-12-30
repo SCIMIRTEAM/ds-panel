@@ -487,6 +487,7 @@ usage() {
 一键命令（在线）：
   bash <(curl -fsSL https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scripts/install.sh)
   bash <(wget -qO- https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scripts/install.sh)
+  注：本脚本需通过 bash 运行；Alpine 最小系统请先执行 apk add --no-cache bash。
 
 子命令：
   install                  安装 DS-Panel（默认）
@@ -1041,11 +1042,76 @@ prompt_yes_no() {
 # ---------------------------------------------------------------- 依赖安装
 
 APT_UPDATED="false"
+DEBIAN_ARCHIVE_SWITCHED="false"
+
+is_archived_debian_release() {
+  case "$OS_VERSION_CODENAME" in
+    buzz | rex | bo | hamm | slink | potato | woody | sarge | etch | lenny | squeeze | wheezy | jessie | stretch | buster | bullseye)
+      return 0
+      ;;
+  esac
+  case "$OS_VERSION_ID" in
+    '' | *[!0-9]*) ;;
+    *) [ "$OS_VERSION_ID" -le 11 ] && return 0 ;;
+  esac
+  return 1
+}
+
+switch_debian_apt_to_archive() {
+  [ "$OS_ID" = "debian" ] || return 1
+  [ "$DEBIAN_ARCHIVE_SWITCHED" = "true" ] && return 0
+
+  ensure_tmp_dir
+  local f tmp conf_tmp
+  for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+    [ -f "$f" ] || continue
+    if ! run_root test -f "${f}.ds-panel.bak"; then
+      run_root cp -a "$f" "${f}.ds-panel.bak"
+    fi
+    tmp="${TMP_DIR}/apt-source-$(basename "$f").$$"
+    run_root cat "$f" | sed \
+      -e 's/deb\.debian\.org/archive.debian.org/g' \
+      -e 's/security\.debian\.org/archive.debian.org/g' >"$tmp"
+    run_root tee "$f" <"$tmp" >/dev/null
+    rm -f "$tmp"
+  done
+
+  conf_tmp="${TMP_DIR}/apt-archive-valid-until.conf"
+  printf 'Acquire::Check-Valid-Until "false";\n' >"$conf_tmp"
+  run_root mkdir -p /etc/apt/apt.conf.d
+  run_root install -m 0644 -o root -g root "$conf_tmp" /etc/apt/apt.conf.d/99-ds-panel-archive
+  rm -f "$conf_tmp"
+
+  DEBIAN_ARCHIVE_SWITCHED="true"
+  APT_UPDATED="false"
+  warn "已将 Debian APT 源切换至 archive.debian.org，原文件备份为 *.ds-panel.bak。"
+}
+
 apt_update_once() {
-  if [ "$APT_UPDATED" != "true" ]; then
-    run_root env DEBIAN_FRONTEND=noninteractive apt-get update -qq
-    APT_UPDATED="true"
+  [ "$APT_UPDATED" = "true" ] && return 0
+
+  if [ "$OS_ID" = "debian" ] && is_archived_debian_release; then
+    switch_debian_apt_to_archive
   fi
+
+  local out
+  if out="$(run_root env DEBIAN_FRONTEND=noninteractive apt-get update -qq 2>&1)"; then
+    APT_UPDATED="true"
+    return 0
+  fi
+
+  if [ "$OS_ID" = "debian" ] && [ "$DEBIAN_ARCHIVE_SWITCHED" != "true" ] \
+    && printf '%s\n' "$out" | grep -Eq '404|Not Found|does no longer have a Release file|does not have a Release file'; then
+    warn "Debian APT 源返回 404 或缺少 Release 文件，尝试切换至 archive.debian.org……"
+    switch_debian_apt_to_archive
+    if out="$(run_root env DEBIAN_FRONTEND=noninteractive apt-get update -qq 2>&1)"; then
+      APT_UPDATED="true"
+      return 0
+    fi
+  fi
+
+  printf '%s\n' "$out" >&2
+  return 1
 }
 
 is_gnu_wget() {
@@ -1065,7 +1131,7 @@ install_base_deps() {
   case "$PKG_MGR" in
     apt)
       local pkgs=""
-      [ -d /etc/ssl/certs ] || pkgs="$pkgs ca-certificates"
+      [ -s /etc/ssl/certs/ca-certificates.crt ] || pkgs="$pkgs ca-certificates"
       [ "$need_curl" = "true" ] && pkgs="$pkgs curl"
       [ "$need_tar" = "true" ] && pkgs="$pkgs tar"
       [ "$need_openssl" = "true" ] && pkgs="$pkgs openssl"
@@ -1082,6 +1148,7 @@ install_base_deps() {
       [ "$need_curl" = "true" ] && pkgs="$pkgs curl"
       [ "$need_tar" = "true" ] && pkgs="$pkgs tar"
       [ "$need_openssl" = "true" ] && pkgs="$pkgs openssl"
+      command -v useradd >/dev/null 2>&1 || pkgs="$pkgs shadow-utils"
       if [ -n "$pkgs" ]; then
         # shellcheck disable=SC2086
         run_root "$PKG_MGR" install -y -q $pkgs
@@ -2044,10 +2111,10 @@ acquire_binary_from_source() {
   [ -f "${src_dir}/web/dist/index.html" ] || die "源码中缺少 web/dist/index.html，无法直接用 go build 构建。"
 
   mkdir -p "$out_dir"
-  log "正在编译 ds-panel（CGO_ENABLED=0 go build）……"
+  log "正在编译 ds-panel（CGO_ENABLED=0 go build -buildvcs=false）……"
   (
     cd "$src_dir"
-    CGO_ENABLED=0 "$go_bin" build -trimpath -o "${out_dir}/ds-panel" ./cmd/ds-panel
+    CGO_ENABLED=0 "$go_bin" build -trimpath -buildvcs=false -o "${out_dir}/ds-panel" ./cmd/ds-panel
   )
   chmod 0755 "${out_dir}/ds-panel"
 
