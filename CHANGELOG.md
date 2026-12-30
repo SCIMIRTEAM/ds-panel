@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-31
+
+### 新增
+
+- 未完成安装向导时可通过公网 HTTP 打开 `/install`，仍需一次性安装码。安装完成后恢复原有访问限制，安装脚本的结束提示同步更新。
+- 已初始化但尚未提交向导的原生安装，可重跑一键脚本选择 **3**，升级到最新正式 Release。
+
+### 修复
+
+- Debian 软件源下载失败时，安装脚本自动使用 IPv4 重试，仍失败则临时切换到 Debian 官方源。
+
 ## [0.1.0] - 2026-12-30
 
 ### 新增
@@ -34,6 +45,7 @@
 - 加密备份与隔离恢复（口令或密钥文件加密、恢复隔离标记与一致性核对）。
 - 部署方式：Docker Compose（含镜像内许可证清单与健康检查）、Linux 原生安装与 systemd 部署脚本、Windows PowerShell 安装脚本。
 
-[Unreleased]: https://github.com/SCIMIRTEAM/ds-panel/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/SCIMIRTEAM/ds-panel/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/SCIMIRTEAM/ds-panel/releases/tag/v0.1.1
 [0.1.0]: https://github.com/SCIMIRTEAM/ds-panel/releases/tag/v0.1.0
 [0.1.0-rc1]: https://github.com/SCIMIRTEAM/ds-panel/releases/tag/v0.1.0-rc1

@@ -512,7 +512,7 @@ EOF
 usage() {
   cat <<'EOF'
 用法：
-  install.sh [install|repair|uninstall] [选项]
+  install.sh [install|upgrade-wizard|repair|uninstall] [选项]
 
 一键命令（在线）：
   bash <(curl -fsSL https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scripts/install.sh)
@@ -521,6 +521,7 @@ usage() {
 
 子命令：
   install                  安装 DS-Panel（默认）
+  upgrade-wizard --yes     未完成向导的原生安装升级到最新正式 Release（非交互）
   repair                   修复已有安装（重写服务文件、修正权限并重启，不覆盖数据）
   uninstall                卸载 DS-Panel（默认保留数据，传 --purge 删除全部含本机建库）
 
@@ -674,7 +675,7 @@ parse_args() {
   # 首个非选项参数作为子命令
   if [ "$#" -gt 0 ]; then
     case "$1" in
-      install | repair | uninstall)
+      install | upgrade-wizard | repair | uninstall)
         SUBCOMMAND="$1"
         shift
         ;;
@@ -2292,11 +2293,13 @@ verify_release_signature() {
   local base_url="$1" dir="$2"
   # 自定义仓库和镜像沿用原有 SHA256 校验。
   if [ "$(release_base_url)" != "https://github.com/${DEFAULT_REPO}/releases" ]; then
+    [ "$SUBCOMMAND" != upgrade-wizard ] || die "向导升级仅支持官方 Release。"
     return 0
   fi
   if ! command -v openssl >/dev/null 2>&1 ||
      ! openssl pkeyutl -help 2>&1 | grep -w rawin >/dev/null ||
      ! openssl list -signature-algorithms 2>/dev/null | grep -iw ED25519 >/dev/null; then
+    [ "$SUBCOMMAND" != upgrade-wizard ] || die "向导升级必须使用支持 Ed25519 验签的 OpenSSL。"
     warn "本机 OpenSSL 不支持 Ed25519 验签，仅通过 HTTPS 下载并校验 SHA256。"
     return 0
   fi
@@ -2411,7 +2414,7 @@ acquire_binary_from_release() {
   fi
 
   mkdir -p "$out_dir"
-  cp "$found_bin" "${out_dir}/ds-panel"
+  cp "$found_bin" "${out_dir}/ds-panel" || return 1
   chmod 0755 "${out_dir}/ds-panel"
 
   local lic doc_path
@@ -3508,12 +3511,24 @@ print_native_summary() {
   elif [ -n "$DOMAIN" ]; then
     access_url="https://${DOMAIN}/install"
     extra_access="反向代理请转发至 http://127.0.0.1:${APP_PORT}，并传递 Host 与 X-Forwarded-Proto: https。"
+  elif [ -n "$TRUSTED_PROXY" ]; then
+    access_url="https://localhost/install"
+    extra_access="请通过已配置的可信 HTTPS 反向代理访问。"
   elif is_loopback_addr "$LISTEN_ADDR"; then
-    access_url="http://127.0.0.1:${APP_PORT}/install"
-    extra_access="远程访问请使用 SSH 隧道：ssh -N -L ${APP_PORT}:127.0.0.1:${APP_PORT} <用户>@${display_ip}"
+    local loopback="127.0.0.1"
+    if [ "$LISTEN_ADDR" = "::1" ] || [ "$LISTEN_ADDR" = "[::1]" ]; then
+      loopback="[::1]"
+    fi
+    access_url="http://${loopback}:${APP_PORT}/install"
+    extra_access="远程访问请使用 SSH 隧道：ssh -N -L ${APP_PORT}:${loopback}:${APP_PORT} <用户>@${display_ip}"
   else
-    access_url="http://${display_ip}:${APP_PORT}/install"
-    extra_access="提示：DS_TLS_MODE=off 下程序默认限制非回环明文 HTTP 来源，远程向导建议通过 SSH 隧道（ssh -N -L ${APP_PORT}:127.0.0.1:${APP_PORT} <用户>@${display_ip}）、反向代理或 --tls auto 访问。"
+    case "$LISTEN_ADDR" in
+      0.0.0.0 | :: | '[::]' | '') ;;
+      *) display_ip="$LISTEN_ADDR" ;;
+    esac
+    access_url="http://$(format_host_port "$display_ip" "$APP_PORT")/install"
+    # 云主机可能只显示内网地址，同时给出公网入口，不调用外部 IP 查询服务。
+    extra_access="公网访问：http://<公网IP>:${APP_PORT}/install（请替换为服务器公网 IP）。安装后请绑定域名并开启 HTTPS。"
   fi
 
   printf '\n%s==================================================================%s\n' "$C_GREEN" "$C_RESET"
@@ -3534,14 +3549,18 @@ print_native_summary() {
   fi
 
   printf '\n%s一次性安装码（有效期 %s 分钟）：%s\n' "$C_BOLD" "$CODE_TTL_MINUTES" "$C_RESET"
-  if [ "$INIT_EXECUTED" = "true" ]; then
-    printf '  安装码已在上方终端输出。如已过期，请在交互终端重新签发：\n'
-    printf "    sudo -u %s bash -c 'set -a; . %s; set +a; %s reissue-code'\n" "$SERVICE_USER" "$ENV_FILE" "$BIN_PATH"
-  else
-    printf '  当前未自动执行初始化。请在交互终端运行以下命令初始化并显示安装码：\n'
-    printf "    sudo -u %s bash -c 'set -a; . %s; set +a; %s init'\n" "$SERVICE_USER" "$ENV_FILE" "$BIN_PATH"
-    printf '  （仅未初始化时使用 init；若已初始化但安装码过期，请改用 reissue-code）\n'
+  local as_service="sudo -u ${SERVICE_USER} bash -c"
+  if ! command -v sudo >/dev/null 2>&1; then
+    as_service="su -s /bin/bash ${SERVICE_USER} -c"
   fi
+  if [ "$INIT_EXECUTED" = "true" ]; then
+    printf '  初始安装码已在上方终端显示。\n'
+  else
+    printf '  若尚未初始化，请先在交互终端执行以下命令获取安装码：\n'
+    printf "    %s 'set -a; . %s; set +a; %s init'\n" "$as_service" "$ENV_FILE" "$BIN_PATH"
+  fi
+  printf '  已初始化但尚未完成向导时，可在交互终端用 ds-panel reissue-code 获取新安装码（旧码及会话失效）：\n'
+  printf "    %s 'set -a; . %s; set +a; %s reissue-code'\n" "$as_service" "$ENV_FILE" "$BIN_PATH"
 
   printf '\n%s配置文件与目录（口令与密钥不在此回显）：%s\n' "$C_BOLD" "$C_RESET"
   printf '  程序文件：%s\n' "$BIN_PATH"
@@ -3572,7 +3591,7 @@ print_native_summary() {
   esac
   printf '  修复安装：install.sh repair\n'
   printf '  卸载程序：install.sh uninstall（保留数据）或 install.sh uninstall --purge（彻底删除）\n'
-  printf '  版本升级：请通过管理后台升级，或备份后替换二进制并执行 ds-panel migrate（见 docs/ops/upgrade.md）\n\n'
+  printf '  版本升级：向导完成前可重跑脚本选 3，完成后请通过管理后台升级。\n\n'
 }
 
 install_native_mode() {
@@ -3923,6 +3942,159 @@ detect_existing_native_install() {
   return 1
 }
 
+# 与 install.Store 的安装证据保持一致。只接受已初始化、未提交的向导。
+check_wizard_state() {
+  local data key
+  data="$(read_env_value "$ENV_FILE" DS_DATA_DIR)"
+  key="$(read_env_value "$ENV_FILE" DS_KEY_FILE)"
+  [[ "$data" = /* && "$key" = /* ]] || die "无法从 $ENV_FILE 确认数据及密钥路径。"
+  # shellcheck disable=SC2016
+  run_root sh -c '
+    set -eu
+    cd "$1"
+    for path in install.lock state/install.lock state/runtime.enc state/install.pending; do
+      if [ -e "$path" ] || [ -L "$path" ]; then exit 1; fi
+    done
+    test ! -L state
+    test -f state/bootstrap.guard
+    test -s state/bootstrap.json
+    test -s "$2"
+  ' sh "$data" "$key" || die "无法确认处于未提交的安装向导阶段。已安装站点请使用后台升级，提交中断请先恢复。"
+}
+
+wizard_service() {
+  case "$SERVICE_MANAGER" in
+    systemd) run_root systemctl "$1" ds-panel ;;
+    openrc) run_root rc-service ds-panel "$1" ;;
+    *) return 1 ;;
+  esac
+}
+
+wizard_service_active() {
+  if [ "$SERVICE_MANAGER" = systemd ]; then
+    run_root systemctl is-active --quiet ds-panel
+  else
+    wizard_service status >/dev/null 2>&1
+  fi
+}
+
+wait_for_wizard() {
+  local listen host port url response attempt=0
+  if [ "$(read_env_value "$ENV_FILE" DS_TLS_MODE)" = auto ]; then
+    listen="$(read_env_value "$ENV_FILE" DS_HTTP_LISTEN)"
+    listen="${listen:-:80}"
+  else
+    listen="$(read_env_value "$ENV_FILE" DS_LISTEN)"
+  fi
+  port="$(extract_port_from_listen "$listen")"
+  valid_port "$port" || return 1
+  host="${listen%:*}"
+  case "$host" in
+    ''|0.0.0.0) host=127.0.0.1 ;;
+    '[::]') host='[::1]' ;;
+  esac
+  url="http://${host}:${port}"
+  while [ "$attempt" -lt 30 ]; do
+    if wizard_service_active &&
+       [ "$(curl -s --noproxy '*' --max-time 2 -o /dev/null -w '%{http_code}' "$url/healthz")" = 200 ] &&
+       response="$(curl -s --noproxy '*' --max-time 2 -w '%{http_code}' "$url/readyz")" &&
+       [[ "$response" = *'"reason":"not_installed"'*503 ]]; then
+      return 0
+    fi
+    attempt=$((attempt + 1))
+    sleep 1
+  done
+  return 1
+}
+
+# EXIT 同时覆盖命令失败、显式 die 和 INT/TERM。旧文件硬链接保留权限、标签和能力。
+finish_wizard_upgrade() {
+  trap '' INT TERM HUP
+  if [ "$upgrade_committed" != true ]; then
+    if [ "$upgrade_replacing" = true ]; then
+      if [ "$upgrade_restart" = true ]; then wizard_service stop || warn "停止新版本失败。"; fi
+      if ! run_root test "$upgrade_dir/old" -ef "$BIN_PATH" &&
+         ! run_root mv -fT "$upgrade_dir/old" "$BIN_PATH"; then
+        warn "回滚失败，旧程序保留在 $upgrade_dir/old。"
+        return 1
+      fi
+      warn "已恢复旧程序。"
+    fi
+    if [ "$upgrade_restart" = true ]; then
+      if ! wizard_service start || ! wait_for_wizard; then
+        warn "旧服务未通过健康检查，请检查服务日志。"
+      fi
+    fi
+  fi
+  run_root rm -rf "$upgrade_dir" || warn "清理升级目录失败：$upgrade_dir"
+}
+
+upgrade_wizard() {
+  SUBCOMMAND=upgrade-wizard
+  require_root_or_sudo
+  if [ "${METHOD:-native}" != native ] || [ "$VERSION" != latest ] || is_true "$FROM_SOURCE"; then
+    die "向导升级仅支持原生安装和最新正式 Release。"
+  fi
+  [ "$(release_base_url)" = "https://github.com/${DEFAULT_REPO}/releases" ] ||
+    die "向导升级仅支持官方 Release。"
+  if ! run_root test -x "$BIN_PATH" || ! run_root test -f "$BIN_PATH" || run_root test -L "$BIN_PATH"; then
+    die "未找到标准原生安装程序 $BIN_PATH。"
+  fi
+  check_wizard_state
+
+  # 固定目录放在 root 管理的安装目录下，同时排斥并发升级。
+  upgrade_dir="$INSTALL_DIR/.wizard-upgrade"
+  run_root mkdir -m 0700 "$upgrade_dir" || die "无法创建升级目录 $upgrade_dir，请检查是否有升级未结束。"
+  upgrade_restart=false
+  upgrade_replacing=false
+  upgrade_committed=false
+  trap 'finish_wizard_upgrade || true; cleanup' EXIT
+  trap 'exit 129' HUP
+
+  local current
+  current="$(run_as_user "$SERVICE_USER" "$BIN_PATH" version | awk '{print $2}')"
+  VERSION="$(resolve_latest_release_tag)"
+  [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "未找到最新正式 Release。"
+  if [[ "$current" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && version_ge "${current#v}" "${VERSION#v}"; then
+    log "当前版本 $current 已不低于最新正式版 $VERSION，无需升级。"
+    return 0
+  fi
+  ensure_tmp_dir
+  acquire_binary_from_release "$TMP_DIR/upgrade" || die "获取正式 Release 失败，未替换程序。"
+
+  check_wizard_state
+  if is_systemd_running && [ -f "$SYSTEMD_UNIT" ]; then
+    SERVICE_MANAGER=systemd
+  elif is_openrc_running && [ -f "$OPENRC_SCRIPT" ]; then
+    SERVICE_MANAGER=openrc
+  fi
+  if wizard_service_active; then
+    command -v curl >/dev/null 2>&1 || die "服务健康检查需要 curl。"
+    upgrade_restart=true
+    wizard_service stop || die "无法停止 DS-Panel。"
+  fi
+  # 不接管手工启动的进程，也不对仍在运行的程序执行离线替换。
+  # shellcheck disable=SC2016
+  run_root sh -c '
+    for exe in /proc/[0-9]*/exe; do
+      if [ "$exe" -ef "$1" ]; then exit 1; fi
+    done
+  ' sh "$BIN_PATH" || die "请先停止手动运行的 DS-Panel 再重试。"
+  check_wizard_state
+  run_root ln "$BIN_PATH" "$upgrade_dir/old"
+  upgrade_replacing=true
+  place_binary_in_bin_dir "$TMP_DIR/upgrade/ds-panel"
+  [ "$(run_as_user "$SERVICE_USER" "$BIN_PATH" version | awk '{print $2}')" = "$VERSION" ] ||
+    die "新程序版本检查失败。"
+  if [ "$upgrade_restart" = true ]; then
+    if ! wizard_service start || ! wait_for_wizard; then
+      die "新服务启动或向导健康检查失败。"
+    fi
+  fi
+  upgrade_committed=true
+  ok "已升级至 $VERSION，保留原服务启停状态。请继续访问 /install，安装码过期或已使用时请执行 reissue-code。"
+}
+
 handle_existing_installation() {
   printf '\n'
   warn "检测到本机已安装 DS-Panel："
@@ -3937,15 +4109,19 @@ handle_existing_installation() {
   printf '\n'
   log "为保护现有数据，安装脚本绝不会重新初始化或覆盖已有配置/数据目录。"
   log "旧版本安装如需启用后台在线升级，请选择「执行修复」或运行：install.sh repair（会迁移配置并重启原本正在运行的服务）。"
-  log "如需升级版本，可优先通过管理后台在线升级，或备份后替换二进制并按 docs/ops/upgrade.md 执行 ds-panel migrate。"
+  log "完成向导后可通过管理后台在线升级。尚未完成向导时可选 3 或运行 install.sh upgrade-wizard --yes。"
 
   if ! is_true "$ASSUME_YES" && has_tty; then
     printf '\n请选择后续操作：\n' >/dev/tty
     printf '  1) 退出（默认）\n' >/dev/tty
     printf '  2) 执行修复（重写服务文件、修正权限并重启服务）\n' >/dev/tty
+    printf '  3) 升级至最新正式 Release（仅限未完成向导的原生安装，运行中的服务将重启）\n' >/dev/tty
     local choice
     choice="$(prompt_read "请输入选项" "1")"
-    if [ "$choice" = "2" ]; then
+    if [ "$choice" = "3" ]; then
+      upgrade_wizard
+      return 0
+    elif [ "$choice" = "2" ]; then
       do_repair
       return 0
     fi
@@ -4467,6 +4643,11 @@ main() {
   case "$SUBCOMMAND" in
     uninstall)
       do_uninstall
+      return 0
+      ;;
+    upgrade-wizard)
+      is_true "$ASSUME_YES" || die "请使用 upgrade-wizard --yes，或重跑脚本选择 3。"
+      upgrade_wizard
       return 0
       ;;
     repair)

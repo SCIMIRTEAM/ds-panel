@@ -12,6 +12,8 @@ import CheckList from './CheckList.vue'
 import * as api from './api'
 
 const phase = ref<api.Status['phase'] | 'waiting' | 'error'>('waiting')
+const remoteHTTP = location.protocol === 'http:' && !/^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/i.test(location.hostname)
+const complete = ref(false)
 const code = ref('')
 const message = ref('')
 const busy = ref(false)
@@ -104,7 +106,8 @@ onMounted(() => {
         <PillButton v-else variant="ghost" size="small" icon="refresh" :loading="busy" @click="runChecks">重新检测</PillButton>
       </template>
     </PageHeader>
-    <div class="stack">
+    <p v-if="remoteHTTP" class="form-help">当前使用明文 HTTP，建议安装后绑定域名并开启 HTTPS。</p>
+    <div v-if="!complete" class="stack">
       <ol class="stepper" aria-label="安装进度">
         <li v-for="(label, i) in labels" :key="label" :aria-current="step === i + 1 ? 'step' : undefined"
           :class="{ done: step > i + 1, current: step === i + 1 }">
@@ -121,7 +124,11 @@ onMounted(() => {
       </p>
     </div>
 
-    <Card v-if="phase === 'waiting'"><LoadState state="loading" /></Card>
+    <Card v-if="complete" role="status">
+      <template #title><Icon name="check" module />安装完成</template>
+      <p>安装入口已关闭。请通过已配置的 HTTPS 地址或 SSH 隧道登录。</p>
+    </Card>
+    <Card v-else-if="phase === 'waiting'"><LoadState state="loading" /></Card>
     <template v-else-if="phase === 'ready'">
       <Card paper class="intro">
         <div class="stack">
@@ -149,7 +156,7 @@ onMounted(() => {
       </Card>
     </template>
     <template v-else-if="phase === 'checking'">
-      <SetupSteps v-if="step >= 3" v-model:step="step" :external="external" :origin="origin" :csrf="csrf" />
+      <SetupSteps v-if="step >= 3" v-model:step="step" :external="external" :origin="origin" :csrf="csrf" @complete="complete = true" />
       <template v-else>
         <p v-if="message" class="error" role="alert">{{ message }}</p>
         <Card v-if="busy && !checks.length"><LoadState state="loading" /></Card>

@@ -50,7 +50,9 @@ bash <(wget -qO- https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scri
 
 原生安装开箱支持管理后台「系统升级」一键签名升级、重启与失败回滚：安装时已生成专用备份加密密钥并在 `ds-panel.env` 中配置 `DS_BACKUP_KEY_FILE` 与 `DS_UPGRADE_BACKUP_DIR`，systemd 单元在 `ProtectSystem=strict` 下仅额外放开数据目录、`/opt/ds-panel/bin` 和备份目录。服务仍以 `ds-panel` 用户运行；`run.sh`、systemd 单元、OpenRC 脚本与 `ds-panel.env` 均归 root 所有，服务用户无法替换或篡改 root 可能执行的文件。备份密钥 `keys/backup.key` 请另行离线保存，用于日后解密升级前备份。
 
-对于旧版本安装脚本部署的站点，重新运行 `install.sh` 检测到已有安装时只显示提示，选择退出（默认）不会修改任何文件或服务。选择「执行修复」或直接运行 `sudo bash scripts/install.sh repair --yes` 才会将旧位置 `/opt/ds-panel/ds-panel` 迁移到 `/opt/ds-panel/bin/ds-panel`、补齐备份密钥与目录配置并刷新启动脚本与服务单元（保留已有数据和自定义密钥配置），同时重启原本正在运行的服务。若外部数据库站点未在主机环境文件中配置独立迁移凭据（`DS_DB_USER` / `DS_DB_PASSWORD_FILE`），在线升级会跳过自动迁移并按提示给出 `migrate` 指引。Docker 部署保持容器镜像升级方式，不在容器内替换二进制。
+已初始化但尚未提交向导的原生站点，重跑一键脚本选择 **3** 或运行 `sudo bash scripts/install.sh upgrade-wizard --yes`，即可[升级到最新正式 Release](../docs/ops/upgrade.md#原生部署尚未完成安装向导)。
+
+重新运行 `install.sh` 时，选择退出（默认）不会修改任何文件或服务。选择「执行修复」或直接运行 `sudo bash scripts/install.sh repair --yes` 才会将旧位置 `/opt/ds-panel/ds-panel` 迁移到 `/opt/ds-panel/bin/ds-panel`、补齐备份密钥与目录配置并刷新启动脚本与服务单元（保留已有数据和自定义密钥配置），同时重启原本正在运行的服务。若外部数据库站点未在主机环境文件中配置独立迁移凭据（`DS_DB_USER` / `DS_DB_PASSWORD_FILE`），在线升级会跳过自动迁移并按提示给出 `migrate` 指引。Docker 部署保持容器镜像升级方式，不在容器内替换二进制。
 
 数据库模式说明：
 
@@ -117,12 +119,12 @@ bash <(curl -fsSL https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scr
 一次性安装码有效期 15 分钟，只在终端直接输出，不写入脚本日志或配置文件。
 
 - **交互终端安装**：标准输出为终端且数据目录为空时，脚本会自动执行初始化（原生执行 `ds-panel init`，Docker 执行 `setup init`）并当场打印安装码。
-- **非终端环境安装**（如 CI、后台重定向）后手动获取，或安装码过期重签：
+- **非终端环境安装**（如 CI、后台重定向）后手动获取，或在交互终端重签安装码：
   - 原生模式首次初始化（数据目录为空且未生成根密钥时）：
     ```sh
     sudo -u ds-panel bash -c 'set -a; . /etc/ds-panel/ds-panel.env; set +a; /opt/ds-panel/bin/ds-panel init'
     ```
-  - 原生模式已完成初始化但安装码过期（重签新码）：
+  - 原生模式已初始化、尚未完成向导时，用 `ds-panel reissue-code` 重签（旧码和安装会话立即失效）：
     ```sh
     sudo -u ds-panel bash -c 'set -a; . /etc/ds-panel/ds-panel.env; set +a; /opt/ds-panel/bin/ds-panel reissue-code'
     ```
@@ -148,7 +150,7 @@ sudo bash scripts/install.sh uninstall --yes --purge
 
 卸载（无论是否 `--purge`）都会一并删除 `/opt/ds-panel/toolchain` 下保留的源码构建工具链，不会卸载系统包管理器已安装的基础依赖。源码构建工具链只下载并校验后放入独立目录（不覆盖系统已有 Go/Node）：Go 取自 `go.dev` 官方二进制包（按源码 `go.mod` 版本要求选择），Node.js 在 glibc 发行版上取自官方 Node 24 二进制包，在 Alpine/musl 上优先使用 `apk` 的 `nodejs`、`npm` 软件包（版本不满足前端构建要求时回退到带 SHA256 校验的 musl 构建包）；构建缓存与下载临时文件在脚本退出或中断时自动清理。
 
-若原生安装时使用了 `--no-systemd`，修复时也请加上 `--no-systemd`。原生站点升级版本优先使用管理后台在线升级，或备份后替换二进制并按[升级](../docs/ops/upgrade.md)执行迁移；不要重跑安装覆盖数据。`uninstall` 默认保留升级前加密备份目录，`--purge` 会一并删除默认备份目录 `/var/lib/ds-panel-backups`。
+若原生安装时使用了 `--no-systemd`，修复时也请加上 `--no-systemd`。完成向导的原生站点升级版本优先使用管理后台在线升级，或备份后替换二进制并按[升级](../docs/ops/upgrade.md)执行迁移；不要重跑安装覆盖数据。`uninstall` 默认保留升级前加密备份目录，`--purge` 会一并删除默认备份目录 `/var/lib/ds-panel-backups`。
 
 ### 手动源码构建（备选）
 
@@ -271,16 +273,18 @@ Start-ScheduledTask -TaskName 'DS-Panel'
 
 ## 安装向导
 
-打开 [http://127.0.0.1:8080/install](http://127.0.0.1:8080/install)，输入安装码。安装码和安装会话的有效期均为 15 分钟。
+Linux 默认原生部署完成初始化后，直接打开 `http://<公网IP>:8080/install`。仅监听回环时使用 [本机向导](http://127.0.0.1:8080/install) 或下方 SSH 转发。已配置域名和 HTTPS 时使用 `https://<域名>/install`。[安装码](#安装码获取方式)和安装会话各有效 15 分钟。
+
+HTTP 会明文传输安装码和管理员密码。请在可信网络操作，或使用 HTTPS、SSH 转发保护连接。保留向导预填的规范站点地址，安装后建议绑定域名并开启 HTTPS。
 
 1. 运行环境检查。
 2. 配置数据库。
 3. 设置站点名称、币种和环境，创建首位管理员。
-4. 确认后，在 `/login` 登录。
+4. 确认安装。通过公网 IP 直连时，完成页会提示改用 HTTPS 或 SSH 转发登录。
 
 选择 `demo` 可使用模拟上游和演示支付；正式站点选择 `production`。安装后无法更改环境。正式站点需要[通用 REST 上游](../docs/INTEGRATIONS.md#通用-rest)或自定义适配器。
 
-安装成功后，`/install` 和安装 API 会关闭。公开注册默认关闭。
+默认部署只为向导、必要静态资源和安装 API 临时允许远程 HTTP。安装成功后该例外立即失效，`/install` 和安装 API 关闭。公开注册默认关闭。
 
 远程主机可通过 SSH 转发应用端口，并在浏览器中使用相同端口：
 

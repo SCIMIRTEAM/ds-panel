@@ -174,7 +174,11 @@ func (c Config) register(mux *http.ServeMux, onInstalled func(context.Context)) 
 			onInstalled(r.Context())
 		}
 		http.SetCookie(w, &http.Cookie{Name: cookieName, Path: prefix, MaxAge: -1, HttpOnly: true, Secure: c.Access.isSecureCookieRequest(r), SameSite: http.SameSiteLaxMode})
-		respond(w, 201, map[string]string{"redirect": "/login"})
+		redirect := ""
+		if c.Access.allowed(r) {
+			redirect = "/login"
+		}
+		respond(w, 201, map[string]string{"redirect": redirect})
 	}))
 }
 

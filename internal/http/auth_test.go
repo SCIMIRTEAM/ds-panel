@@ -100,6 +100,14 @@ func TestLiveInstallAndLogin(t *testing.T) {
 		t.Fatal("install cookie survived")
 	}
 	post(prefix+"submit", submit, 409)
+	for _, path := range []string{"/install", "/login", "/mode.js", prefix + "status", authPrefix + "session"} {
+		if w := call(h, remoteInstallRequest("GET", path, "")); w.Code != 403 {
+			t.Errorf("remote GET %s after installation: %d", path, w.Code)
+		}
+	}
+	if call(h, remoteInstallRequest("POST", prefix+"submit", "")).Code != 403 {
+		t.Fatal("remote submit still accessible")
+	}
 	c.Database = install.Database{}
 	h = New(c) // restarted, without any migration configuration
 	for _, path := range []string{"/install", "/install/", prefix + "status", prefix + "checks", prefix + "claim", prefix + "database", prefix + "site"} {

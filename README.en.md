@@ -36,7 +36,7 @@ The Chinese-language interactive wizard lets you choose native (systemd/OpenRC) 
 
 Native installs verify the GitHub Release archive with SHA256. When OpenSSL supports Ed25519, the installer also verifies the official checksum signature and stops if verification fails. If no release is available, it can fetch Go and Node.js and build from source. Pass `--no-source-fallback` to disable this fallback.
 
-See [Installation and configuration](deploy/README.md) (in Chinese) for non-interactive options, repair, and uninstall. After installation, open the URL printed in the terminal and enter the one-time installation code (valid for 15 minutes).
+See [Installation and configuration](deploy/README.md) (in Chinese) for non-interactive options, repair, and uninstall. For a default native install, open `http://<public-IP>:8080/install` and enter the one-time code (valid for 15 minutes). HTTP is unencrypted. Use a trusted network and configure a domain with HTTPS after setup. Direct HTTP access to the wizard closes when setup finishes.
 
 ### Manual build from source (alternative)
 

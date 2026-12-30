@@ -96,10 +96,10 @@ func (a Access) isSecureCookieRequest(r *http.Request) bool {
 }
 
 func (a Access) allowed(r *http.Request) bool {
-	return a.allowedWithDomains(r, nil, true)
+	return a.allowedWithDomains(r, nil)
 }
 
-func (a Access) allowedWithDomains(r *http.Request, domainMgr *domains.Manager, installed bool) bool {
+func (a Access) allowedWithDomains(r *http.Request, domainMgr *domains.Manager) bool {
 	remoteHost, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return false
@@ -108,7 +108,7 @@ func (a Access) allowedWithDomains(r *http.Request, domainMgr *domains.Manager, 
 	if err != nil {
 		return false
 	}
-	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+	if !allowedFetchSite(r) {
 		return false
 	}
 
@@ -176,22 +176,72 @@ func (a Access) allowedWithDomains(r *http.Request, domainMgr *domains.Manager, 
 		return true
 	}
 
-	// 3. Install phase in auto-TLS mode: allow localhost, loopback, and direct IP
-	// access on the configured listen port.
-	if autoTLS && !installed && isInstallDirectHost(reqHost) {
-		if r.Method != http.MethodGet || len(r.Header.Values("Origin")) > 0 {
-			if len(r.Header.Values("Origin")) != 1 {
-				return false
-			}
-			reqOrigin := r.Header.Get("Origin")
-			if reqOrigin != a.origin && !originMatchesHost(reqOrigin, reqHost, reqPort, isHTTPS) {
-				return false
-			}
+	return false
+}
+
+func allowedFetchSite(r *http.Request) bool {
+	sites := r.Header.Values("Sec-Fetch-Site")
+	return len(sites) == 0 || len(sites) == 1 && (sites[0] == "same-origin" || sites[0] == "none")
+}
+
+// Direct installation never changes the configured origin or trusts proxy headers.
+// The caller must also restrict the route and check the live bootstrap state.
+func (a Access) allowedDirectInstall(r *http.Request, mgr *domains.Manager) bool {
+	if a.proxy.IsValid() || !allowedFetchSite(r) {
+		return false
+	}
+	for name := range r.Header {
+		if name == "Forwarded" || strings.HasPrefix(name, "X-Forwarded-") || name == "X-Real-Ip" {
+			return false
 		}
-		return true
+	}
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	auto := a.autoTLS || mgr.TLSMode() == "auto"
+	https := r.TLS != nil
+	if !auto && (https || !strings.HasPrefix(a.origin, "http://")) {
+		return false
+	}
+	host, port, ok := parseHostHeader(r.Host)
+	if !ok {
+		return false
+	}
+	ip, err := netip.ParseAddr(host)
+	local := host == "localhost" || ip.IsLoopback()
+	if local {
+		if !auto || !peer.Addr().IsLoopback() {
+			return false
+		}
+	} else if err != nil || !ip.IsGlobalUnicast() || ip.Zone() != "" {
+		return false
+	}
+	// Reject non-canonical authorities (trailing dots, unbracketed IPv6, etc.).
+	authority := strings.TrimSuffix(net.JoinHostPort(host, port), ":")
+	if !strings.EqualFold(r.Host, authority) {
+		return false
 	}
 
-	return false
+	// In TLS-off mode the real listener is DS_LISTEN, not DS_HTTP_LISTEN.
+	listen := a.host
+	if addr, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+		listen = addr.String()
+	} else if https {
+		listen = mgr.HTTPSListen()
+	} else if auto {
+		listen = mgr.HTTPListen()
+	}
+	defaultPort := "80"
+	if https {
+		defaultPort = "443"
+	}
+	if !originPortMatches(port, listenPort(listen), defaultPort) {
+		return false
+	}
+	origins := r.Header.Values("Origin")
+	return len(origins) == 0 && r.Method == http.MethodGet ||
+		len(origins) == 1 && originMatchesHost(origins[0], host, port, https)
 }
 
 // allowedMachine validates canonical host and loopback/trusted-proxy origin for
@@ -316,14 +366,6 @@ func portAllowed(reqPort string, isHTTPS bool, domainMgr *domains.Manager) bool 
 	return false
 }
 
-func isInstallDirectHost(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	_, err := netip.ParseAddr(host)
-	return err == nil
-}
-
 func originMatchesBound(reqOrigin, canonicalOrigin, boundHost, reqPort string, isHTTPS, autoTLS, forceHTTPS bool) bool {
 	if reqOrigin == canonicalOrigin {
 		return true
@@ -354,8 +396,7 @@ func originMatchesHost(reqOrigin, reqHost, reqPort string, isHTTPS bool) bool {
 	if err != nil || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || reqOrigin != u.Scheme+"://"+u.Host {
 		return false
 	}
-	originHost := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	if originHost != reqHost {
+	if !strings.EqualFold(u.Hostname(), reqHost) {
 		return false
 	}
 	if isHTTPS {

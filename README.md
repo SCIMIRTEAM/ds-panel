@@ -36,7 +36,7 @@ bash <(wget -qO- https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scri
 
 原生安装优先下载 GitHub Release 并校验 SHA256。若 OpenSSL 支持 Ed25519，脚本还会验证官方清单签名，验签失败立即中止。没有可用的发行包时，脚本可自动准备 Go 和 Node.js 并从源码构建（可用 `--no-source-fallback` 关闭回退）。
 
-非交互参数、修复与卸载说明见[安装与配置](deploy/README.md)。安装完成后按终端提示的地址打开安装向导，输入一次性安装码（15 分钟内有效）。
+非交互参数、修复与卸载说明见[安装与配置](deploy/README.md)。默认原生部署可直接打开 `http://<公网IP>:8080/install`，输入终端显示的一次性安装码（15 分钟有效）。HTTP 不加密，建议在可信网络中操作，安装后绑定域名并开启 HTTPS。完成向导后公网 HTTP 入口关闭。
 
 ### 从源码手动构建（备选）
 

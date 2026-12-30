@@ -24,7 +24,9 @@ jobs:
       - name: bash -n scripts/install.sh
         run: bash -n scripts/install.sh
       - name: shellcheck scripts/install.sh
-        run: shellcheck scripts/install.sh tests/install-apt.sh
+        run: shellcheck scripts/install.sh tests/install-apt.sh tests/install-upgrade.sh
+      - name: Offline wizard upgrade tests
+        run: bash tests/install-upgrade.sh
       - name: APT fallback tests
         run: bash tests/install-apt.sh
 
@@ -186,6 +188,7 @@ jobs:
             printf '%s\n' 'import os, pty, select, sys, time'
             printf '%s\n' 'script, marker, choice = sys.argv[1], sys.argv[2], sys.argv[3]'
             printf '%s\n' 'cmd = ("export MARKER_FILE=\"$2\"; source \"$1\"; ASSUME_YES=false; "'
+            printf '%s\n' '       "upgrade_wizard(){ echo upgrade >> \"$MARKER_FILE\"; }; "'
             printf '%s\n' '       "do_repair(){ echo repair >> \"$MARKER_FILE\"; }; prepare_native_upgrade_support(){ echo prep >> \"$MARKER_FILE\"; }; "'
             printf '%s\n' '       "write_run_script(){ echo run >> \"$MARKER_FILE\"; }; write_systemd_unit(){ echo unit >> \"$MARKER_FILE\"; }; "'
             printf '%s\n' '       "require_root_or_sudo(){ echo root >> \"$MARKER_FILE\"; }; "'
@@ -230,6 +233,9 @@ jobs:
           python3 "$TEST_TMP/existing_pty.py" "$SCRIPT" "$TEST_TMP/existing-2.log" "2" > /dev/null
           [ "$(cat "$TEST_TMP/existing-2.log")" = "repair" ]
           echo "PASS: existing install interactive option 2 only runs repair"
+          python3 "$TEST_TMP/existing_pty.py" "$SCRIPT" "$TEST_TMP/existing-3.log" "3" > /dev/null
+          [ "$(cat "$TEST_TMP/existing-3.log")" = "upgrade" ]
+          echo "PASS: existing install interactive option 3 only runs wizard upgrade"
 
   install:
     name: Native local-db (${{ matrix.image }})

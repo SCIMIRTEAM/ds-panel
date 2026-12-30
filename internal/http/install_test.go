@@ -3,15 +3,18 @@ package httpapi
 import (
 	"crypto/rand"
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"ds-panel/internal/install"
+	"ds-panel/web"
 )
 
 const origin = "http://127.0.0.1:8080"
@@ -226,4 +229,170 @@ func TestInstallBoundaries(t *testing.T) {
 	if w := call(h, local("POST", prefix+"recover", "")); w.Code != 404 {
 		t.Fatal("public recovery")
 	}
+}
+
+const publicOrigin = "http://203.0.113.10:8080"
+
+func remoteInstallRequest(method, path, body string) *http.Request {
+	r := httptest.NewRequest(method, publicOrigin+path, strings.NewReader(body))
+	r.RemoteAddr = "198.51.100.12:55123"
+	if method == "POST" {
+		r.Header.Set("Origin", publicOrigin)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	return r
+}
+
+func TestRemoteHTTPWizardScope(t *testing.T) {
+	c := config(t)
+	h := New(c)
+	if _, err := c.Gate.Store.Init(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{"/install", "/install/", "/mark.svg", "/mode.js", prefix + "status"}
+	assets, err := fs.ReadDir(web.Dist(), "assets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, asset := range assets {
+		paths = append(paths, "/assets/"+asset.Name())
+	}
+	for _, path := range paths {
+		if w := call(h, remoteInstallRequest("GET", path, "")); w.Code != 200 || w.Body.Len() == 0 {
+			t.Errorf("GET %s: %d", path, w.Code)
+		}
+	}
+	ipv6 := remoteInstallRequest("GET", "/install", "")
+	ipv6.Host = "[2001:db8::1]:8080"
+	ipv6.Header.Set("Origin", "http://"+ipv6.Host)
+	if w := call(h, ipv6); w.Code != 200 {
+		t.Errorf("IPv6 wizard: %d", w.Code)
+	}
+	for _, path := range []string{"/", "/login", "/admin", authPrefix + "session", "/api/v1/me", prefix + "recover",
+		prefix + "claim", prefix + "status/", "/assets/", "/assets/index-missing.js", "/assets/foo/bar.js"} {
+		if w := call(h, remoteInstallRequest("GET", path, "")); w.Code != 403 {
+			t.Errorf("GET %s: %d", path, w.Code)
+		}
+	}
+	for _, path := range []string{"/install?code=ignored", "/install//", "/%69nstall", "/assets/../install",
+		"/assets/%2e%2e/install", "/assets/a%2fb.js", prefix + "status?x", prefix + "status/."} {
+		if w := call(h, remoteInstallRequest("GET", path, "")); w.Code != 400 {
+			t.Errorf("GET %s: %d", path, w.Code)
+		}
+	}
+	for _, path := range []string{"/install", "/mode.js", prefix + "status", prefix + "recover", authPrefix + "login"} {
+		if w := call(h, remoteInstallRequest("POST", path, "")); w.Code != 403 || !strings.Contains(w.Body.String(), "untrusted_origin") {
+			t.Errorf("allowed POST %s", path)
+		}
+	}
+	for _, change := range []func(*http.Request){
+		func(r *http.Request) { r.Host = "example.invalid:8080" },
+		func(r *http.Request) { r.Host = "127.0.0.1:8080" },
+		func(r *http.Request) { r.Host = "203.0.113.10:80" },
+		func(r *http.Request) { r.Host = "203.0.113.10" },
+		func(r *http.Request) { r.Host = "203.0.113.10.:8080" },
+		func(r *http.Request) { r.Header.Set("Forwarded", "proto=https") },
+		func(r *http.Request) { r.Header.Set("X-Forwarded-Host", r.Host) },
+		func(r *http.Request) { r.Header.Set("X-Forwarded-Proto", "http") },
+		func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") },
+		func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "same-site") },
+		func(r *http.Request) { r.Header.Set("Origin", "https://example.invalid") },
+	} {
+		r := remoteInstallRequest("GET", prefix+"status", "")
+		change(r)
+		if call(h, r).Code != 403 {
+			t.Error("untrusted status request accepted")
+		}
+	}
+	proxied := c
+	proxied.Access, err = ParseAccess("https://panel.example.invalid", "127.0.0.1")
+	if err != nil || call(New(proxied), remoteInstallRequest("GET", "/install", "")).Code != 403 {
+		t.Fatal("bypassed trusted proxy")
+	}
+	// Partial installation evidence must close the exception even on a warm server.
+	if err := os.WriteFile(filepath.Join(c.Gate.Store.Data, "state", "install.pending"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range paths {
+		if w := call(h, remoteInstallRequest("GET", path, "")); w.Code != 403 {
+			t.Errorf("GET %s still accessible: %d", path, w.Code)
+		}
+	}
+}
+
+func TestRemoteHTTPWizardClaim(t *testing.T) {
+	t.Run("wrong codes trigger backoff", func(t *testing.T) {
+		h, claim, _ := remoteClaim(t)
+		for _, want := range []int{401, 401, 401, 429} {
+			if w := call(h, claim(rand.Text())); w.Code != want {
+				t.Fatalf("wrong code: got %d, want %d", w.Code, want)
+			}
+		}
+	})
+	h, claim, code := remoteClaim(t)
+	for _, change := range []func(*http.Request){
+		func(r *http.Request) { r.Header.Del("Origin") },
+		func(r *http.Request) { r.Header.Set("Origin", origin) },
+		func(r *http.Request) { r.Header.Set("Origin", "null") },
+		func(r *http.Request) { r.Header.Set("Origin", "http://203.0.113.10:8081") },
+		func(r *http.Request) { r.Header.Add("Origin", publicOrigin) },
+		func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") },
+		func(r *http.Request) { r.Header.Del("Cookie") },
+		func(r *http.Request) { r.Header.Del("X-CSRF-Token") },
+	} {
+		r := claim(code)
+		change(r)
+		if w := call(h, r); w.Code != 403 {
+			t.Fatalf("untrusted claim: %d", w.Code)
+		}
+	}
+	w := call(h, claim(code))
+	var state map[string]string
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &state) != nil || state["csrf"] == "" {
+		t.Fatal("claim failed")
+	}
+	cookie := w.Result().Cookies()[0]
+	if cookie.Secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode || cookie.Path != prefix {
+		t.Fatal("invalid remote installation cookie")
+	}
+	if call(h, claim(code)).Code != 401 {
+		t.Fatal("accepted replay")
+	}
+	for _, endpoint := range []string{"checks", "database", "site", "submit"} {
+		r := remoteInstallRequest("POST", prefix+endpoint, "")
+		r.AddCookie(cookie)
+		if w := call(h, r); w.Code != 403 || !strings.Contains(w.Body.String(), "session_required") {
+			t.Errorf("%s: missing CSRF not rejected by session gate", endpoint)
+		}
+		r.Header.Set("X-CSRF-Token", state["csrf"])
+		want := 400 // missing JSON payload
+		if endpoint == "checks" {
+			want = 200
+		}
+		if w := call(h, r); w.Code != want {
+			t.Errorf("%s: got %d, want %d", endpoint, w.Code, want)
+		}
+	}
+}
+
+func remoteClaim(t *testing.T) (http.Handler, func(string) *http.Request, string) {
+	t.Helper()
+	c := config(t)
+	code, err := c.Gate.Store.Init(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(c)
+	ready := call(h, remoteInstallRequest("GET", prefix+"status", ""))
+	var state map[string]string
+	if json.Unmarshal(ready.Body.Bytes(), &state) != nil || state["claimCsrf"] == "" {
+		t.Fatal("missing claim CSRF")
+	}
+	claim := func(value string) *http.Request {
+		r := remoteInstallRequest("POST", prefix+"claim", url.Values{"code": {value}}.Encode())
+		r.AddCookie(ready.Result().Cookies()[0])
+		r.Header.Set("X-CSRF-Token", state["claimCsrf"])
+		return r
+	}
+	return h, claim, code
 }

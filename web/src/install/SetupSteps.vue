@@ -9,7 +9,9 @@ import Segments from '../ui/Segments.vue'
 import { InstallError, post, type Review } from './api'
 
 const props = defineProps<{ external: boolean; origin: string; csrf: string }>()
+const emit = defineEmits<{ complete: [] }>()
 const step = defineModel<number>('step', { required: true })
+const canonical = new URL(props.origin).origin === location.origin
 const kind = ref('bundled')
 const database = reactive({
   host: '', port: '5432', name: '', schema: 'ds_panel', tls: 'verify-full',
@@ -64,7 +66,7 @@ const errors: Record<string, string> = {
   bad_password: '两次密码须一致，符合复杂度要求且不含邮箱。',
   bad_email: '请输入完整的管理员邮箱。',
   session_required: '安装会话已过期，请在本机重新签发安装码并刷新。',
-  conflict: '安装进行中或确认信息已失效，请查看首页。',
+  conflict: '安装进行中或确认信息已失效，请核对安装状态。',
   'DS-I301': '维护模式 DS-I301，请核对根密钥、数据库和安装标记。',
   'DS-I302': '安装中断 DS-I302，请在本机执行 ds-panel recover 核对安装批次。',
   'DS-I305': '目标库已有数据（DS-I305），请核对备份、换用空库并重新签发安装码。',
@@ -101,15 +103,16 @@ async function advance() {
       if (!payload.domain) delete payload.domain
       review.value = await post<Review>('site', props.csrf, payload)
     } else {
-      await post('submit', props.csrf, { requestId: review.value?.requestId })
-      location.replace('/login')
+      const result = await post<{ redirect: string }>('submit', props.csrf, { requestId: review.value?.requestId })
+      if (result.redirect === '/login') location.replace('/login')
+      else emit('complete')
       return
     }
     step.value++
     await focusStep()
   } catch (err) {
     errorField.value = err instanceof InstallError ? fields[err.message] || '' : ''
-    error.value = (err instanceof InstallError && errors[err.message]) || '结果未知，请在首页查看安装状态。'
+    error.value = (err instanceof InstallError && errors[err.message]) || '结果未知，请核对安装状态。'
   } finally {
     database.migrationPassword = database.runtimePassword = site.password = site.confirm = ''
     busy.value = false
@@ -202,7 +205,7 @@ async function advance() {
         </dl>
       </Card>
     </template>
-    <p v-if="error && !errorField" role="alert">{{ error }} <a v-if="step === 5" href="/">查看首页</a></p>
+    <p v-if="error && !errorField" role="alert">{{ error }} <a v-if="step === 5 && canonical" href="/">查看首页</a></p>
     <div class="form-actions">
       <PillButton variant="secondary" :disabled="busy" @click="back">上一步</PillButton>
       <PillButton type="submit" :icon="step === 5 ? 'check' : 'arrow'" :loading="busy"

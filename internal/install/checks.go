@@ -34,7 +34,7 @@ type Inspector struct {
 func (i Inspector) Run(ctx context.Context) []Check {
 	architecture := Check{"runtime", "发行架构", Pass, runtime.GOOS + " / " + runtime.GOARCH + " · " + runtime.Version(), ""}
 	address := Check{"origin", "站点外部地址", Pass, i.Origin, ""}
-	proxy := Check{"proxy", "可信反向代理", Pass, "当前仅接受回环访问。", ""}
+	proxy := Check{"proxy", "可信反向代理", Pass, "未配置可信反向代理。", ""}
 	if i.BehindProxy {
 		proxy.Reason = "请求来自已授权的 HTTPS 反向代理。"
 	}

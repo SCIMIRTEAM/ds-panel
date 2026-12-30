@@ -186,8 +186,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
   })
 }
 
-for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger']) {
-  test(source === 'security' ? 'security · registration, challenge, administration and revocation'
+for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger', 'remote']) {
+  test(source === 'remote' ? 'remote HTTP wizard closes access after PostgreSQL install'
+    : source === 'security' ? 'security · registration, challenge, administration and revocation'
     : source + ' · PostgreSQL install, concurrent confirmation, sign in and logout', async ({ page, browser }, testInfo) => {
     test.skip(!process.env.DS_TEST_PG_DSN, 'Requires a disposable loopback PostgreSQL cluster')
     test.setTimeout(90_000)
@@ -230,7 +231,26 @@ for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger']) 
         diag.phase('install-wizard')
         await page.emulateMedia({ colorScheme: external ? 'light' : 'dark' })
         const code = app.issue('init')
-        await page.goto(app.origin)
+        const publicOrigin = app.origin.replace('127.0.0.1', '203.0.113.10')
+        if (source === 'remote') {
+          // Exercise browser origin and cookie rules while keeping all traffic on loopback.
+          await page.route('**/*', async route => {
+            const request = route.request()
+            const url = new URL(request.url())
+            if (url.origin !== publicOrigin) return route.abort()
+            const response = await route.fetch({
+              url: app.origin + url.pathname + url.search,
+              headers: { ...await request.allHeaders(), host: url.host },
+              maxRedirects: 0,
+            })
+            await route.fulfill({ response })
+          })
+          await page.goto(publicOrigin + '/install')
+          await expect(page.getByText(/建议安装后绑定域名并开启 HTTPS/)).toBeVisible()
+        } else {
+          await page.goto(app.origin)
+          await expect(page.getByText(/建议安装后绑定域名并开启 HTTPS/)).toHaveCount(0)
+        }
         await field('一次性安装码').fill(code)
         await button('验证并检测环境').click()
         await button('配置数据库').click()
@@ -266,6 +286,17 @@ for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger']) 
         await expect(page.locator('main')).not.toContainText(email)
         await expect(page.locator('main input')).toHaveCount(0)
         await checkView()
+
+        if (source === 'remote') {
+          await button('确认并安装').click()
+          await expect(page.getByRole('heading', { name: '安装完成' })).toBeVisible({ timeout: 20_000 })
+          await expect(page).toHaveURL(publicOrigin + '/install')
+          for (const path of ['/install', '/api/v1/install/status', '/mode.js', '/login', '/']) {
+            expect(await page.evaluate(async path => (await fetch(path)).status, path)).toBe(403)
+          }
+          expect((await page.request.get(app.origin + '/login')).status()).toBe(200)
+          return
+        }
 
         // Share only the already claimed cookie, as if two browsers resumed one
         // installation. Release both confirmations at the same network boundary.

@@ -93,6 +93,18 @@ func New(c Config) http.Handler {
 	})
 	mux.HandleFunc("GET /install", serveIndex)
 	mux.HandleFunc("GET /install/{$}", serveIndex)
+	// Resolve the Vite entry bundle and brand mark once. Other embedded
+	// files must not become public just because they live under /assets/.
+	wizardAssets := map[string]bool{"/mode.js": true, "/mark.svg": true}
+	for _, pattern := range []string{"assets/index-*.js", "assets/index-*.css", "assets/logo-*.svg"} {
+		names, err := fs.Glob(files, pattern)
+		if err != nil {
+			panic(err)
+		}
+		for _, name := range names {
+			wizardAssets["/"+name] = true
+		}
+	}
 	static := http.FileServerFS(files)
 	for _, pattern := range []string{"GET /assets/{file}", "GET /mark.svg", "GET /mode.js"} {
 		mux.Handle(pattern, static)
@@ -176,7 +188,14 @@ func New(c Config) http.Handler {
 					reject(w, 403, "untrusted_origin")
 					return
 				}
-			} else if !c.Access.allowedWithDomains(r, domainMgr, c.Gate.Store.Installed()) {
+			} else if !c.Access.allowedWithDomains(r, domainMgr) {
+				// Never pass a request admitted only for setup to accounts. The
+				// installation may finish concurrently with this request.
+				if wizardRequest(r, wizardAssets) && c.Access.allowedDirectInstall(r, domainMgr) &&
+					c.Gate.Store.Phase(time.Now()) != install.Closed {
+					mux.ServeHTTP(w, r)
+					return
+				}
 				reject(w, 403, "untrusted_origin")
 				return
 			}
@@ -211,6 +230,23 @@ func New(c Config) http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	}))
+}
+
+func wizardRequest(r *http.Request, assets map[string]bool) bool {
+	if r.URL.RawQuery != "" || r.URL.ForceQuery {
+		return false
+	}
+	switch r.Method {
+	case http.MethodGet:
+		return r.URL.Path == "/install" || r.URL.Path == "/install/" ||
+			r.URL.Path == prefix+"status" || assets[r.URL.Path]
+	case http.MethodPost:
+		switch r.URL.Path {
+		case prefix + "claim", prefix + "checks", prefix + "database", prefix + "site", prefix + "submit":
+			return true
+		}
+	}
+	return false
 }
 
 func httpsRedirectURL(host, httpsListen, requestURI string) string {
