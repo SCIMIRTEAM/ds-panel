@@ -33,11 +33,7 @@ bash <(wget -qO- https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scri
 
 脚本提供中文交互引导，可选择原生（systemd/OpenRC）或 Docker Compose、本机自动安装或外部 PostgreSQL，并自动安装依赖。支持 Ubuntu 20.04+、Debian 11+、RHEL / CentOS Stream / Rocky / Alma / Fedora、openSUSE Leap、Arch、Alpine（amd64 / arm64）。
 
-目前仓库尚无正式 Release，原生安装二进制时需加 `--from-source` 用 Go 1.27+ 从源码构建（参数写在 `<(...)` 之后）：
-
-```sh
-bash <(curl -fsSL https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scripts/install.sh) --from-source
-```
+原生安装默认优先下载 GitHub Release 预编译二进制，找不到可用 Release 或下载/校验失败时会自动回退到源码构建并自动下载校验所需的 Go、Node.js 工具链，无需手动安装依赖（可加 `--no-source-fallback` 关闭回退，参数写在 `<(...)` 之后）。
 
 非交互参数、修复与卸载说明见[安装与配置](deploy/README.md)。安装完成后按终端提示的地址打开安装向导，输入一次性安装码（15 分钟内有效）。
 

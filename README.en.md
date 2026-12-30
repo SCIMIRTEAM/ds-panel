@@ -33,11 +33,7 @@ bash <(wget -qO- https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scri
 
 The Chinese-language interactive wizard lets you choose native (systemd/OpenRC) or Docker Compose, and a local or external PostgreSQL database, installing required dependencies automatically. Supported systems: Ubuntu 20.04+, Debian 11+, RHEL / CentOS Stream / Rocky / Alma / Fedora, openSUSE Leap, Arch, and Alpine (amd64 / arm64).
 
-There is no formal GitHub Release yet. For a native binary install, add `--from-source` (arguments go after `<(...)`) to build from source with Go 1.27+:
-
-```sh
-bash <(curl -fsSL https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scripts/install.sh) --from-source
-```
+A native install prefers the SHA256-verified GitHub Release binary and automatically falls back to building from source—fetching and verifying the required Go and Node.js toolchains itself—when no usable Release is available or its download/checksum fails (pass `--no-source-fallback` after `<(...)` to disable fallback).
 
 See [Installation and configuration](deploy/README.md) (in Chinese) for non-interactive options, repair, and uninstall. After installation, open the URL printed in the terminal and enter the one-time installation code (valid for 15 minutes).
 

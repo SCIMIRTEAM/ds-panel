@@ -26,6 +26,149 @@ jobs:
       - name: shellcheck scripts/install.sh
         run: shellcheck scripts/install.sh
 
+      - name: Fallback branch tests and interactive default prompt
+        shell: bash
+        run: |
+          set -euo pipefail
+          SCRIPT="$PWD/scripts/install.sh"
+          export DS_INSTALL_LIB_ONLY=true
+          TEST_TMP="$(mktemp -d)"
+          trap 'rm -rf "$TEST_TMP"' EXIT
+
+          run_case() {
+            local name="$1"
+            shift
+            if ( "$@" ); then
+              echo "PASS: $name"
+            else
+              echo "FAIL: $name" >&2
+              exit 1
+            fi
+          }
+
+          case_default_fallback() {
+            source "$SCRIPT"; parse_args --yes --method native; ASSUME_YES=true
+            local calls=""
+            acquire_binary_from_release() { calls="${calls}R"; return 1; }
+            acquire_binary_from_source() { calls="${calls}S"; mkdir -p "$1"; touch "$1/ds-panel"; }
+            acquire_native_binary "$TMP_DIR_TEST/out" >/dev/null 2>&1
+            [ -f "$TMP_DIR_TEST/out/ds-panel" ] && [ "$calls" = "RS" ]
+          }
+          case_no_fallback_flag() {
+            source "$SCRIPT"; parse_args --yes --method native --no-source-fallback
+            [ "$NO_SOURCE_FALLBACK" = "true" ] || return 1
+            local marker="$TMP_DIR_TEST/src-flag"
+            acquire_binary_from_release() { return 1; }
+            acquire_binary_from_source() { touch "$marker"; }
+            ! ( acquire_native_binary "$TMP_DIR_TEST/out-flag" >/dev/null 2>&1 ) && [ ! -e "$marker" ]
+          }
+          case_no_fallback_env() {
+            export DS_INSTALL_NO_SOURCE_FALLBACK=true
+            source "$SCRIPT"; parse_args --yes --method native
+            [ "$NO_SOURCE_FALLBACK" = "true" ] || return 1
+            local marker="$TMP_DIR_TEST/src-env"
+            acquire_binary_from_release() { return 1; }
+            acquire_binary_from_source() { touch "$marker"; }
+            ! ( acquire_native_binary "$TMP_DIR_TEST/out-env" >/dev/null 2>&1 ) && [ ! -e "$marker" ]
+          }
+          case_explicit_version_no_fallback() {
+            source "$SCRIPT"; parse_args --yes --method native --version v9.9.9
+            [ "$VERSION_EXPLICIT" = "true" ] || return 1
+            local marker="$TMP_DIR_TEST/src-ver" tag_file="$TMP_DIR_TEST/tag"
+            acquire_binary_from_release() { printf '%s' "$VERSION" >"$tag_file"; return 1; }
+            acquire_binary_from_source() { touch "$marker"; }
+            local err
+            err="$( ( acquire_native_binary "$TMP_DIR_TEST/out-ver" ) 2>&1 )" && return 1
+            [ ! -e "$marker" ] && [ "$(cat "$tag_file")" = "v9.9.9" ] && printf '%s' "$err" | grep -q "v9.9.9"
+          }
+          case_explicit_env_version_no_fallback() {
+            export DS_INSTALL_VERSION=v8.8.8
+            source "$SCRIPT"; parse_args --yes --method native
+            [ "$VERSION_EXPLICIT" = "true" ] || return 1
+            local marker="$TMP_DIR_TEST/src-envver"
+            acquire_binary_from_release() { return 1; }
+            acquire_binary_from_source() { touch "$marker"; }
+            ! ( acquire_native_binary "$TMP_DIR_TEST/out-envver" >/dev/null 2>&1 ) && [ ! -e "$marker" ]
+          }
+          case_release_preferred() {
+            source "$SCRIPT"; parse_args --yes --method native
+            local calls=""
+            acquire_binary_from_release() { calls="${calls}R"; mkdir -p "$1"; touch "$1/ds-panel"; return 0; }
+            acquire_binary_from_source() { calls="${calls}S"; }
+            acquire_native_binary "$TMP_DIR_TEST/out-rel" >/dev/null 2>&1
+            [ "$calls" = "R" ] && [ -f "$TMP_DIR_TEST/out-rel/ds-panel" ]
+          }
+          case_from_source_skips_release() {
+            source "$SCRIPT"; parse_args --yes --method native --from-source
+            local calls=""
+            acquire_binary_from_release() { calls="${calls}R"; return 0; }
+            acquire_binary_from_source() { calls="${calls}S"; mkdir -p "$1"; touch "$1/ds-panel"; }
+            acquire_native_binary "$TMP_DIR_TEST/out-fs" >/dev/null 2>&1
+            [ "$calls" = "S" ]
+          }
+          case_toolchain_cleanup_options() {
+            local tc="$TMP_DIR_TEST/toolchain"; mkdir -p "$tc"; touch "$tc/marker"
+            source "$SCRIPT"; parse_args --yes --cleanup-toolchain
+            TOOLCHAIN_DIR="$tc"; run_root() { "$@"; }
+            maybe_cleanup_toolchain >/dev/null 2>&1 && [ ! -e "$tc" ] || return 1
+            mkdir -p "$tc"; touch "$tc/marker"
+            parse_args --keep-toolchain
+            maybe_cleanup_toolchain >/dev/null 2>&1 && [ -e "$tc/marker" ]
+          }
+
+          export TMP_DIR_TEST="$TEST_TMP"
+          run_case "default non-interactive auto fallback" case_default_fallback
+          run_case "--no-source-fallback disables fallback" case_no_fallback_flag
+          run_case "DS_INSTALL_NO_SOURCE_FALLBACK disables fallback" case_no_fallback_env
+          run_case "explicit --version never falls back" case_explicit_version_no_fallback
+          run_case "DS_INSTALL_VERSION env never falls back" case_explicit_env_version_no_fallback
+          run_case "Release preferred when available" case_release_preferred
+          run_case "--from-source skips Release" case_from_source_skips_release
+          run_case "toolchain cleanup / keep options" case_toolchain_cleanup_options
+
+          {
+            printf '%s\n' 'import os, pty, select, sys, time'
+            printf '%s\n' 'script, out_file = sys.argv[1], sys.argv[2]'
+            printf '%s\n' 'cmd = "source \"$1\"; check_release_available(){ return 1; }; detect_firewall(){ echo none; }; run_interactive_wizard; printf \"%s\" \"$FROM_SOURCE\" > \"$2\""'
+            printf '%s\n' 'pid, fd = pty.fork()'
+            printf '%s\n' 'if pid == 0:'
+            printf '%s\n' '    os.execvp("bash", ["bash", "-c", cmd, "bash", script, out_file])'
+            printf '%s\n' 'buf = b""'
+            printf '%s\n' 'deadline = time.time() + 30'
+            printf '%s\n' 'status = None'
+            printf '%s\n' 'while time.time() < deadline:'
+            printf '%s\n' '    done, st = os.waitpid(pid, os.WNOHANG)'
+            printf '%s\n' '    if done:'
+            printf '%s\n' '        status = st'
+            printf '%s\n' '        break'
+            printf '%s\n' '    r, _, _ = select.select([fd], [], [], 0.2)'
+            printf '%s\n' '    if r:'
+            printf '%s\n' '        try:'
+            printf '%s\n' '            data = os.read(fd, 4096)'
+            printf '%s\n' '        except OSError:'
+            printf '%s\n' '            data = b""'
+            printf '%s\n' '        if data:'
+            printf '%s\n' '            buf += data'
+            printf '%s\n' '            if buf.rstrip().endswith(b":"):'
+            printf '%s\n' '                os.write(fd, b"\n")'
+            printf '%s\n' '                buf = b""'
+            printf '%s\n' 'if status is None:'
+            printf '%s\n' '    try:'
+            printf '%s\n' '        done, st = os.waitpid(pid, os.WNOHANG)'
+            printf '%s\n' '        if done:'
+            printf '%s\n' '            status = st'
+            printf '%s\n' '    except ChildProcessError:'
+            printf '%s\n' '        status = 0'
+            printf '%s\n' 'if status is None:'
+            printf '%s\n' '    os.kill(pid, 9)'
+            printf '%s\n' '    os.waitpid(pid, 0)'
+            printf '%s\n' '    raise SystemExit("wizard timed out")'
+            printf '%s\n' 'assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, ("exit", status)'
+            printf '%s\n' 'assert open(out_file).read() == "true", "Enter did not default to source fallback"'
+            printf '%s\n' 'print("PASS: interactive prompt Enter defaults to source fallback")'
+          } > "$TEST_TMP/pty_test.py"
+          python3 "$TEST_TMP/pty_test.py" "$SCRIPT" "$TEST_TMP/wizard-source"
+
   install:
     name: Native local-db (${{ matrix.image }})
     needs: lint
@@ -201,6 +344,187 @@ jobs:
           test ! -e /etc/ds-panel
           test ! -e /var/lib/ds-panel
           command -v psql >/dev/null 2>&1 || test -x /usr/pgsql-18/bin/psql || test -x /usr/pgsql-17/bin/psql || test -x /usr/pgsql-16/bin/psql || test -x /usr/pgsql-15/bin/psql
+
+  # 模拟仓库无可用 Release（覆盖 Releases 基础地址为本地不可达端口，未来发布正式 Release 后依然稳定走回退路径）
+  fallback-install:
+    name: Default fallback to source (${{ matrix.image }})
+    needs: lint
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:24.04
+            install_git: true
+            cleanup_mode: keep
+            rebuild_frontend: true
+          - image: alpine:3.20
+            install_git: false
+            cleanup_mode: keep
+            rebuild_frontend: true
+          - image: rockylinux:9
+            install_git: true
+            cleanup_mode: clean
+            rebuild_frontend: false
+    container:
+      image: ${{ matrix.image }}
+      env:
+        PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    steps:
+      - name: Install minimal bootstrap tools (no Go / Node preinstalled)
+        shell: sh
+        env:
+          INSTALL_GIT: ${{ matrix.install_git }}
+        run: |
+          set -eu
+          if command -v apt-get >/dev/null 2>&1; then
+            export DEBIAN_FRONTEND=noninteractive TZ=UTC
+            apt-get update -qq
+            pkgs="bash ca-certificates curl tar gzip"
+            [ "$INSTALL_GIT" = "true" ] && pkgs="$pkgs git"
+            # shellcheck disable=SC2086
+            apt-get install -y -qq --no-install-recommends $pkgs
+          elif command -v dnf >/dev/null 2>&1; then
+            pkgs="bash ca-certificates tar gzip"
+            [ "$INSTALL_GIT" = "true" ] && pkgs="$pkgs git"
+            # shellcheck disable=SC2086
+            dnf install -y -q $pkgs
+            command -v curl >/dev/null 2>&1 || dnf install -y -q curl
+          elif command -v apk >/dev/null 2>&1; then
+            pkgs="bash ca-certificates curl tar gzip gcompat libc6-compat"
+            [ "$INSTALL_GIT" = "true" ] && pkgs="$pkgs git"
+            # shellcheck disable=SC2086
+            apk add --no-cache $pkgs
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Negative checks (--no-source-fallback and --version do not fall back)
+        shell: bash
+        env:
+          DS_INSTALL_RELEASES_BASE_URL: http://127.0.0.1:9/releases-disabled
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          common=(--yes --method native --db external --db-host 127.0.0.1 --port 18080 --no-systemd)
+
+          if out="$(bash scripts/install.sh "${common[@]}" --no-source-fallback 2>&1)"; then
+            echo "Expected --no-source-fallback to fail when Release is unavailable" >&2
+            exit 1
+          fi
+          printf '%s\n' "$out" | grep -q "no-source-fallback"
+          if printf '%s\n' "$out" | grep -q "从源码构建 DS-Panel"; then
+            echo "--no-source-fallback unexpectedly ran source build" >&2
+            exit 1
+          fi
+
+          if out="$(bash scripts/install.sh "${common[@]}" --version v0.0.0-nonexistent 2>&1)"; then
+            echo "Expected explicit --version failure instead of fallback" >&2
+            exit 1
+          fi
+          printf '%s\n' "$out" | grep -q "v0.0.0-nonexistent"
+          if printf '%s\n' "$out" | grep -q "从源码构建 DS-Panel"; then
+            echo "--version unexpectedly fell back to source build" >&2
+            exit 1
+          fi
+
+          test ! -x /opt/ds-panel/ds-panel
+          test ! -e /etc/ds-panel/ds-panel.env
+
+      - name: Default install (no Release) auto-falls back, downloads toolchains and builds
+        shell: bash
+        env:
+          DS_INSTALL_RELEASES_BASE_URL: http://127.0.0.1:9/releases-disabled
+        run: |
+          set -euo pipefail
+          args=(--yes --method native --db local --port 18080 --no-systemd)
+          if [ "${{ matrix.rebuild_frontend }}" = "true" ]; then
+            args+=(--rebuild-frontend)
+          fi
+          if [ "${{ matrix.cleanup_mode }}" = "clean" ]; then
+            args+=(--cleanup-toolchain)
+          else
+            args+=(--keep-toolchain)
+          fi
+
+          # 模拟 bash <(curl ...) 在线执行方式，并在仓库目录外触发自动获取源码
+          cd /tmp
+          bash <(cat "$GITHUB_WORKSPACE/scripts/install.sh") "${args[@]}" 2>&1 | tee /tmp/fallback-install.log
+
+          grep -q "自动回退到源码构建" /tmp/fallback-install.log
+          grep -q "从源码构建 DS-Panel" /tmp/fallback-install.log
+          grep -q "独立 Go 工具链已安装到" /tmp/fallback-install.log
+          test -x /opt/ds-panel/ds-panel
+          test -x /opt/ds-panel/run.sh
+          test -f /etc/ds-panel/ds-panel.env
+
+          if [ "${{ matrix.cleanup_mode }}" = "clean" ]; then
+            test ! -e /opt/ds-panel/toolchain
+          else
+            test -x /opt/ds-panel/toolchain/go/bin/go
+          fi
+          if [ "${{ matrix.rebuild_frontend }}" = "true" ]; then
+            grep -q "构建前端静态资源" /tmp/fallback-install.log
+            grep -q "前端静态资源构建完成" /tmp/fallback-install.log
+          fi
+          if [ "${{ matrix.image }}" = "ubuntu:24.04" ]; then
+            # 验证独立下载的 Node.js 工具链（不依赖系统 Node）
+            test -x /opt/ds-panel/toolchain/node/bin/node
+          fi
+
+      - name: Start via run.sh, verify health, idempotency and uninstall cleanup
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_PID=""
+          cleanup_app() {
+            if [ -n "$APP_PID" ] && kill -0 "$APP_PID" 2>/dev/null; then
+              kill "$APP_PID" 2>/dev/null || true
+            fi
+          }
+          trap cleanup_app EXIT
+
+          nohup /opt/ds-panel/run.sh </dev/null >/tmp/ds-panel.log 2>&1 &
+          APP_PID=$!
+
+          healthy="false"
+          for _ in $(seq 1 30); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/healthz || true)"
+            if [ "$code" = "200" ]; then
+              healthy="true"
+              break
+            fi
+            sleep 1
+          done
+          if [ "$healthy" != "true" ]; then
+            echo "Service failed to become healthy" >&2
+            cat /tmp/ds-panel.log >&2 || true
+            exit 1
+          fi
+
+          rerun_out="$(bash scripts/install.sh \
+            --yes --method native --db local --port 18080 --no-systemd 2>&1)"
+          printf '%s\n' "$rerun_out"
+          printf '%s\n' "$rerun_out" | grep -q "已安装"
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/healthz)" = "200" ]
+
+          cleanup_app
+          APP_PID=""
+          sleep 1
+
+          if [ "${{ matrix.cleanup_mode }}" = "keep" ] && [ "${{ matrix.image }}" = "ubuntu:24.04" ]; then
+            # 保留数据的卸载也应清理保留的工具链
+            bash scripts/install.sh uninstall --yes
+            test ! -e /opt/ds-panel
+            test ! -e /opt/ds-panel/toolchain
+            test -d /etc/ds-panel
+          else
+            bash scripts/install.sh uninstall --yes --purge
+            test ! -e /opt/ds-panel
+            test ! -e /etc/ds-panel
+            test ! -e /var/lib/ds-panel
+            test ! -e /opt/ds-panel/toolchain
+          fi
 
   external-db:
     name: Native external-db (ubuntu:24.04)

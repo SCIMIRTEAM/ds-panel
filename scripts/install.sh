@@ -5,7 +5,7 @@
 #   - 交互引导安装与非交互参数/环境变量安装（DS_INSTALL_*）
 #   - 原生安装（systemd / OpenRC / --no-systemd）与 Docker Compose 安装
 #   - 本机自动安装 PostgreSQL 15+（含 PGDG 源与无 systemd 容器启动回退）或外部 PostgreSQL
-#   - Release 二进制下载 + SHA256 校验，或 --from-source 本地 Go 构建
+#   - Release 二进制下载 + SHA256 校验；无可用 Release 时可自动回退源码构建（自动准备 Go/Node 工具链）
 #   - 幂等检测、修复（repair）与卸载（uninstall / --keep-data / --purge）
 #
 # 兼容 bash 3.2+ / 4+（不使用关联数组等 bash 4 专有特性）。
@@ -77,6 +77,10 @@ SKIP_BUILD="${DS_INSTALL_SKIP_BUILD:-false}"
 
 VERSION="${DS_INSTALL_VERSION:-latest}"
 FROM_SOURCE="${DS_INSTALL_FROM_SOURCE:-false}"
+NO_SOURCE_FALLBACK="${DS_INSTALL_NO_SOURCE_FALLBACK:-false}"
+CLEANUP_TOOLCHAIN="${DS_INSTALL_CLEANUP_TOOLCHAIN:-auto}"
+TOOLCHAIN_DIR="${DS_INSTALL_TOOLCHAIN_DIR:-/opt/ds-panel/toolchain}"
+FORCE_FRONTEND_BUILD="${DS_INSTALL_REBUILD_FRONTEND:-false}"
 SOURCE_DIR="${DS_INSTALL_SOURCE_DIR:-}"
 NO_SYSTEMD="${DS_INSTALL_NO_SYSTEMD:-false}"
 START_SERVICE="${DS_INSTALL_START:-auto}"
@@ -91,6 +95,12 @@ LISTEN_EXPLICIT="false"
 DOMAIN_EXPLICIT="false"
 TLS_EXPLICIT="false"
 FIREWALL_EXPLICIT="false"
+VERSION_EXPLICIT="false"
+SOURCE_FALLBACK_CONFIRMED="false"
+FETCHED_SRC_DIR=""
+GO_BIN=""
+NODE_BIN_DIR=""
+RELEASE_CHECK_TAG=""
 
 # 检测到的系统与运行状态
 OS_ID=""
@@ -160,12 +170,23 @@ ensure_tmp_dir() {
   if [ -z "$TMP_DIR" ]; then
     TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ds-panel-install.XXXXXX")"
     chmod 0700 "$TMP_DIR"
+  elif [ ! -d "$TMP_DIR" ]; then
+    mkdir -p "$TMP_DIR"
   fi
 }
 
 cleanup() {
-  if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then
-    rm -rf "$TMP_DIR"
+  if [ -n "${TMP_DIR:-}" ] && [ -d "${TMP_DIR:-}" ]; then
+    # Go 模块缓存含只读目录/文件，先恢复属主写权限再删除，确保退出清理可靠
+    chmod -R u+rwX "$TMP_DIR" 2>/dev/null || true
+    rm -rf "$TMP_DIR" 2>/dev/null || true
+  fi
+  if [ -n "${TOOLCHAIN_DIR:-}" ] && [ -d "$TOOLCHAIN_DIR" ]; then
+    if [ "$(id -u)" -eq 0 ]; then
+      rm -rf "$TOOLCHAIN_DIR"/.tmp-* 2>/dev/null || true
+    elif command -v sudo >/dev/null 2>&1; then
+      sudo -n rm -rf "$TOOLCHAIN_DIR"/.tmp-* 2>/dev/null || true
+    fi
   fi
 }
 trap cleanup EXIT
@@ -513,9 +534,14 @@ usage() {
   --http-listen ADDR       自动 HTTPS 的 HTTP 监听地址（默认 :80）
   --https-listen ADDR      自动 HTTPS 的 HTTPS 监听地址（默认 :443）
   --trusted-proxy CIDR     反向代理可信 IP/CIDR（--tls off 且配置域名时默认 127.0.0.1）
-  --version VER            安装版本/标签（默认 latest）
+  --version VER            安装版本/标签（默认 latest；指定后不回退其他版本或源码）
   --from-source            使用 Go 从源码构建（跳过 GitHub Release 下载）
-  --source-dir DIR         指定本地源码目录（配合 --from-source 或 Docker 模式）
+  --no-source-fallback     Release 不存在或下载/校验失败时不回退源码构建（默认自动回退）
+  --source-fallback        允许 Release 不可用时自动回退源码构建（默认开启）
+  --source-dir DIR         指定本地源码目录（配合 --from-source 或源码回退）
+  --rebuild-frontend       强制重新构建前端（默认仅在缺少 web/dist 时自动构建）
+  --cleanup-toolchain      源码构建完成后清理工具链目录（交互模式默认询问，非交互默认保留）
+  --keep-toolchain         源码构建完成后保留工具链目录（默认：/opt/ds-panel/toolchain）
   --no-systemd             不创建 systemd/OpenRC 服务，仅生成配置与 /opt/ds-panel/run.sh
   --start / --no-start     安装后启动 / 不启动服务
   --open-firewall          自动放行检测到的 firewalld / ufw 端口
@@ -536,7 +562,9 @@ Docker 模式兼容选项：
   DS_INSTALL_DB_HOST, DS_INSTALL_DB_PORT, DS_INSTALL_DB_NAME, DS_INSTALL_DB_SCHEMA,
   DS_INSTALL_DB_ADMIN_USER, DS_INSTALL_DB_ADMIN_PASSWORD, DS_INSTALL_PORT,
   DS_INSTALL_LISTEN_ADDR, DS_INSTALL_DOMAIN, DS_INSTALL_TLS, DS_INSTALL_ACME_EMAIL,
-  DS_INSTALL_VERSION, DS_INSTALL_FROM_SOURCE, DS_INSTALL_SOURCE_DIR,
+  DS_INSTALL_VERSION, DS_INSTALL_FROM_SOURCE, DS_INSTALL_NO_SOURCE_FALLBACK,
+  DS_INSTALL_CLEANUP_TOOLCHAIN, DS_INSTALL_TOOLCHAIN_DIR, DS_INSTALL_REBUILD_FRONTEND,
+  DS_INSTALL_SOURCE_DIR,
   DS_INSTALL_NO_SYSTEMD, DS_INSTALL_START, DS_INSTALL_OPEN_FIREWALL, DS_INSTALL_PURGE
 EOF
 }
@@ -632,6 +660,7 @@ parse_args() {
   [ -n "$DOMAIN" ] && DOMAIN_EXPLICIT="true"
   [ -n "$TLS_MODE" ] && TLS_EXPLICIT="true"
   [ "$OPEN_FIREWALL" != "auto" ] && FIREWALL_EXPLICIT="true"
+  if [ -n "${DS_INSTALL_VERSION:-}" ]; then VERSION_EXPLICIT="true"; fi
 
   # 首个非选项参数作为子命令
   if [ "$#" -gt 0 ]; then
@@ -769,10 +798,31 @@ parse_args() {
       --version)
         [ "$#" -ge 2 ] || die "--version 需要一个版本号或标签"
         VERSION="$2"
+        VERSION_EXPLICIT="true"
         shift 2
         ;;
       --from-source)
         FROM_SOURCE="true"
+        shift
+        ;;
+      --no-source-fallback)
+        NO_SOURCE_FALLBACK="true"
+        shift
+        ;;
+      --source-fallback)
+        NO_SOURCE_FALLBACK="false"
+        shift
+        ;;
+      --rebuild-frontend)
+        FORCE_FRONTEND_BUILD="true"
+        shift
+        ;;
+      --cleanup-toolchain)
+        CLEANUP_TOOLCHAIN="true"
+        shift
+        ;;
+      --keep-toolchain | --no-cleanup-toolchain)
+        CLEANUP_TOOLCHAIN="false"
         shift
         ;;
       --source-dir)
@@ -878,6 +928,13 @@ parse_args() {
   if [ -n "$LISTEN_ADDR" ] && ! no_ctrl_or_space "$LISTEN_ADDR"; then
     die "--listen-addr 不能包含空白字符。"
   fi
+
+  case "$(to_lower "$CLEANUP_TOOLCHAIN")" in
+    auto)        CLEANUP_TOOLCHAIN="auto" ;;
+    true | 1 | yes)  CLEANUP_TOOLCHAIN="true" ;;
+    false | 0 | no)  CLEANUP_TOOLCHAIN="false" ;;
+    *) die "DS_INSTALL_CLEANUP_TOOLCHAIN 仅支持 auto、true 或 false。" ;;
+  esac
 }
 
 apply_defaults() {
@@ -1892,12 +1949,21 @@ check_external_database_only() {
 
 # ---------------------------------------------------------------- 二进制获取（Release / 源码构建）
 
+release_base_url() {
+  if [ -n "${DS_INSTALL_RELEASES_BASE_URL:-}" ]; then
+    printf '%s' "${DS_INSTALL_RELEASES_BASE_URL%/}"
+  else
+    printf 'https://github.com/%s/releases' "$REPO"
+  fi
+}
+
 resolve_latest_release_tag() {
-  local final_url="" tag=""
+  local base final_url="" tag=""
+  base="$(release_base_url)"
   if command -v curl >/dev/null 2>&1; then
-    final_url="$(curl -fsSL --connect-timeout 15 --max-time 30 -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" 2>/dev/null || true)"
+    final_url="$(curl -fsSL --connect-timeout 10 --max-time 25 -o /dev/null -w '%{url_effective}' "${base}/latest" 2>/dev/null || true)"
   elif command -v wget >/dev/null 2>&1; then
-    final_url="$(wget --spider --max-redirect=5 --timeout=20 "https://github.com/${REPO}/releases/latest" 2>&1 | awk '/^Location:/{u=$2} END{print u}' | tr -d '\r' || true)"
+    final_url="$(wget --spider --max-redirect=5 --timeout=15 "${base}/latest" 2>&1 | awk '/^Location:/{u=$2} END{print u}' | tr -d '\r' || true)"
   fi
 
   case "$final_url" in
@@ -1908,12 +1974,13 @@ resolve_latest_release_tag() {
       ;;
   esac
 
-  if [ -z "$tag" ]; then
+  # 仅在默认 GitHub Releases 地址时回退查询 GitHub API（自定义镜像/测试地址不查询官方 API）
+  if [ -z "$tag" ] && [ -z "${DS_INSTALL_RELEASES_BASE_URL:-}" ]; then
     local api_json=""
     if command -v curl >/dev/null 2>&1; then
-      api_json="$(curl -fsSL --connect-timeout 15 --max-time 30 "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null || true)"
+      api_json="$(curl -fsSL --connect-timeout 10 --max-time 25 "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null || true)"
     elif command -v wget >/dev/null 2>&1; then
-      api_json="$(wget -qO- --timeout=20 "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null || true)"
+      api_json="$(wget -qO- --timeout=15 "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null || true)"
     fi
     if [ -n "$api_json" ]; then
       tag="$(printf '%s' "$api_json" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
@@ -1923,18 +1990,29 @@ resolve_latest_release_tag() {
   printf '%s' "$tag"
 }
 
-resolve_release_tag_or_die() {
-  local tag="$VERSION"
-  if [ -z "$tag" ] || [ "$tag" = "latest" ]; then
-    tag="$(resolve_latest_release_tag)"
-    if [ -z "$tag" ]; then
-      die "未在 GitHub Releases 找到可用的预编译发行版（仓库 ${REPO} 尚未发布正式 Release）。" \
-        "如需从源码构建安装（需要 Go 1.27+），请附加 --from-source 重新运行：" \
-        "  bash <(curl -fsSL https://raw.githubusercontent.com/${REPO}/main/scripts/install.sh) --from-source" \
-        "发布正式版本后，也可使用 --version vX.Y.Z 指定版本。"
-    fi
+resolve_release_tag() {
+  if [ -n "$VERSION" ] && [ "$VERSION" != "latest" ]; then
+    printf '%s' "$VERSION"
+  else
+    resolve_latest_release_tag
   fi
-  printf '%s' "$tag"
+}
+
+check_release_available() {
+  RELEASE_CHECK_TAG=""
+  local tag base
+  tag="$(resolve_release_tag)"
+  [ -n "$tag" ] || return 1
+  base="$(release_base_url)"
+  ensure_tmp_dir
+  local probe_file="${TMP_DIR}/checksums-probe.txt"
+  if http_download "${base}/download/${tag}/checksums.txt" "$probe_file" 2>/dev/null; then
+    rm -f "$probe_file"
+    RELEASE_CHECK_TAG="$tag"
+    return 0
+  fi
+  rm -f "$probe_file"
+  return 1
 }
 
 find_local_repo_root() {
@@ -1973,30 +2051,129 @@ find_local_repo_root() {
 download_source_archive() {
   local dest_parent="$1"
   ensure_tmp_dir
-  local tarball="${TMP_DIR}/source.tar.gz"
+  local tarball="${TMP_DIR}/source-$$.tar.gz"
   local url=""
 
   if [ -z "$VERSION" ] || [ "$VERSION" = "latest" ]; then
     url="https://github.com/${REPO}/archive/refs/heads/main.tar.gz"
-    log "正在下载源码包（main 分支）……"
-    http_download "$url" "$tarball" || die "下载源码包失败：${url}"
+    log "正在下载源码 tarball（main 分支）……" >&2
+    if ! http_download "$url" "$tarball"; then
+      warn "下载源码 tarball 失败：${url}"
+      rm -f "$tarball"
+      return 1
+    fi
   else
+    log "正在下载源码 tarball（${VERSION}）……" >&2
     url="https://github.com/${REPO}/archive/refs/tags/${VERSION}.tar.gz"
-    log "正在下载源码包（${VERSION}）……"
     if ! http_download "$url" "$tarball" 2>/dev/null; then
       url="https://github.com/${REPO}/archive/refs/heads/${VERSION}.tar.gz"
-      http_download "$url" "$tarball" || die "下载源码包失败（已尝试标签与分支 ${VERSION}）。"
+      if ! http_download "$url" "$tarball" 2>/dev/null; then
+        warn "下载源码 tarball 失败（已尝试标签与分支 ${VERSION}）。"
+        rm -f "$tarball"
+        return 1
+      fi
     fi
   fi
 
   mkdir -p "$dest_parent"
-  tar -xzf "$tarball" -C "$dest_parent"
+  if ! tar -xzf "$tarball" -C "$dest_parent" >&2; then
+    warn "解压源码 tarball 失败。"
+    rm -f "$tarball"
+    return 1
+  fi
   rm -f "$tarball"
 
   local extracted
   extracted="$(find "$dest_parent" -mindepth 1 -maxdepth 2 -name go.mod 2>/dev/null | head -n 1 || true)"
-  [ -n "$extracted" ] || die "解压源码包后未找到 go.mod。"
+  if [ -z "$extracted" ]; then
+    warn "解压源码 tarball 后未找到 go.mod。"
+    return 1
+  fi
   dirname "$extracted"
+}
+
+ensure_git_package() {
+  log "尝试通过系统包管理器安装 git……"
+  case "$PKG_MGR" in
+    apt)
+      apt_update_once && run_root env DEBIAN_FRONTEND=noninteractive TZ=UTC apt-get install -y -qq --no-install-recommends git
+      ;;
+    dnf | yum)
+      run_root "$PKG_MGR" install -y -q git
+      ;;
+    zypper)
+      run_root zypper --non-interactive install --no-recommends git
+      ;;
+    pacman)
+      run_root pacman -Sy --noconfirm --needed git
+      ;;
+    apk)
+      run_root apk add --no-cache git
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+try_git_clone_source() {
+  local dest_parent="$1" ref="$2"
+  local git_dir="${dest_parent}/git-repo"
+  rm -rf "$git_dir"
+  local clone_args=(clone --depth 1)
+  if [ "$ref" != "main" ]; then
+    clone_args+=(--branch "$ref")
+  fi
+  if git "${clone_args[@]}" "https://github.com/${REPO}.git" "$git_dir" >&2 \
+    && [ -f "${git_dir}/go.mod" ] && [ -d "${git_dir}/cmd/ds-panel" ]; then
+    printf '%s' "$git_dir"
+    return 0
+  fi
+  rm -rf "$git_dir"
+  return 1
+}
+
+acquire_remote_source() {
+  FETCHED_SRC_DIR=""
+  ensure_tmp_dir
+  local src_root="${TMP_DIR}/src-remote"
+  mkdir -p "$src_root"
+  local ref="main"
+  if [ -n "$VERSION" ] && [ "$VERSION" != "latest" ]; then
+    ref="$VERSION"
+  fi
+
+  # 方式一：git 浅克隆（已有 git 时优先尝试）
+  if command -v git >/dev/null 2>&1; then
+    log "正在通过 git 获取源码（引用：${ref}）……"
+    FETCHED_SRC_DIR="$(try_git_clone_source "${src_root}/git1" "$ref" || true)"
+    if [ -n "$FETCHED_SRC_DIR" ]; then
+      return 0
+    fi
+    warn "git 克隆失败，改用源码 tarball。"
+  else
+    log "未检测到 git，优先下载源码 tarball（同时支持 git 与 tarball 两种方式获取源码）。"
+  fi
+
+  # 方式二：GitHub 源码 tarball
+  local extracted=""
+  extracted="$(download_source_archive "${src_root}/tarball" || true)"
+  if [ -n "$extracted" ] && [ -f "${extracted}/go.mod" ] && [ -d "${extracted}/cmd/ds-panel" ]; then
+    FETCHED_SRC_DIR="$extracted"
+    return 0
+  fi
+
+  # 兜底：若此前无 git 且 tarball 也失败，安装 git 后再试一次浅克隆
+  if ! command -v git >/dev/null 2>&1 && ensure_git_package; then
+    log "git 安装完成，重试浅克隆源码……"
+    FETCHED_SRC_DIR="$(try_git_clone_source "${src_root}/git2" "$ref" || true)"
+    if [ -n "$FETCHED_SRC_DIR" ]; then
+      return 0
+    fi
+  fi
+
+  FETCHED_SRC_DIR=""
+  return 1
 }
 
 acquire_binary_from_release() {
@@ -2004,19 +2181,27 @@ acquire_binary_from_release() {
   step "下载并校验 DS-Panel Release 二进制"
 
   local tag ver
-  tag="$(resolve_release_tag_or_die)"
+  tag="$(resolve_release_tag)"
+  if [ -z "$tag" ]; then
+    warn "未在 GitHub Releases 找到可用的预编译发行版。"
+    return 1
+  fi
   ver="${tag#v}"
 
   ensure_tmp_dir
   local dl_dir="${TMP_DIR}/release"
+  rm -rf "$dl_dir"
   mkdir -p "$dl_dir"
 
-  local base_url="https://github.com/${REPO}/releases/download/${tag}"
+  local base_url
+  base_url="$(release_base_url)/download/${tag}"
   local checksums_file="${dl_dir}/checksums.txt"
   log "目标版本：${tag}（linux/${ARCH}）"
-  http_download "${base_url}/checksums.txt" "$checksums_file" \
-    || die "下载校验文件失败：${base_url}/checksums.txt" \
-       "请确认版本 ${tag} 已发布完整 Release 产物，或改用 --from-source 从源码构建。"
+  if ! http_download "${base_url}/checksums.txt" "$checksums_file"; then
+    warn "下载校验文件失败：${base_url}/checksums.txt"
+    rm -rf "$dl_dir"
+    return 1
+  fi
 
   local tarball_name="ds-panel_${ver}_linux_${ARCH}.tar.gz"
   local expected_sha=""
@@ -2042,31 +2227,44 @@ acquire_binary_from_release() {
     ' "$checksums_file")"
   fi
 
-  [ -n "$expected_sha" ] || die "checksums.txt 中未找到 ${tarball_name} 的 SHA256 校验条目，已中止安装。"
+  if [ -z "$expected_sha" ]; then
+    warn "checksums.txt 中未找到 ${tarball_name} 的 SHA256 校验条目。"
+    rm -rf "$dl_dir"
+    return 1
+  fi
 
   local tarball_path="${dl_dir}/${tarball_name}"
   log "正在下载 ${tarball_name} ……"
-  http_download "${base_url}/${tarball_name}" "$tarball_path" \
-    || die "下载发行包失败：${base_url}/${tarball_name}"
+  if ! http_download "${base_url}/${tarball_name}" "$tarball_path"; then
+    warn "下载发行包失败：${base_url}/${tarball_name}"
+    rm -rf "$dl_dir"
+    return 1
+  fi
 
   local actual_sha
   actual_sha="$(sha256_file "$tarball_path")"
   if [ "$(to_lower "$actual_sha")" != "$(to_lower "$expected_sha")" ]; then
-    rm -f "$tarball_path"
-    die "SHA256 校验失败，已立即中止安装！" \
-      "文件：${tarball_name}" \
-      "期望：${expected_sha}" \
-      "实际：${actual_sha}"
+    warn "Release 二进制 SHA256 校验失败（文件：${tarball_name}，期望：${expected_sha}，实际：${actual_sha}）。"
+    rm -rf "$dl_dir"
+    return 1
   fi
-  ok "SHA256 校验通过。"
+  ok "Release 二进制 SHA256 校验通过。"
 
   local extract_dir="${dl_dir}/extracted"
   mkdir -p "$extract_dir"
-  tar -xzf "$tarball_path" -C "$extract_dir"
+  if ! tar -xzf "$tarball_path" -C "$extract_dir"; then
+    warn "解压发行包失败。"
+    rm -rf "$dl_dir"
+    return 1
+  fi
 
   local found_bin
   found_bin="$(find "$extract_dir" -maxdepth 3 -type f -name 'ds-panel' 2>/dev/null | head -n 1 || true)"
-  [ -n "$found_bin" ] || die "发行包中未找到 ds-panel 可执行文件。"
+  if [ -z "$found_bin" ]; then
+    warn "发行包中未找到 ds-panel 可执行文件。"
+    rm -rf "$dl_dir"
+    return 1
+  fi
 
   mkdir -p "$out_dir"
   cp "$found_bin" "${out_dir}/ds-panel"
@@ -2079,54 +2277,327 @@ acquire_binary_from_release() {
       cp "$doc_path" "${out_dir}/${lic}"
     fi
   done
+  rm -rf "$dl_dir"
+  return 0
+}
+
+# ---------------------------------------------------------------- 源码构建工具链（Go / Node.js）
+
+is_musl_system() {
+  [ -f /etc/alpine-release ] && return 0
+  [ "${OS_ID:-}" = "alpine" ] && return 0
+  ldd --version 2>&1 | grep -qi 'musl'
+}
+
+extract_toolchain_archive() {
+  # $1=tarball, $2=target_dir, $3=strip_components(0 或 1)
+  local tarball="$1" target_dir="$2" strip="$3"
+  run_root mkdir -p "$TOOLCHAIN_DIR" || return 1
+  local staging
+  staging="$(run_root mktemp -d "${TOOLCHAIN_DIR}/.tmp-extract.XXXXXX")" || return 1
+
+  if [ "$strip" = "1" ]; then
+    if ! run_root tar -xzf "$tarball" -C "$staging" --strip-components=1; then
+      run_root rm -rf "$staging"
+      return 1
+    fi
+    run_root rm -rf "$target_dir"
+    if ! run_root mv "$staging" "$target_dir"; then
+      run_root rm -rf "$staging"
+      return 1
+    fi
+  else
+    if ! run_root tar -xzf "$tarball" -C "$staging"; then
+      run_root rm -rf "$staging"
+      return 1
+    fi
+    if [ ! -d "${staging}/go" ]; then
+      run_root rm -rf "$staging"
+      return 1
+    fi
+    run_root rm -rf "$target_dir"
+    if ! run_root mv "${staging}/go" "$target_dir"; then
+      run_root rm -rf "$staging"
+      return 1
+    fi
+    run_root rm -rf "$staging"
+  fi
+  run_root chmod -R a+rX "$target_dir" || return 1
+  return 0
+}
+
+fetch_go_expected_sha() {
+  local tarball_name="$1" tmp_out="$TMP_DIR/go.sha256" sha=""
+  if http_download "https://dl.google.com/go/${tarball_name}.sha256" "$tmp_out" 2>/dev/null; then
+    sha="$(awk '{print $1; exit}' "$tmp_out")"
+  fi
+  case "$sha" in
+    *[!0-9a-fA-F]*) sha="" ;;
+  esac
+  if [ "${#sha}" -eq 64 ]; then
+    printf '%s' "$sha"
+    return 0
+  fi
+
+  # 回退解析 go.dev 官方发布 JSON 清单
+  local json_file="$TMP_DIR/go-dl-index.json"
+  if http_download "https://go.dev/dl/?mode=json" "$json_file" 2>/dev/null \
+    || http_download "https://go.dev/dl/?mode=json&include=all" "$json_file" 2>/dev/null; then
+    sha="$(tr '}' '\n' <"$json_file" \
+      | grep -F "\"filename\": \"${tarball_name}\"" \
+      | sed -n 's/.*"sha256"[[:space:]]*:[[:space:]]*"\([0-9a-fA-F]*\)".*/\1/p' | head -n 1)"
+    if [ "${#sha}" -eq 64 ]; then
+      printf '%s' "$sha"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+find_usable_go() {
+  local min_ver="$1" cand out ver
+  local candidates=""
+  if command -v go >/dev/null 2>&1; then
+    candidates="$(command -v go)"
+  fi
+  candidates="$candidates /usr/local/go/bin/go /usr/local/bin/go ${TOOLCHAIN_DIR}/go/bin/go"
+  for cand in $candidates; do
+    [ -x "$cand" ] || continue
+    out="$("$cand" version 2>/dev/null || true)"
+    ver="$(printf '%s' "$out" | awk '{print $3}' | sed 's/^go//')"
+    case "$ver" in
+      '' | *[!0-9.]*) continue ;;
+    esac
+    if version_ge "$ver" "$min_ver"; then
+      GO_BIN="$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
+ensure_go_toolchain() {
+  local req_go="$1"
+  req_go="${req_go#go}"
+  local dl_ver="$req_go"
+  case "$dl_ver" in
+    *.*.*) ;;
+    *)     dl_ver="${dl_ver}.0" ;;
+  esac
+
+  if find_usable_go "$req_go"; then
+    local cur_go
+    cur_go="$("$GO_BIN" version 2>/dev/null | awk '{print $3}')"
+    log "Go 工具链就绪：${GO_BIN}（${cur_go} >= ${req_go}）。"
+    return 0
+  fi
+
+  ensure_tmp_dir
+  local tarball_name="go${dl_ver}.linux-${ARCH}.tar.gz"
+  local dl_dir="${TMP_DIR}/go-toolchain"
+  mkdir -p "$dl_dir"
+  local tarball="${dl_dir}/${tarball_name}"
+
+  step "下载独立 Go 工具链 go${dl_ver}（linux/${ARCH}，不覆盖系统工具链）"
+  log "下载地址：https://go.dev/dl/${tarball_name}"
+  http_download "https://go.dev/dl/${tarball_name}" "$tarball" \
+    || die "下载 Go 工具链失败：https://go.dev/dl/${tarball_name}"
+
+  local expected_sha actual_sha
+  expected_sha="$(fetch_go_expected_sha "$tarball_name")" \
+    || die "无法获取 Go ${dl_ver} 官方 SHA256 校验值，拒绝使用未校验的工具链。"
+  actual_sha="$(sha256_file "$tarball")"
+  if [ -z "$expected_sha" ] || [ "$(to_lower "$actual_sha")" != "$(to_lower "$expected_sha")" ]; then
+    rm -f "$tarball"
+    die "Go 工具链 SHA256 校验失败，已删除安装包并中止（不会使用校验失败的工具链）。" \
+      "期望：${expected_sha}" \
+      "实际：${actual_sha}"
+  fi
+  ok "Go 工具链 SHA256 校验通过。"
+
+  extract_toolchain_archive "$tarball" "${TOOLCHAIN_DIR}/go" "0" || die "解压 Go 工具链失败。"
+  rm -rf "$dl_dir"
+  GO_BIN="${TOOLCHAIN_DIR}/go/bin/go"
+  "$GO_BIN" version >/dev/null 2>&1 || die "下载的 Go 工具链无法运行：${GO_BIN}"
+  log "独立 Go 工具链已安装到 ${TOOLCHAIN_DIR}/go（未修改系统已有 Go）。"
+}
+
+node_version_ok() {
+  local v="${1#v}" major minor
+  major="${v%%.*}"
+  minor="${v#*.}"
+  minor="${minor%%.*}"
+  case "$major" in '' | *[!0-9]*) return 1 ;; esac
+  case "$minor" in '' | *[!0-9]*) return 1 ;; esac
+  # 对应 web/ 构建链（vite 8 等）要求：^20.19.0 || >=22.12.0
+  if [ "$major" -eq 20 ] && [ "$minor" -ge 19 ]; then return 0; fi
+  if [ "$major" -gt 22 ]; then return 0; fi
+  if [ "$major" -eq 22 ] && [ "$minor" -ge 12 ]; then return 0; fi
+  return 1
+}
+
+find_usable_node() {
+  local node_bin node_dir npm_ver
+  local candidates=""
+  if command -v node >/dev/null 2>&1; then
+    candidates="$(command -v node)"
+  fi
+  candidates="$candidates ${TOOLCHAIN_DIR}/node/bin/node"
+  for node_bin in $candidates; do
+    [ -x "$node_bin" ] || continue
+    node_dir="$(dirname "$node_bin")"
+    node_version_ok "$("$node_bin" -v 2>/dev/null || true)" || continue
+    if PATH="${node_dir}:$PATH" npm --version >/dev/null 2>&1; then
+      npm_ver="$(PATH="${node_dir}:$PATH" npm --version 2>/dev/null || true)"
+      if [ -n "$npm_ver" ]; then
+        NODE_BIN_DIR="$node_dir"
+        return 0
+      fi
+    fi
+  done
+  return 1
+}
+
+ensure_node_toolchain() {
+  if find_usable_node; then
+    log "Node.js 与 npm 已满足前端构建要求：$("${NODE_BIN_DIR}/node" -v)（目录：${NODE_BIN_DIR}）。"
+    return 0
+  fi
+
+  ensure_tmp_dir
+  local node_arch="x64"
+  [ "$ARCH" = "arm64" ] && node_arch="arm64"
+
+  if is_musl_system; then
+    step "安装 musl/Alpine 前端构建 Node.js 与 npm"
+    log "Alpine/musl 优先通过发行版软件源安装 nodejs 与 npm（官方 glibc Node 二进制在 musl 上无法直接运行）。"
+    if run_root apk add --no-cache nodejs npm; then
+      if find_usable_node; then
+        log "Alpine 软件源 Node.js 可用：$(node -v)。"
+        return 0
+      fi
+      warn "Alpine 软件源的 Node.js 版本不满足前端构建要求，尝试 musl 专用构建包。"
+    fi
+
+    local musl_base="https://unofficial-builds.nodejs.org/download/release/latest-v24.x"
+    local sums_file="${TMP_DIR}/node-musl-shasums.txt"
+    http_download "${musl_base}/SHASUMS256.txt" "$sums_file" \
+      || die "获取 musl Node.js 校验清单失败：${musl_base}/SHASUMS256.txt"
+    local tarball_name expected_sha actual_sha tarball
+    tarball_name="$(awk -v suf="-linux-${node_arch}-musl.tar.gz" '
+      { n=$2; sub(/^\*/, "", n); if (n ~ (suf "$")) { print n; exit } }
+    ' "$sums_file")"
+    [ -n "$tarball_name" ] || die "musl Node.js 校验清单中未找到 ${node_arch} 构建包。"
+    expected_sha="$(awk -v f="$tarball_name" '
+      { n=$2; sub(/^\*/, "", n); if (n == f) { print $1; exit } }
+    ' "$sums_file")"
+    tarball="${TMP_DIR}/${tarball_name}"
+    http_download "${musl_base}/${tarball_name}" "$tarball" \
+      || die "下载 musl Node.js 失败：${musl_base}/${tarball_name}"
+    actual_sha="$(sha256_file "$tarball")"
+    if [ -z "$expected_sha" ] || [ "$(to_lower "$actual_sha")" != "$(to_lower "$expected_sha")" ]; then
+      rm -f "$tarball"
+      die "musl Node.js SHA256 校验失败，已删除安装包并中止。"
+    fi
+    extract_toolchain_archive "$tarball" "${TOOLCHAIN_DIR}/node" "1" \
+      || die "解压 musl Node.js 工具链失败。"
+    rm -f "$tarball"
+  else
+    step "下载独立 Node.js 24 工具链（含 npm，linux/${node_arch}）"
+    local dist_base="https://nodejs.org/dist/latest-v24.x"
+    local sums_file="${TMP_DIR}/node-shasums.txt"
+    http_download "${dist_base}/SHASUMS256.txt" "$sums_file" \
+      || die "获取 Node.js 官方校验清单失败：${dist_base}/SHASUMS256.txt"
+    local tarball_name expected_sha actual_sha tarball
+    tarball_name="$(awk -v suf="-linux-${node_arch}.tar.gz" '
+      { n=$2; sub(/^\*/, "", n); if (n ~ (suf "$")) { print n; exit } }
+    ' "$sums_file")"
+    [ -n "$tarball_name" ] || die "Node.js 官方校验清单中未找到 linux-${node_arch} 构建包。"
+    expected_sha="$(awk -v f="$tarball_name" '
+      { n=$2; sub(/^\*/, "", n); if (n == f) { print $1; exit } }
+    ' "$sums_file")"
+    tarball="${TMP_DIR}/${tarball_name}"
+    http_download "${dist_base}/${tarball_name}" "$tarball" \
+      || die "下载 Node.js 失败：${dist_base}/${tarball_name}"
+    actual_sha="$(sha256_file "$tarball")"
+    if [ -z "$expected_sha" ] || [ "$(to_lower "$actual_sha")" != "$(to_lower "$expected_sha")" ]; then
+      rm -f "$tarball"
+      die "Node.js SHA256 校验失败，已删除安装包并中止。"
+    fi
+    ok "Node.js 工具链 SHA256 校验通过。"
+    extract_toolchain_archive "$tarball" "${TOOLCHAIN_DIR}/node" "1" \
+      || die "解压 Node.js 工具链失败。"
+    rm -f "$tarball"
+  fi
+
+  find_usable_node || die "Node.js 或 npm 安装后仍无法正常运行（需要 Node ^20.19.0 或 >=22.12.0）。"
+  log "Node.js 工具链已就绪：$("${NODE_BIN_DIR}/node" -v)（目录：${NODE_BIN_DIR}）。"
+}
+
+has_frontend_dist() {
+  [ -f "$1/web/dist/index.html" ] || return 1
+  [ -n "$(find "$1/web/dist" -type f 2>/dev/null | head -n 1)" ]
 }
 
 acquire_binary_from_source() {
   local out_dir="$1"
   step "从源码构建 DS-Panel"
 
-  # 若使用 sudo 运行且 PATH 丢掉了 /usr/local/go/bin，尝试补回
-  local go_bin=""
-  if command -v go >/dev/null 2>&1; then
-    go_bin="$(command -v go)"
-  elif [ -x /usr/local/go/bin/go ]; then
-    go_bin="/usr/local/go/bin/go"
-  elif [ -x /usr/local/bin/go ]; then
-    go_bin="/usr/local/bin/go"
-  fi
-  [ -n "$go_bin" ] || die "未找到 go 命令，无法执行 --from-source 源码构建。" \
-    "请先安装 Go 1.27+（https://go.dev/dl/），或去掉 --from-source 使用预编译 Release。"
-
   local src_dir=""
   src_dir="$(find_local_repo_root || true)"
   if [ -z "$src_dir" ]; then
-    ensure_tmp_dir
-    src_dir="$(download_source_archive "${TMP_DIR}/src")"
+    acquire_remote_source || die "自动获取 DS-Panel 源码失败（git 克隆与源码 tarball 均失败）。" \
+      "请检查网络连接，或通过 --source-dir DIR 指定本地源码目录。"
+    src_dir="$FETCHED_SRC_DIR"
+    log "源码已就绪：${src_dir}"
   else
     log "使用本地源码目录：${src_dir}"
   fi
 
-  local req_go cur_go
-  req_go="$(awk '/^go[[:space:]]+[0-9]/{print $2; exit}' "${src_dir}/go.mod" 2>/dev/null || true)"
+  local req_go toolchain_go
+  req_go="$(awk '$1=="go" && $2 ~ /^[0-9]/{print $2; exit}' "${src_dir}/go.mod" 2>/dev/null || true)"
+  toolchain_go="$(awk '$1=="toolchain" && $2 ~ /^go[0-9]/{sub(/^go/,"",$2); print $2; exit}' "${src_dir}/go.mod" 2>/dev/null || true)"
+  if [ -n "$toolchain_go" ] && version_ge "$toolchain_go" "${req_go:-0}"; then
+    req_go="$toolchain_go"
+  fi
   req_go="${req_go:-1.27}"
+
+  ensure_tmp_dir
+  ensure_go_toolchain "$req_go"
+  local go_bin="$GO_BIN"
+  local cur_go
   cur_go="$("$go_bin" version | awk '{print $3}')"
   cur_go="${cur_go#go}"
-
-  if ! version_ge "$cur_go" "$req_go"; then
-    die "Go 版本不满足要求（当前：${cur_go}，go.mod 要求：>= ${req_go}）。" \
-      "请升级 Go 至 ${req_go} 及以上版本后重试：https://go.dev/dl/"
-  fi
   log "Go 版本校验通过（${cur_go} >= ${req_go}）。"
 
-  [ -f "${src_dir}/web/dist/index.html" ] || die "源码中缺少 web/dist/index.html，无法直接用 go build 构建。"
+  # 仓库已提交预构建的 web/dist 时直接嵌入（go:embed），无需 Node；
+  # 缺少 web/dist 或指定 --rebuild-frontend 时自动准备 Node.js 并执行前端构建。
+  if ! has_frontend_dist "$src_dir" || is_true "$FORCE_FRONTEND_BUILD"; then
+    ensure_node_toolchain
+    step "构建前端静态资源（web/dist）"
+    (
+      cd "${src_dir}/web"
+      export PATH="${NODE_BIN_DIR}:${PATH}"
+      export npm_config_cache="${TMP_DIR}/npm-cache"
+      npm ci --no-audit --no-fund
+      npm run build
+    ) || die "前端构建失败（npm ci 或 npm run build 出错）。"
+    has_frontend_dist "$src_dir" || die "前端构建完成后仍未生成 web/dist/index.html。"
+    ok "前端静态资源构建完成。"
+  else
+    log "源码已包含预构建前端产物 web/dist，本次无需安装 Node.js（可用 --rebuild-frontend 强制重建）。"
+  fi
 
   mkdir -p "$out_dir"
-  log "正在编译 ds-panel（CGO_ENABLED=0 go build -buildvcs=false）……"
+  log "正在编译 ds-panel（CGO_ENABLED=0 go build -trimpath -buildvcs=false）……"
   (
     cd "$src_dir"
-    CGO_ENABLED=0 "$go_bin" build -trimpath -buildvcs=false -o "${out_dir}/ds-panel" ./cmd/ds-panel
-  )
+    CGO_ENABLED=0 GOTOOLCHAIN=local \
+      GOCACHE="${TMP_DIR}/gocache" GOMODCACHE="${TMP_DIR}/gomodcache" GOPATH="${TMP_DIR}/gopath" \
+      "$go_bin" build -trimpath -buildvcs=false -o "${out_dir}/ds-panel" ./cmd/ds-panel
+  ) || die "Go 编译 ds-panel 失败。"
   chmod 0755 "${out_dir}/ds-panel"
+  [ -x "${out_dir}/ds-panel" ] || die "编译完成但未找到可执行文件。"
 
   local lic
   for lic in LICENSE NOTICE THIRD_PARTY_LICENSES; do
@@ -2135,6 +2606,72 @@ acquire_binary_from_source() {
     fi
   done
   ok "源码构建完成。"
+}
+
+acquire_native_binary() {
+  local out_dir="$1"
+  if is_true "$FROM_SOURCE"; then
+    acquire_binary_from_source "$out_dir"
+    return 0
+  fi
+
+  # Release 可用时优先使用预编译二进制
+  if acquire_binary_from_release "$out_dir"; then
+    return 0
+  fi
+
+  # 用户明确指定 --version 时尊重该版本，绝不静默安装其他版本
+  if [ "$VERSION_EXPLICIT" = "true" ]; then
+    die "指定版本 ${VERSION} 的 Release 下载或校验失败，已中止安装（指定 --version 时不自动回退）。" \
+      "请确认该版本已发布完整 Release 产物，或去掉 --version 使用默认回退，或显式附加 --from-source 从该版本源码构建。"
+  fi
+
+  if is_true "$NO_SOURCE_FALLBACK"; then
+    die "未找到可用的 Release 或 Release 下载/校验失败，且已通过 --no-source-fallback 关闭源码回退。" \
+      "如需回退源码构建请去掉 --no-source-fallback（或设 DS_INSTALL_NO_SOURCE_FALLBACK=false）。"
+  fi
+
+  if ! is_true "$ASSUME_YES" && has_tty; then
+    if [ "$SOURCE_FALLBACK_CONFIRMED" != "true" ]; then
+      warn "未找到可用的 Release 或 Release 下载/校验失败。"
+      if ! prompt_yes_no "是否回退到源码构建安装？脚本会自动准备 Go/Node 等构建依赖" "y"; then
+        die "已按您的选择取消安装。"
+      fi
+    fi
+  else
+    warn "未找到可用的 Release 或 Release 下载/校验失败，自动回退到源码构建（--no-source-fallback 可关闭）。"
+  fi
+
+  SOURCE_FALLBACK_CONFIRMED="true"
+  FROM_SOURCE="true"
+  acquire_binary_from_source "$out_dir"
+}
+
+maybe_cleanup_toolchain() {
+  [ -n "$TOOLCHAIN_DIR" ] && [ -d "$TOOLCHAIN_DIR" ] || return 0
+  [ -n "$(find "$TOOLCHAIN_DIR" -mindepth 1 -print -quit 2>/dev/null)" ] || return 0
+
+  local do_clean="$CLEANUP_TOOLCHAIN"
+  if [ "$do_clean" = "auto" ]; then
+    if ! is_true "$ASSUME_YES" && has_tty; then
+      if prompt_yes_no "源码构建完成，是否删除构建工具链目录 ${TOOLCHAIN_DIR} 以释放空间？（不影响已安装程序）" "y"; then
+        do_clean="true"
+      else
+        do_clean="false"
+      fi
+    else
+      # 非交互默认保留工具链，可用 --cleanup-toolchain 或 DS_INSTALL_CLEANUP_TOOLCHAIN=true 开启自动清理
+      do_clean="false"
+    fi
+  fi
+
+  if [ "$do_clean" = "true" ]; then
+    log "正在清理构建工具链目录：${TOOLCHAIN_DIR} ……"
+    run_root rm -rf "$TOOLCHAIN_DIR"
+    ok "构建工具链目录已清理。"
+  else
+    log "构建工具链已保留在 ${TOOLCHAIN_DIR}（如需清理可在安装时加 --cleanup-toolchain，或卸载时自动清理）。"
+  fi
 }
 
 # ---------------------------------------------------------------- 原生安装：用户、目录、配置、服务
@@ -2723,11 +3260,7 @@ install_native_mode() {
   # 先获取或构建二进制（避免无 Release 或 Go 版本不足时提前改动数据库与系统目录）
   ensure_tmp_dir
   local stage_dir="${TMP_DIR}/stage"
-  if is_true "$FROM_SOURCE"; then
-    acquire_binary_from_source "$stage_dir"
-  else
-    acquire_binary_from_release "$stage_dir"
-  fi
+  acquire_native_binary "$stage_dir"
 
   # 准备用户与目录（先创建 ds-panel 用户以便写入 0600 密码文件）
   step "配置系统用户与目录权限"
@@ -2794,6 +3327,7 @@ install_native_mode() {
   fi
 
   print_native_summary
+  maybe_cleanup_toolchain
 }
 
 # ---------------------------------------------------------------- Docker Compose 模式
@@ -2900,7 +3434,7 @@ locate_or_fetch_deploy_dir() {
   log "本地未找到 deploy/ 目录，正在从 GitHub 下载源码包……"
   ensure_tmp_dir
   local extracted
-  extracted="$(download_source_archive "${TMP_DIR}/docker-src")"
+  extracted="$(download_source_archive "${TMP_DIR}/docker-src")" || die "下载源码包失败。"
   run_root mkdir -p "$(dirname "$target_dir")"
   run_root rm -rf "$target_dir"
   run_root mv "$extracted" "$target_dir"
@@ -3303,6 +3837,12 @@ do_uninstall() {
 
   # 删除程序目录
   run_root rm -rf "$INSTALL_DIR"
+  if [ -n "$TOOLCHAIN_DIR" ] && [ "$TOOLCHAIN_DIR" != "/" ] && [ "$TOOLCHAIN_DIR" != "$INSTALL_DIR" ]; then
+    if run_root test -d "$TOOLCHAIN_DIR"; then
+      run_root rm -rf "$TOOLCHAIN_DIR"
+      log "已清理保留的构建工具链目录：${TOOLCHAIN_DIR}"
+    fi
+  fi
 
   if [ "$purge" = "true" ]; then
     if [ "$meta_local_db" = "true" ]; then
@@ -3472,12 +4012,38 @@ run_interactive_wizard() {
     fi
   fi
 
+  # 原生模式且未显式指定源码构建时，尽早检查 Release 可用性并提示回退（直接回车即回退）
+  RELEASE_INFO_LABEL=""
+  if [ "$METHOD" = "native" ] && ! is_true "$FROM_SOURCE" \
+    && [ "$VERSION" = "latest" ] && [ "$VERSION_EXPLICIT" != "true" ] \
+    && ! is_true "$NO_SOURCE_FALLBACK"; then
+    log "正在检查 GitHub Release 预编译包是否可用……"
+    if check_release_available; then
+      RELEASE_INFO_LABEL="GitHub Release（版本：${RELEASE_CHECK_TAG}）"
+    else
+      warn "未检测到可用的 GitHub Release 预编译包（仓库可能尚未发布正式 Release）。"
+      if prompt_yes_no "直接回车回退到源码构建（自动准备 Go/Node 构建依赖）；输入 n 取消安装。是否回退？" "y"; then
+        SOURCE_FALLBACK_CONFIRMED="true"
+        FROM_SOURCE="true"
+      else
+        log "已取消安装。发布正式 Release 后可直接重试，或用 --version 指定已发布版本。"
+        exit 0
+      fi
+    fi
+  fi
+
   # 6. 确认摘要（绝不显示任何口令）
   printf '\n%s------------------ 安装配置摘要 ------------------%s\n' "$C_CYAN" "$C_RESET" >/dev/tty
   printf '  系统环境：%s（%s）\n' "${OS_PRETTY_NAME:-$OS_ID}" "$ARCH" >/dev/tty
   printf '  安装方式：%s\n' "$METHOD" >/dev/tty
   if is_true "$FROM_SOURCE"; then
-    printf '  程序来源：源码构建（Go，目录：%s）\n' "${SOURCE_DIR:-自动获取}" >/dev/tty
+    if [ "$SOURCE_FALLBACK_CONFIRMED" = "true" ]; then
+      printf '  程序来源：源码构建（Release 不可用，已确认回退；自动准备构建依赖）\n' >/dev/tty
+    else
+      printf '  程序来源：源码构建（自动准备 Go/Node 构建依赖，目录：%s）\n' "${SOURCE_DIR:-自动获取}" >/dev/tty
+    fi
+  elif [ -n "$RELEASE_INFO_LABEL" ]; then
+    printf '  程序来源：%s\n' "$RELEASE_INFO_LABEL" >/dev/tty
   else
     printf '  程序来源：GitHub Release（版本：%s）\n' "$VERSION" >/dev/tty
   fi
@@ -3565,4 +4131,6 @@ main() {
   fi
 }
 
-main "$@"
+if [ "${DS_INSTALL_LIB_ONLY:-false}" != "true" ]; then
+  main "$@"
+fi

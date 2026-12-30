@@ -27,7 +27,7 @@ bash <(wget -qO- https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scri
 4. 应用监听端口（默认 8080）与开放范围（原生默认 `0.0.0.0`，Docker 默认 `127.0.0.1`），以及检测到 firewalld / ufw 时是否放行端口。
 5. 核对配置摘要（不含口令）后确认安装。
 
-脚本默认从 GitHub Release 下载二进制并校验 SHA256；目前仓库尚无正式 Release，原生安装请加 `--from-source` 用本机 Go 1.27+ 构建。重复运行时若检测到已有安装，脚本不会覆盖配置或重新初始化数据，只会提示退出或执行修复。
+原生安装默认优先下载 GitHub Release 二进制并校验 SHA256；找不到可用 Release 或下载/校验失败时会自动回退到源码构建（交互模式先提示确认、直接回车即回退，非交互模式自动回退），并自动下载、SHA256 校验独立的 Go 与 Node.js 工具链完成构建，无需手动安装 Go 或 Node.js。重复运行时若检测到已有安装，脚本不会覆盖配置或重新初始化数据，只会提示退出或执行修复。
 
 ### 安装目录与服务管理（原生模式）
 
@@ -64,19 +64,22 @@ bash <(wget -qO- https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scri
 | `--listen-addr ADDR` | `0.0.0.0`（Docker 为 `127.0.0.1`） | 应用监听地址 |
 | `--domain DOMAIN` | 无 | 站点域名 |
 | `--tls off\|auto` / `--tls-mode` | `off` | `auto` 开启内置 ACME 自动 HTTPS；`--acme-email EMAIL` 设置联系邮箱 |
-| `--from-source` / `--source-dir DIR` | 关闭 | 用 Go 1.27+ 源码构建；`--source-dir` 指定本地源码目录，省略时自动下载源码包 |
-| `--version VER` | `latest` | 指定 Release 标签（发布正式版本后可用） |
+| `--from-source` / `--source-dir DIR` | 关闭 | 强制源码构建（自动准备所需 Go/Node 工具链）；`--source-dir` 指定本地源码目录，省略时优先使用当前本地仓库或自动通过 git 克隆 / 源码 tarball 获取源码（一种失败自动换另一种） |
+| `--version VER` | `latest` | 指定 Release 标签；显式指定后若该版本 Release 下载/校验失败则报错退出，不回退到其他版本或源码 |
+| `--no-source-fallback` / `--source-fallback` | 开启回退 | 关闭或开启 Release 不可用时的源码构建自动回退；环境变量 `DS_INSTALL_NO_SOURCE_FALLBACK=true` 等效于 `--no-source-fallback` |
+| `--cleanup-toolchain` / `--keep-toolchain` | 交互询问（默认清理）；`--yes` 时保留 | 源码构建后是否清理工具链目录（默认 `/opt/ds-panel/toolchain`）；`--cleanup-toolchain` 立即清理，`--keep-toolchain` 保留以便后续使用，卸载时保留的工具链也会被清理 |
+| `--rebuild-frontend` | 关闭 | 强制重新构建前端；默认仅在源码缺少 `web/dist` 时自动安装 Node.js（含 npm）并执行 `npm ci && npm run build`，已有提交的前端产物时直接嵌入无需 Node |
 | `--no-systemd` | 关闭 | 不注册系统服务，仅生成配置与 `run.sh` |
 | `--start` / `--no-start` | 启动（`--no-systemd` 时不启动） | 安装后是否启动服务 |
 | `--open-firewall` / `--no-firewall` | `--yes` 时不放行 | 是否自动放行 firewalld / ufw 端口 |
 
 ### 非交互安装示例
 
-本机原生安装（自动安装本机 PostgreSQL 15+ 并从源码构建）：
+本机原生安装（自动安装本机 PostgreSQL 15+，Release 不可用时自动回退源码构建）：
 
 ```sh
 bash <(curl -fsSL https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scripts/install.sh) \
-  --yes --method native --db local --from-source --port 8080
+  --yes --method native --db local --port 8080
 ```
 
 外部数据库（由脚本代建库，管理员口令经环境变量传入）：
@@ -86,7 +89,7 @@ export DS_INSTALL_DB_ADMIN_PASSWORD='你的管理员口令'
 curl -fsSL https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scripts/install.sh \
   | bash -s -- --yes --method native --db external \
       --db-host 10.0.0.20 --db-port 5432 --db-name ds_panel \
-      --db-admin-user postgres --from-source
+      --db-admin-user postgres
 unset DS_INSTALL_DB_ADMIN_PASSWORD
 ```
 
@@ -132,6 +135,8 @@ sudo bash scripts/install.sh uninstall --yes
 #（不会卸载 PostgreSQL 软件包；Docker 模式会停止容器，--purge 时连同数据卷删除）
 sudo bash scripts/install.sh uninstall --yes --purge
 ```
+
+卸载（无论是否 `--purge`）都会一并删除 `/opt/ds-panel/toolchain` 下保留的源码构建工具链，不会卸载系统包管理器已安装的基础依赖。源码构建工具链只下载并校验后放入独立目录（不覆盖系统已有 Go/Node）：Go 取自 `go.dev` 官方二进制包（按源码 `go.mod` 版本要求选择），Node.js 在 glibc 发行版上取自官方 Node 24 二进制包，在 Alpine/musl 上优先使用 `apk` 的 `nodejs`、`npm` 软件包（版本不满足前端构建要求时回退到带 SHA256 校验的 musl 构建包）；构建缓存与下载临时文件在脚本退出或中断时自动清理。
 
 若原生安装时使用了 `--no-systemd`，修复时也请加上 `--no-systemd`。升级版本优先使用管理后台升级，或备份后替换二进制并按[升级](../docs/ops/upgrade.md)执行迁移；不要重跑安装覆盖数据。
 
