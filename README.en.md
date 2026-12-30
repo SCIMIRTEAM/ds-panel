@@ -19,6 +19,30 @@ It is a Go server with an embedded Vue 3 frontend and uses PostgreSQL. Current s
 
 ## Quick start
 
+### One-line install script (Linux)
+
+Run on a Linux server (non-root users are elevated via sudo):
+
+```sh
+# With curl
+bash <(curl -fsSL https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scripts/install.sh)
+
+# Or with wget
+bash <(wget -qO- https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scripts/install.sh)
+```
+
+The Chinese-language interactive wizard lets you choose native (systemd/OpenRC) or Docker Compose, and a local or external PostgreSQL database, installing required dependencies automatically. Supported systems: Ubuntu 20.04+, Debian 11+, RHEL / CentOS Stream / Rocky / Alma / Fedora, openSUSE Leap, Arch, and Alpine (amd64 / arm64).
+
+There is no formal GitHub Release yet. For a native binary install, add `--from-source` (arguments go after `<(...)`) to build from source with Go 1.27+:
+
+```sh
+bash <(curl -fsSL https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scripts/install.sh) --from-source
+```
+
+See [Installation and configuration](deploy/README.md) (in Chinese) for non-interactive options, repair, and uninstall. After installation, open the URL printed in the terminal and enter the one-time installation code (valid for 15 minutes).
+
+### Manual build from source (alternative)
+
 Requires Go 1.27, Node.js 24, npm and PostgreSQL 15+. Create an empty database as described in [Database](deploy/README.md#数据库).
 
 ```sh

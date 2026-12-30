@@ -19,6 +19,30 @@ DS-Panel 是一个自托管的云服务器销售与管理面板，包含用户�
 
 ## 快速开始
 
+### 一键安装脚本（Linux）
+
+在 Linux 服务器上执行（非 root 用户会自动通过 sudo 提权）：
+
+```sh
+# 使用 curl
+bash <(curl -fsSL https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scripts/install.sh)
+
+# 或使用 wget
+bash <(wget -qO- https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scripts/install.sh)
+```
+
+脚本提供中文交互引导，可选择原生（systemd/OpenRC）或 Docker Compose、本机自动安装或外部 PostgreSQL，并自动安装依赖。支持 Ubuntu 20.04+、Debian 11+、RHEL / CentOS Stream / Rocky / Alma / Fedora、openSUSE Leap、Arch、Alpine（amd64 / arm64）。
+
+目前仓库尚无正式 Release，原生安装二进制时需加 `--from-source` 用 Go 1.27+ 从源码构建（参数写在 `<(...)` 之后）：
+
+```sh
+bash <(curl -fsSL https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scripts/install.sh) --from-source
+```
+
+非交互参数、修复与卸载说明见[安装与配置](deploy/README.md)。安装完成后按终端提示的地址打开安装向导，输入一次性安装码（15 分钟内有效）。
+
+### 从源码手动构建（备选）
+
 需要 Go 1.27、Node.js 24、npm 和 PostgreSQL 15+。先按[数据库说明](deploy/README.md#数据库)创建空数据库。
 
 ```sh

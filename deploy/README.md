@@ -6,6 +6,137 @@ Docker Compose 和 Windows 原生部署均为实验性功能。
 
 ## Linux 原生部署
 
+推荐使用 Linux 一键引导脚本 `scripts/install.sh`（支持原生与 Docker Compose）。支持 Ubuntu 20.04+、Debian 11+、RHEL / CentOS Stream / Rocky / Alma / Fedora、openSUSE Leap、Arch、Alpine（amd64 与 arm64），会自动安装系统依赖（含 PostgreSQL 15+ 或 Docker + Compose v2），非 root 用户通过 `sudo` 提权。
+
+在线运行（任选 curl 或 wget）：
+
+```sh
+bash <(curl -fsSL https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scripts/install.sh)
+bash <(wget -qO- https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scripts/install.sh)
+```
+
+在已克隆的仓库根目录也可直接执行 `bash scripts/install.sh`。
+
+### 交互流程概要
+
+不带参数且在终端中运行时，按中文引导依次选择：
+
+1. 安装方式：原生（默认，推荐）或 Docker Compose。
+2. 数据库（原生模式）：自动安装并初始化本机 PostgreSQL 15+（默认），或使用外部 PostgreSQL。选外部库时可提供管理员账号由脚本代建库和隔离角色（口令不回显），也可不提供、稍后在网页向导填写迁移与运行账号凭据。
+3. 域名与 HTTPS：可选绑定域名并开启内置 ACME 自动 HTTPS（监听 80/443），默认保持 HTTP。
+4. 应用监听端口（默认 8080）与开放范围（原生默认 `0.0.0.0`，Docker 默认 `127.0.0.1`），以及检测到 firewalld / ufw 时是否放行端口。
+5. 核对配置摘要（不含口令）后确认安装。
+
+脚本默认从 GitHub Release 下载二进制并校验 SHA256；目前仓库尚无正式 Release，原生安装请加 `--from-source` 用本机 Go 1.27+ 构建。重复运行时若检测到已有安装，脚本不会覆盖配置或重新初始化数据，只会提示退出或执行修复。
+
+### 安装目录与服务管理（原生模式）
+
+| 路径 | 内容 |
+| --- | --- |
+| `/opt/ds-panel` | 程序二进制、`run.sh` 启动脚本及许可证文件 |
+| `/etc/ds-panel` | 环境配置 `ds-panel.env`、非敏感元数据 `install.meta`、根密钥 `keys/root.key`、随包库凭据文件（权限 0600/0700，属主 `ds-panel`） |
+| `/var/lib/ds-panel` | 站点数据目录（属主 `ds-panel:ds-panel`，权限 0700） |
+| `/etc/systemd/system/ds-panel.service` 或 `/etc/init.d/ds-panel` | systemd 单元或 OpenRC 脚本（指定 `--no-systemd` 时不创建） |
+
+- 使用 systemd：`systemctl status ds-panel`、`systemctl restart ds-panel`、`journalctl -u ds-panel -f`。
+- 使用 OpenRC：`rc-service ds-panel status|restart`，日志在 `/var/log/ds-panel/ds-panel.log`。
+- 指定 `--no-systemd` 或未检测到运行中的 init 系统：执行 `/opt/ds-panel/run.sh` 前台启动。
+
+数据库模式说明：
+
+- 本机建库或外部库代建库（提供了 `--db-admin-user`）：使用「随包数据库」模式，脚本已生成迁移与运行账号口令文件，网页向导中选择**随包数据库**即可，无需手填口令。
+- 外部库仅写地址（未提供管理员口令）：使用「外部数据库」模式，需在网页向导中选择**外部数据库**并填写迁移与运行账号凭据。非回环外部库要求 TLS `verify-full`。
+
+### 主要参数
+
+参数均支持 `DS_INSTALL_` 前缀环境变量（如 `DS_INSTALL_METHOD`、`DS_INSTALL_DB`、`DS_INSTALL_DB_URL`、`DS_INSTALL_PORT`、`DS_INSTALL_FROM_SOURCE`）。外部库管理员口令建议通过环境变量 `DS_INSTALL_DB_ADMIN_PASSWORD` 传入，避免留在命令行历史中。完整选项运行 `bash scripts/install.sh --help` 查看。
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `-y`、`--yes` | 关闭 | 非交互模式，按参数与默认值执行 |
+| `--method native\|docker` | `native` | 安装方式：原生或 Docker Compose |
+| `--db local\|external` | `local` | 本机自动安装 PostgreSQL 15+，或使用外部数据库 |
+| `--db-url URL` / `--db-host HOST` | 无 | 外部库连接 URL，或主机 IP / 域名 |
+| `--db-port PORT` | `5432` | 外部库端口 |
+| `--db-name NAME` / `--db-schema NAME` | `ds_panel` | 数据库名与 schema（小写字母、数字、下划线，不能以数字开头） |
+| `--db-admin-user USER` | 无 | 外部库管理员账号，配合 `DS_INSTALL_DB_ADMIN_PASSWORD` 由脚本代建库与角色 |
+| `--port PORT` | `8080` | 应用端口（`--tls auto` 时使用 80/443 监听项） |
+| `--listen-addr ADDR` | `0.0.0.0`（Docker 为 `127.0.0.1`） | 应用监听地址 |
+| `--domain DOMAIN` | 无 | 站点域名 |
+| `--tls off\|auto` / `--tls-mode` | `off` | `auto` 开启内置 ACME 自动 HTTPS；`--acme-email EMAIL` 设置联系邮箱 |
+| `--from-source` / `--source-dir DIR` | 关闭 | 用 Go 1.27+ 源码构建；`--source-dir` 指定本地源码目录，省略时自动下载源码包 |
+| `--version VER` | `latest` | 指定 Release 标签（发布正式版本后可用） |
+| `--no-systemd` | 关闭 | 不注册系统服务，仅生成配置与 `run.sh` |
+| `--start` / `--no-start` | 启动（`--no-systemd` 时不启动） | 安装后是否启动服务 |
+| `--open-firewall` / `--no-firewall` | `--yes` 时不放行 | 是否自动放行 firewalld / ufw 端口 |
+
+### 非交互安装示例
+
+本机原生安装（自动安装本机 PostgreSQL 15+ 并从源码构建）：
+
+```sh
+bash <(curl -fsSL https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scripts/install.sh) \
+  --yes --method native --db local --from-source --port 8080
+```
+
+外部数据库（由脚本代建库，管理员口令经环境变量传入）：
+
+```sh
+export DS_INSTALL_DB_ADMIN_PASSWORD='你的管理员口令'
+curl -fsSL https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scripts/install.sh \
+  | bash -s -- --yes --method native --db external \
+      --db-host 10.0.0.20 --db-port 5432 --db-name ds_panel \
+      --db-admin-user postgres --from-source
+unset DS_INSTALL_DB_ADMIN_PASSWORD
+```
+
+不自动建库的外部数据库（向导中再填迁移/运行凭据）：加 `--db external --db-host 10.0.0.20`，去掉 `--db-admin-user` 即可。
+
+Docker Compose 安装：
+
+```sh
+bash <(curl -fsSL https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scripts/install.sh) \
+  --yes --method docker --port 8080
+```
+
+### 安装码获取方式
+
+一次性安装码有效期 15 分钟，只在终端直接输出，不写入脚本日志或配置文件。
+
+- **交互终端安装**：标准输出为终端且数据目录为空时，脚本会自动执行初始化（原生执行 `ds-panel init`，Docker 执行 `setup init`）并当场打印安装码。
+- **非终端环境安装**（如 CI、后台重定向）后手动获取，或安装码过期重签：
+  - 原生模式首次初始化（数据目录为空且未生成根密钥时）：
+    ```sh
+    sudo -u ds-panel bash -c 'set -a; . /etc/ds-panel/ds-panel.env; set +a; /opt/ds-panel/ds-panel init'
+    ```
+  - 原生模式已完成初始化但安装码过期（重签新码）：
+    ```sh
+    sudo -u ds-panel bash -c 'set -a; . /etc/ds-panel/ds-panel.env; set +a; /opt/ds-panel/ds-panel reissue-code'
+    ```
+  - Docker 模式在部署目录（在线下载默认 `/opt/ds-panel/src/deploy`，见脚本输出的部署目录）的**交互终端**中运行 `sudo docker compose run --rm --no-deps setup init`（首次）或 `sudo docker compose run --rm --no-deps setup reissue-code`（重签）。`init` 拒绝重复初始化已有数据。
+
+拿到安装码后按[安装向导](#安装向导)完成网页配置；原生「随包数据库」无需手填数据库口令。
+
+### 修复与卸载
+
+`repair` 和 `uninstall` 都会根据 `/etc/ds-panel/install.meta` 与现有配置操作：
+
+```sh
+# 修复：重写 run.sh 与服务文件、修正属主与权限，并重启服务（不覆盖数据与密钥）
+sudo bash scripts/install.sh repair --yes
+
+# 卸载但保留数据、配置、根密钥与数据库（交互模式会询问；--yes 默认保留数据）
+sudo bash scripts/install.sh uninstall --yes
+
+# 彻底卸载：删除程序、配置、数据、日志与 ds-panel 系统账号，并删除脚本创建的本机库和角色
+#（不会卸载 PostgreSQL 软件包；Docker 模式会停止容器，--purge 时连同数据卷删除）
+sudo bash scripts/install.sh uninstall --yes --purge
+```
+
+若原生安装时使用了 `--no-systemd`，修复时也请加上 `--no-systemd`。升级版本优先使用管理后台升级，或备份后替换二进制并按[升级](../docs/ops/upgrade.md)执行迁移；不要重跑安装覆盖数据。
+
+### 手动源码构建（备选）
+
 需要 Go 1.27、Node.js 24（含 npm）和 PostgreSQL 15 及以上版本。先按[数据库](#数据库)准备数据库，然后在仓库根目录构建：
 
 ```sh
@@ -30,30 +161,27 @@ export DS_KEY_FILE="$HOME/.ds-panel/keys/root.key"
 
 ## Docker Compose
 
-需要 Linux、Docker Engine 和 Compose v2。应用使用主机网络，默认只监听回环地址。
+Compose 部署为实验性功能，使用主机网络。可直接用一键脚本安装（自动安装 Docker Engine 与 Compose v2、生成 `.env`、构建镜像并启动），也可按下方[手动方式](#手动使用-compose-安装)操作。
 
-在交互终端中，从仓库根目录运行：
+在仓库根目录或在线运行：
 
 ```sh
+# 交互引导选择 Docker Compose
 bash scripts/install.sh
+
+# 非交互指定 Docker 模式
+sudo bash scripts/install.sh --yes --method docker --port 8080
 ```
 
-| 参数 | 默认值 | 说明 |
-| --- | --- | --- |
-| `--app-port PORT` | `8080` | 应用端口 |
-| `--pg-port PORT` | `55432` | PostgreSQL 在主机上的端口 |
-| `--tls-mode MODE` | `off` | `off`（反向代理/仅 HTTP）或 `auto`（自动 HTTPS） |
-| `--acme-email EMAIL` | 无 | ACME 账号邮箱，也可用环境变量 `DS_ACME_EMAIL` |
-| `--http-listen ADDR` | `:80` | 自动 HTTPS 的 HTTP 监听地址（`DS_HTTP_LISTEN`） |
-| `--https-listen ADDR` | `:443` | 自动 HTTPS 的 HTTPS 监听地址（`DS_HTTPS_LISTEN`） |
-| `--deploy-dir DIR` | 本地 `deploy/` | 使用已有的部署目录 |
-| `--work-dir DIR` | `./ds-panel` | 下载源码的存放目录 |
-| `--skip-build` | 关闭 | 复用已有的 `ds-panel:local` 镜像；不存在则失败 |
-| `-h`、`--help` | | 显示帮助 |
+脚本行为说明：
 
-脚本会复用已有的 `ds-panel:local` 镜像，并拒绝重新初始化已有站点。脚本不会安装系统软件包。如需自定义端口，请先将 `deploy/.env.example` 复制为 `deploy/.env`，设置 `DS_LISTEN` 和 `DS_PG_PORT` 后再运行脚本，这样后续 Compose 命令会使用相同端口。
+- 自动安装依赖：缺失时通过系统包管理器或 `get.docker.com` 安装 Docker Engine 与 Compose v2，并启动 Docker 服务。
+- `deploy/.env` 由脚本按所选参数写入（权限 0600）；未找到本地 `deploy/` 时会下载源码包到 `/opt/ds-panel/src`（可用 `--work-dir` 修改），使用其中的 `deploy/` 目录，也可通过 `--deploy-dir` 指定已有目录。
+- 默认复用已存在的 `ds-panel:local` 镜像；不存在时执行 `docker compose build app` 构建，`--skip-build` 表示只复用已有镜像（不存在则报错）。Docker 模式本身就是从源码构建镜像，无需加 `--from-source`。
+- 端口冲突（应用端口、`--pg-port` 默认 55432）会在写入前报错。检测到已存在的 Docker 卷 `ds-panel_data` 时拒绝重复初始化，防止覆盖站点数据。
+- Docker 模式特有的监听与数据库参数：应用监听地址默认 `127.0.0.1`（对外开放加 `--listen-addr 0.0.0.0`），主机数据库端口用 `--pg-port`（默认 `55432`）调整；`--domain`、`--tls auto`、`--acme-email` 与原生模式相同。
 
-没有本地代码时，脚本可通过 `DS_PANEL_REPO` 和 `DS_PANEL_REF`（默认 `main`）下载源码，或从 `DS_PANEL_ARCHIVE_URL` 下载 tar.gz，并可选用 `DS_PANEL_ARCHIVE_SHA256` 校验。
+Docker 模式安装后的安装码获取（重签）、安装完成后移除安装覆盖文件（`docker compose up -d --force-recreate db app`）及数据卷说明，见下方各节。卸载时无需再指定 `--method docker`：以 Docker 模式安装后执行 `sudo bash scripts/install.sh uninstall`（保留数据卷）或加 `--yes --purge`（删除数据卷），脚本会依据 `install.meta` 清理对应 Compose 项目。
 
 ### 手动使用 Compose 安装
 
@@ -65,7 +193,7 @@ docker compose run --rm --no-deps setup init
 docker compose -f docker-compose.yml -f install.yml up -d db app
 ```
 
-初始化容器不连接网络，也不保存日志。不要重定向它的输出。在安装向导中选择随包数据库。
+初始化容器必须在交互终端中运行（`setup` 要求输出为终端）。它不连接网络，也不保存日志，不要重定向它的输出。安装码过期时可将 `init` 换成 `reissue-code`。在安装向导中选择随包数据库。
 
 ### 安装完成后
 
@@ -206,7 +334,7 @@ export DS_TRUSTED_PROXY=127.0.0.1
 DS-Panel 支持两种 HTTPS 运行方式，安装时可用 `scripts/install.sh --tls-mode auto` 或 `scripts/install.ps1 -TlsMode auto` 开启，也可事后在配置中修改：
 
 - **自动 HTTPS 模式（`DS_TLS_MODE=auto`）**：应用直接监听 `DS_HTTP_LISTEN`（默认 `:80`）与 `DS_HTTPS_LISTEN`（默认 `:443`），内置 ACME 自动签发与续期，支持 HTTP-01 和 TLS-ALPN-01 挑战。域名需已解析到本机，且公网能访问对应端口；建议将 `DS_ORIGIN` 设为 `https://主域名`。Compose 使用主机网络，监听地址会直接绑定在宿主机上。
-- **反向代理 / 仅 HTTP 模式（默认 `DS_TLS_MODE=off`）**：应用只监听 `DS_LISTEN`（默认 `127.0.0.1:8080`）。由 Nginx、Caddy 等反向代理终止 TLS 时按上文设置 `DS_ORIGIN` 和 `DS_TRUSTED_PROXY`；仅内网使用时可直接通过 HTTP 访问。
+- **反向代理 / 仅 HTTP 模式（默认 `DS_TLS_MODE=off`）**：应用只监听 `DS_LISTEN`（一键脚本原生安装默认 `0.0.0.0:8080` 且 `DS_ORIGIN=http://127.0.0.1:8080`，手动运行默认 `127.0.0.1:8080`）。由 Nginx、Caddy 等反向代理终止 TLS 时按上文设置 `DS_ORIGIN` 和 `DS_TRUSTED_PROXY`；仅内网使用时可通过回环或 SSH 隧道访问 HTTP。
 
 常用配置项（Compose 写在 `deploy/.env`，原生部署设为服务环境变量）：
 
