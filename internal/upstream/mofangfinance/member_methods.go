@@ -3,7 +3,6 @@ package mofangfinance
 import (
 	"context"
 	"strings"
-	"time"
 
 )
 
@@ -50,15 +49,6 @@ func (a *Adapter) ProductStocks(ctx context.Context, accountID string, ids []str
 	return c.ProductStocks(ctx, ids)
 }
 
-// HostDetail reads one host with its live status, addresses and expiry.
-func (a *Adapter) HostDetail(ctx context.Context, accountID, hostID string) (*Host, error) {
-	c, err := a.open(ctx, accountID)
-	if err != nil {
-		return nil, err
-	}
-	return c.Host(ctx, hostID)
-}
-
 // HostIndex lists normalized statuses of every visible host.
 func (a *Adapter) HostIndex(ctx context.Context, accountID string) (map[string]string, bool, error) {
 	c, err := a.open(ctx, accountID)
@@ -66,60 +56,6 @@ func (a *Adapter) HostIndex(ctx context.Context, accountID string) (map[string]s
 		return nil, false, err
 	}
 	return c.ListHostIDs(ctx)
-}
-
-// PowerStatus reads the live power state and its description.
-func (a *Adapter) PowerStatus(ctx context.Context, accountID, hostID string) (string, string, error) {
-	c, err := a.open(ctx, accountID)
-	if err != nil {
-		return "", "", err
-	}
-	return c.PowerDetail(ctx, hostID)
-}
-
-// VNC returns the console endpoint of a host.
-func (a *Adapter) VNC(ctx context.Context, accountID, hostID string) (*VNCInfo, error) {
-	c, err := a.open(ctx, accountID)
-	if err != nil {
-		return nil, err
-	}
-	return c.VNC(ctx, hostID)
-}
-
-// OSList lists reinstallable images.
-func (a *Adapter) OSList(ctx context.Context, accountID, hostID string) ([]OS, error) {
-	c, err := a.open(ctx, accountID)
-	if err != nil {
-		return nil, err
-	}
-	return c.OSList(ctx, hostID)
-}
-
-// ResetPassword changes the host password.
-func (a *Adapter) ResetPassword(ctx context.Context, accountID, hostID, password string) error {
-	c, err := a.open(ctx, accountID)
-	if err != nil {
-		return err
-	}
-	return c.ResetPassword(ctx, hostID, password)
-}
-
-// MonitorChart returns metric points and the display unit of one chart.
-func (a *Adapter) MonitorChart(ctx context.Context, accountID, hostID, metric string, start, end time.Time) ([]MetricPoint, string, error) {
-	c, err := a.open(ctx, accountID)
-	if err != nil {
-		return nil, "", err
-	}
-	return c.MonitorChart(ctx, hostID, metric, start, end)
-}
-
-// Logs returns the upstream product log of a host.
-func (a *Adapter) Logs(ctx context.Context, accountID, hostID string) ([]HostLog, error) {
-	c, err := a.open(ctx, accountID)
-	if err != nil {
-		return nil, err
-	}
-	return c.Logs(ctx, hostID)
 }
 
 // Rescue toggles the rescue system.

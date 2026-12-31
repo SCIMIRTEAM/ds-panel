@@ -67,6 +67,7 @@ func (a *Adapter) Capabilities(context.Context, upstream.AccountRef) (upstream.C
 	return upstream.CapabilitySet{
 		Catalog: true, AdapterVersion: a.Version(), Cycles: []string{"month", "quarter", "year"},
 		Provision: true, Renew: true, SyncStatus: true, Power: true, Reinstall: true,
+		HostDetail: true, PowerStatus: true, OSList: true, ResetPassword: true, VNC: true, Monitor: true,
 		Suspend: false, Resume: false, Terminate: false, Idempotent: false, AsyncQuery: true,
 	}, nil
 }

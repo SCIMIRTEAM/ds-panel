@@ -798,10 +798,10 @@ func TestHostModuleActionsControlsAndRefund(t *testing.T) {
 			t.Fatalf("finance power %s failed: %+v %v", act, res, err)
 		}
 	}
-	if st, err := a.PowerStatus(ctx, ref); err != nil || st != "off" {
-		t.Fatalf("PowerStatus failed: %q %v", st, err)
+	if st, err := a.PowerStatus(ctx, ref); err != nil || st.Status != upstream.PowerOff {
+		t.Fatalf("PowerStatus failed: %+v %v", st, err)
 	}
-	if res, err := a.ResetPassword(ctx, ref, newPass); err != nil || res.Outcome != upstream.OutcomeSucceeded {
+	if res, err := a.ResetPassword(ctx, upstream.ResetPasswordRequest{Instance: ref, Password: newPass}); err != nil || res.Outcome != upstream.OutcomeSucceeded {
 		t.Fatalf("ResetPassword failed: %+v %v", res, err)
 	}
 	if res, err := a.Reinstall(ctx, upstream.ReinstallRequest{Instance: ref, OSID: "9", OSGroup: "linux", Password: newPass}); err != nil || res.Outcome != upstream.OutcomeSucceeded {
@@ -811,7 +811,7 @@ func TestHostModuleActionsControlsAndRefund(t *testing.T) {
 	if res, err := a.Reinstall(ctx, upstream.ReinstallRequest{Instance: ref, OSID: "9"}); err != nil || res.Outcome != upstream.OutcomeSucceeded {
 		t.Fatalf("Reinstall with lookup group failed: %+v %v", res, err)
 	}
-	if u, err := a.VNC(ctx, ref); err != nil || u != "https://panel.invalid/console?token=abc" {
+	if u, err := a.VNC(ctx, ref); err != nil || u.PageURL != "https://panel.invalid/console?token=abc" {
 		t.Fatalf("VNC valid URL failed: %q %v", u, err)
 	}
 	// VNC URL validation: reject non-http(s), missing host, userinfo, empty.
@@ -831,7 +831,7 @@ func TestHostModuleActionsControlsAndRefund(t *testing.T) {
 		}
 	}
 	vncURL.Store("http://panel.invalid:8080/vnc")
-	if u, err := a.VNC(ctx, ref); err != nil || u != "http://panel.invalid:8080/vnc" {
+	if u, err := a.VNC(ctx, ref); err != nil || u.PageURL != "http://panel.invalid:8080/vnc" {
 		t.Fatalf("VNC http URL failed: %q %v", u, err)
 	}
 
@@ -853,7 +853,7 @@ func TestHostModuleActionsControlsAndRefund(t *testing.T) {
 	if _, err := a.VNC(ctx, ref); !errors.Is(err, upstream.ErrUnsupported) {
 		t.Errorf("common VNC should be unsupported, got %v", err)
 	}
-	if _, err := a.ResetPassword(ctx, ref, newPass); !errors.Is(err, upstream.ErrUnsupported) {
+	if _, err := a.ResetPassword(ctx, upstream.ResetPasswordRequest{Instance: ref, Password: newPass}); !errors.Is(err, upstream.ErrUnsupported) {
 		t.Errorf("common ResetPassword should be unsupported, got %v", err)
 	}
 	if _, err := a.Reinstall(ctx, upstream.ReinstallRequest{Instance: ref, OSID: "9", OSGroup: "linux"}); !errors.Is(err, upstream.ErrUnsupported) {
@@ -867,8 +867,8 @@ func TestHostModuleActionsControlsAndRefund(t *testing.T) {
 			t.Fatalf("dcim power %s failed: %+v %v", act, res, err)
 		}
 	}
-	if st, err := a.PowerStatus(ctx, ref); err != nil || st != "off" {
-		t.Fatalf("dcim PowerStatus failed: %q %v", st, err)
+	if st, err := a.PowerStatus(ctx, ref); err != nil || st.Status != upstream.PowerOff {
+		t.Fatalf("dcim PowerStatus failed: %+v %v", st, err)
 	}
 	if _, err := a.VNC(ctx, ref); err != nil {
 		t.Fatalf("dcim VNC failed: %v", err)
@@ -878,7 +878,7 @@ func TestHostModuleActionsControlsAndRefund(t *testing.T) {
 			t.Errorf("dcim should reject %s, got %v", act, err)
 		}
 	}
-	if _, err := a.ResetPassword(ctx, ref, newPass); !errors.Is(err, upstream.ErrUnsupported) {
+	if _, err := a.ResetPassword(ctx, upstream.ResetPasswordRequest{Instance: ref, Password: newPass}); !errors.Is(err, upstream.ErrUnsupported) {
 		t.Errorf("dcim ResetPassword should be unsupported, got %v", err)
 	}
 	if _, err := a.Reinstall(ctx, upstream.ReinstallRequest{Instance: ref, OSID: "9", OSGroup: "linux"}); !errors.Is(err, upstream.ErrUnsupported) {
@@ -897,7 +897,7 @@ func TestHostModuleActionsControlsAndRefund(t *testing.T) {
 		if _, err := a.VNC(ctx, ref); !errors.Is(err, upstream.ErrUnsupported) {
 			t.Errorf("%s VNC should be unsupported, got %v", mod, err)
 		}
-		if _, err := a.ResetPassword(ctx, ref, newPass); !errors.Is(err, upstream.ErrUnsupported) {
+		if _, err := a.ResetPassword(ctx, upstream.ResetPasswordRequest{Instance: ref, Password: newPass}); !errors.Is(err, upstream.ErrUnsupported) {
 			t.Errorf("%s ResetPassword should be unsupported, got %v", mod, err)
 		}
 		if _, err := a.Reinstall(ctx, upstream.ReinstallRequest{Instance: ref, OSID: "9", OSGroup: "linux"}); !errors.Is(err, upstream.ErrUnsupported) {

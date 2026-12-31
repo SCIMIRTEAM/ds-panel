@@ -292,19 +292,19 @@ func (a *Adapter) Power(ctx context.Context, r upstream.PowerRequest) (upstream.
 
 // PowerStatus queries GET /console/v1/{module}/{id}/status on supported modules
 // (remf_finance_common and remf_finance_dcim).
-func (a *Adapter) PowerStatus(ctx context.Context, ref upstream.InstanceRef) (string, error) {
+func (a *Adapter) PowerStatus(ctx context.Context, ref upstream.InstanceRef) (upstream.PowerInfo, error) {
 	if !mofang.ValidID(ref.RemoteID) {
-		return "", mofang.ErrResponse
+		return upstream.PowerInfo{}, mofang.ErrResponse
 	}
 	s, err := a.Open(ctx, ref.AccountID)
 	if err != nil {
-		return "", err
+		return upstream.PowerInfo{}, err
 	}
 	res, err := hostOperation(ctx, s, ref.RemoteID, "status", nil)
 	if err != nil {
-		return "", err
+		return upstream.PowerInfo{}, err
 	}
-	return normalizePowerStatus(res.Data().Str("status"), res.Data().Str("desc")), nil
+	return upstream.MapUpstreamPower(res.Data().Str("status"), res.Data().Str("desc")), nil
 }
 
 func normalizePowerStatus(raw, desc string) string {
@@ -326,8 +326,9 @@ func normalizePowerStatus(raw, desc string) string {
 }
 
 // ResetPassword invokes crack_pass with {password, force:"off"} on remf_finance_common.
-func (a *Adapter) ResetPassword(ctx context.Context, ref upstream.InstanceRef, password string) (upstream.OperationResult, error) {
-	if !mofang.ValidID(ref.RemoteID) || password == "" || strings.ContainsAny(password, "\r\n\x00") {
+func (a *Adapter) ResetPassword(ctx context.Context, req upstream.ResetPasswordRequest) (upstream.OperationResult, error) {
+	ref := req.Instance
+	if !mofang.ValidID(ref.RemoteID) || req.Password == "" || strings.ContainsAny(req.Password, "\r\n\x00") {
 		return mofang.Rejected(upstream.ErrInvalidRequest)
 	}
 	s, err := a.Open(ctx, ref.AccountID)
@@ -335,7 +336,7 @@ func (a *Adapter) ResetPassword(ctx context.Context, ref upstream.InstanceRef, p
 		return mofang.Failure(err)
 	}
 	_, err = hostOperation(ctx, s, ref.RemoteID, "crack_pass", mofang.Object{
-		"password": password,
+		"password": req.Password,
 		"force":    "off",
 	})
 	if errors.Is(err, upstream.ErrUnsupported) {
@@ -346,23 +347,23 @@ func (a *Adapter) ResetPassword(ctx context.Context, ref upstream.InstanceRef, p
 
 // VNC invokes POST /{module}/{id}/vnc and validates data.url is a clean
 // http/https URL with host and without userinfo.
-func (a *Adapter) VNC(ctx context.Context, ref upstream.InstanceRef) (string, error) {
+func (a *Adapter) VNC(ctx context.Context, ref upstream.InstanceRef) (upstream.VNCInfo, error) {
 	if !mofang.ValidID(ref.RemoteID) {
-		return "", mofang.ErrResponse
+		return upstream.VNCInfo{}, mofang.ErrResponse
 	}
 	s, err := a.Open(ctx, ref.AccountID)
 	if err != nil {
-		return "", err
+		return upstream.VNCInfo{}, err
 	}
 	res, err := hostOperation(ctx, s, ref.RemoteID, "vnc", mofang.Object{})
 	if err != nil {
-		return "", err
+		return upstream.VNCInfo{}, err
 	}
 	rawURL := strings.TrimSpace(res.Data().Str("url"))
 	if !validVNCURL(rawURL) {
-		return "", ErrInvalidVNCURL
+		return upstream.VNCInfo{}, ErrInvalidVNCURL
 	}
-	return rawURL, nil
+	return upstream.VNCInfo{PageURL: rawURL}, nil
 }
 
 func validVNCURL(raw string) bool {

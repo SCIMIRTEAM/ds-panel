@@ -47,6 +47,11 @@ func New(load mofang.Loader, proxy *platform.OutboundProxy) *Adapter {
 func (a *Adapter) Capabilities(context.Context, upstream.AccountRef) (upstream.CapabilitySet, error) {
 	caps := mofang.Capabilities(PluginID)
 	caps.AsyncQuery = true
+	caps.HostDetail = true
+	caps.PowerStatus = true
+	caps.OSList = true
+	caps.ResetPassword = true
+	caps.VNC = true
 	return caps, nil
 }
 
