@@ -47,3 +47,6 @@ var OperationCheckpoint string
 
 //go:embed 015_catalog_diagnostics.sql
 var CatalogDiagnostics string
+
+//go:embed 016_instance_display.sql
+var InstanceDisplay string

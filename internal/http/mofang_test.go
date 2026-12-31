@@ -205,13 +205,13 @@ func TestMofangWorkerCheckpointsAndV10Termination(t *testing.T) {
 			}
 			json.NewEncoder(w).Encode(data{"status": "success", "code": "Paid"})
 		case "/console/v1/order/501":
-			json.NewEncoder(w).Encode(data{"status": 200, "data": data{"status": "Paid", "hosts": []data{{"id": 601}}}})
+			json.NewEncoder(w).Encode(data{"status": 200, "data": data{"order": data{"id": 501, "status": "Paid", "items": []data{{"host_id": 601}}}}})
 		case "/console/v1/host/601":
 			st := "Active"
 			if v10HostDeleted.Load() {
 				st = "Deleted"
 			}
-			json.NewEncoder(w).Encode(data{"status": 200, "data": data{"host": data{"status": st, "due_time": 2000000000}}})
+			json.NewEncoder(w).Encode(data{"status": 200, "data": data{"host": data{"id": 601, "status": st, "due_time": 2000000000}}})
 		case "/console/v1/refund/host/601/refund":
 			if v10Refund404.Load() {
 				http.NotFound(w, r)
@@ -348,40 +348,22 @@ func TestMofangWorkerCheckpointsAndV10Termination(t *testing.T) {
 	requireSQL(t, db, `SELECT status='active' AND termination_intent_id IS NULL FROM services WHERE id='`+v10SvcID+`'`)
 	requireSQL(t, db, `SELECT state='rejected' AND error_code='not_supported' FROM service_operations WHERE service_id='`+v10SvcID+`' AND action='terminate'`)
 
-	// V10 admin terminate normal flow: submits refund request -> pending (service stays terminating, order stays paid/not refunded) -> upstream confirms Deleted -> local service becomes terminated.
+	// V10 terminate remains unsupported even when refund plugin is available (matches DeepSky V10 behavior).
 	v10Refund404.Store(false)
 	if err := db.QueryRow(`SELECT version FROM services WHERE id=$1`, v10SvcID).Scan(&v10Ver); err != nil {
 		t.Fatal(err)
 	}
 	owner.fresh()
-	owner.postKeyed("admin/services/terminate", "v10-term-ok", data{"serviceId": v10SvcID, "version": v10Ver, "confirmNo": v10SvcNo, "reason": "admin_terminate"}, 200)
+	owner.postKeyed("admin/services/terminate", "v10-term-unsupported", data{"serviceId": v10SvcID, "version": v10Ver, "confirmNo": v10SvcNo, "reason": "admin_terminate"}, 200)
 	if err := worker2.Drain(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if v10Refunds.Load() != 1 {
-		t.Fatalf("expected 1 refund request, got %d", v10Refunds.Load())
+	if v10Refunds.Load() != 0 {
+		t.Fatalf("V10 terminate must not trigger refund POST, got %d", v10Refunds.Load())
 	}
-	requireSQL(t, db, `SELECT status='terminating' FROM services WHERE id='`+v10SvcID+`'`)
+	requireSQL(t, db, `SELECT status='active' AND termination_intent_id IS NULL FROM services WHERE id='`+v10SvcID+`'`)
 	requireSQL(t, db, `SELECT count(*)=0 FROM orders WHERE pay_state='refunded'`)
-
-	// Poll again while host still Active: still pending, no duplicate POST /refund.
-	execTest(t, db, `UPDATE service_operations SET next_check_at=now()-interval '1 second' WHERE service_id=$1 AND action='terminate' AND state='pending'`, v10SvcID)
-	if err := worker2.Drain(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if v10Refunds.Load() != 1 {
-		t.Fatalf("duplicate refund request on poll: %d", v10Refunds.Load())
-	}
-	requireSQL(t, db, `SELECT status='terminating' FROM services WHERE id='`+v10SvcID+`'`)
-
-	// Upstream confirms host Deleted -> local service becomes terminated.
-	v10HostDeleted.Store(true)
-	execTest(t, db, `UPDATE service_operations SET next_check_at=now()-interval '1 second' WHERE service_id=$1 AND action='terminate' AND state='pending'`, v10SvcID)
-	if err := worker2.Drain(ctx); err != nil {
-		t.Fatal(err)
-	}
-	requireSQL(t, db, `SELECT status='terminated' FROM services WHERE id='`+v10SvcID+`'`)
-	requireSQL(t, db, `SELECT count(*)=0 FROM orders WHERE pay_state='refunded'`)
+	_ = &v10HostDeleted
 
 	// Verify checkpoints, operation events, and audit logs contain zero secrets, JWTs, operate passwords, or raw upstream HTML.
 	var dump string

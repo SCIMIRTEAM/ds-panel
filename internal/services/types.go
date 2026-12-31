@@ -85,34 +85,51 @@ func cryptoJitter(base time.Duration) time.Duration {
 }
 
 type Service struct {
-	ID                     string            `json:"id"`
-	ServiceNo              string            `json:"serviceNo"`
-	UserID                 string            `json:"userId,omitempty"`
-	OriginOrderID          string            `json:"originOrderId"`
-	ProductID              string            `json:"productId"`
-	AccountID              string            `json:"accountId,omitempty"`
-	AccountName            string            `json:"accountName,omitempty"`
-	PluginID               string            `json:"pluginId,omitempty"`
-	RemoteID               string            `json:"remoteId,omitempty"`
-	Name                   string            `json:"name"`
-	Cycle                  string            `json:"cycle"`
-	Options                map[string]string `json:"options"`
-	Status                 string            `json:"status"`
-	LastTrustedStatus      string            `json:"lastTrustedStatus"`
-	RawRemoteStatus        string            `json:"rawRemoteStatus,omitempty"`
-	SuspendReason          string            `json:"suspendReason,omitempty"`
-	ExpiresAt              *time.Time        `json:"expiresAt,omitempty"`
-	RemoteRevision         int64             `json:"remoteRevision"`
-	ObservedAt             *time.Time        `json:"observedAt,omitempty"`
-	LastChangeAt           *time.Time        `json:"lastChangeAt,omitempty"`
-	LastSyncAt             *time.Time        `json:"lastSyncAt,omitempty"`
-	TerminationIntentID    string            `json:"terminationIntentId,omitempty"`
-	TerminationReason      string            `json:"terminationReason,omitempty"`
-	TerminationRequestedAt *time.Time        `json:"terminationRequestedAt,omitempty"`
-	Version                int64             `json:"version"`
-	CreatedAt              time.Time         `json:"createdAt"`
-	ActiveOperation        *OperationSummary `json:"activeOperation,omitempty"`
-	Operations             []Operation       `json:"operations,omitempty"`
+	ID                     string             `json:"id"`
+	ServiceNo              string             `json:"serviceNo"`
+	UserID                 string             `json:"userId,omitempty"`
+	OriginOrderID          string             `json:"originOrderId"`
+	ProductID              string             `json:"productId"`
+	AccountID              string             `json:"accountId,omitempty"`
+	AccountName            string             `json:"accountName,omitempty"`
+	PluginID               string             `json:"pluginId,omitempty"`
+	RemoteID               string             `json:"remoteId,omitempty"`
+	Name                   string             `json:"name"`
+	Cycle                  string             `json:"cycle"`
+	Options                map[string]string  `json:"options"`
+	Status                 string             `json:"status"`
+	LastTrustedStatus      string             `json:"lastTrustedStatus"`
+	RawRemoteStatus        string             `json:"rawRemoteStatus,omitempty"`
+	SuspendReason          string             `json:"suspendReason,omitempty"`
+	ExpiresAt              *time.Time         `json:"expiresAt,omitempty"`
+	RemoteRevision         int64              `json:"remoteRevision"`
+	ObservedAt             *time.Time         `json:"observedAt,omitempty"`
+	LastChangeAt           *time.Time         `json:"lastChangeAt,omitempty"`
+	LastSyncAt             *time.Time         `json:"lastSyncAt,omitempty"`
+	TerminationIntentID    string             `json:"terminationIntentId,omitempty"`
+	TerminationReason      string             `json:"terminationReason,omitempty"`
+	TerminationRequestedAt *time.Time         `json:"terminationRequestedAt,omitempty"`
+	Version                int64              `json:"version"`
+	CreatedAt              time.Time          `json:"createdAt"`
+	ActiveOperation        *OperationSummary  `json:"activeOperation,omitempty"`
+	Operations             []Operation        `json:"operations,omitempty"`
+	IP                     string             `json:"ip,omitempty"`
+	IPs                    []string           `json:"ips,omitempty"`
+	Username               string             `json:"username,omitempty"`
+	Port                   int                `json:"port,omitempty"`
+	OS                     string             `json:"os,omitempty"`
+	CPU                    int                `json:"cpu,omitempty"`
+	MemoryMB               int                `json:"memoryMB,omitempty"`
+	DiskGB                 int                `json:"diskGB,omitempty"`
+	DataDiskGB             int                `json:"dataDiskGB,omitempty"`
+	BandwidthMbps          int                `json:"bandwidthMbps,omitempty"`
+	IPCount                int                `json:"ipCount,omitempty"`
+	Power                  upstream.PowerInfo `json:"power"`
+	DaysLeft               *int               `json:"daysLeft,omitempty"`
+	Actions                []string           `json:"actions"`
+	Capabilities           map[string]bool    `json:"capabilities,omitempty"`
+	LastSyncResult         string             `json:"lastSyncResult,omitempty"`
+	LastSyncError          string             `json:"lastSyncError,omitempty"`
 }
 
 type OperationSummary struct {
@@ -194,6 +211,11 @@ type UpstreamSummary struct {
 	Mock             *mock.State             `json:"mock,omitempty"`
 	Rest             *rest.ConfigSummary     `json:"rest,omitempty"`
 	LastCatalogError *upstream.CatalogIssue  `json:"lastCatalogError,omitempty"`
+	LastSyncAt       *time.Time              `json:"lastSyncAt,omitempty"`
+	NextSyncAt       *time.Time              `json:"nextSyncAt,omitempty"`
+	LastSyncStatus   string                  `json:"lastSyncStatus,omitempty"`
+	LastSyncError    string                  `json:"lastSyncError,omitempty"`
+	StockSyncedAt    *time.Time              `json:"stockSyncedAt,omitempty"`
 }
 
 type RenewInput struct {

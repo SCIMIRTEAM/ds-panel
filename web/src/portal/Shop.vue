@@ -9,7 +9,7 @@ import PillButton from '../ui/PillButton.vue'
 import Segments from '../ui/Segments.vue'
 import Sheet from '../ui/Sheet.vue'
 import { api, message, session } from './api'
-import { cycles, money, specs, type Catalog, type Order, type Price, type Product, type Quote } from './commerce'
+import { cycles, money, type Catalog, type Order, type Price, type Product, type Quote } from './commerce'
 import SnapshotInfo from './SnapshotInfo.vue'
 
 const catalog = ref<Catalog>()
@@ -36,6 +36,18 @@ const filtered = computed(() => {
 })
 function leadPrice(product: Product) { return product.prices[0] }
 function specEntries(product: Product) { return Object.entries(product.optionsSchema) }
+function specTiles(product: Product) {
+  const s = product.specs
+  if (!s) return []
+  return [
+    { label: 'CPU', value: s.cpu ? `${s.cpu} 核` : '—' },
+    { label: '内存', value: s.memoryMB ? (s.memoryMB >= 1024 ? `${Math.round(s.memoryMB / 102.4) / 10} 吉字节` : `${s.memoryMB} 兆字节`) : '—' },
+    { label: '系统盘', value: s.diskGB ? `${s.diskGB} 吉字节` : '—' },
+    { label: '带宽', value: s.bandwidthMbps ? `${s.bandwidthMbps} 兆` : '—' },
+    { label: 'IP 数量', value: s.ipCount ? `${s.ipCount} 个` : '—' },
+  ]
+}
+function stockText(product: Product) { return product.soldOut ? '已售罄' : '现货可购' }
 
 async function load() {
   failure.value = ''
@@ -111,8 +123,15 @@ onMounted(load)
       <Card v-for="(p, i) in filtered" :key="p.id" :entrance="i" class="product">
         <template #title><Icon name="server" module />{{ p.name }}</template>
         <div class="product-body stack">
-          <div class="sku-line"><span v-if="p.group" class="chip">{{ p.group }}</span><span class="chip sku-chip">{{ p.sku }}</span></div>
-          <div v-if="p.specs && specs(p.specs)" class="small secondary">{{ specs(p.specs) }}</div>
+          <div class="sku-line row spread">
+            <div class="row sku-chips"><span v-if="p.group" class="chip">{{ p.group }}</span><span class="chip sku-chip">{{ p.sku }}</span></div>
+            <span class="stock-tag" :class="{ sold: p.soldOut }">{{ stockText(p) }}</span>
+          </div>
+          <div v-if="p.specs" class="spec-tiles">
+            <div v-for="tile in specTiles(p)" :key="tile.label" class="spec-tile">
+              <span>{{ tile.label }}</span><strong>{{ tile.value }}</strong>
+            </div>
+          </div>
           <div v-if="specEntries(p).length" class="spec-chips">
             <span v-for="([key, values]) in specEntries(p)" :key="key" class="spec-chip">
               <span class="spec-key">{{ key }}</span>
@@ -123,14 +142,15 @@ onMounted(load)
 
           <div v-if="leadPrice(p)" class="price-panel">
             <div class="price-top row spread">
-              <span class="section-label">{{ cycles[leadPrice(p)!.cycle] }} · 新购</span>
-              <span class="secondary small">续费 {{ money(leadPrice(p)!.renewMinor, leadPrice(p)!.currency) }}</span>
+              <span class="section-label">{{ cycles[leadPrice(p)!.cycle] }}起</span>
+              <span class="secondary small">最低周期价</span>
             </div>
             <strong class="price-value">{{ money(leadPrice(p)!.amountMinor, leadPrice(p)!.currency) }}</strong>
-            <div v-if="p.prices.length > 1" class="other-plans">
-              <div v-for="plan in p.prices.slice(1)" :key="plan.cycle" class="plan-line row spread">
-                <span class="secondary">{{ cycles[plan.cycle] }}</span>
+            <div class="cycle-plans">
+              <div v-for="plan in p.prices" :key="plan.cycle" class="cycle-plan">
+                <span class="cycle-name">{{ cycles[plan.cycle] }}</span>
                 <strong class="mono">{{ money(plan.amountMinor, plan.currency) }}</strong>
+                <small>续费 {{ money(plan.renewMinor, plan.currency) }}</small>
               </div>
             </div>
           </div>
@@ -221,8 +241,19 @@ onMounted(load)
   letter-spacing: -.02em;
   overflow-wrap: anywhere;
 }
-.other-plans { display: grid; gap: 4px; margin-top: var(--space-xs); padding-top: var(--space-sm); border-top: var(--line) solid var(--divider) }
-.plan-line { font: var(--body-small); flex-wrap: nowrap }
+.stock-tag { flex: none; padding: 3px 10px; border-radius: var(--radius-pill); background: var(--brand-soft); color: var(--brand-primary); font: var(--caption); font-weight: 600 }
+.stock-tag.sold { background: var(--surface-subtle); color: var(--text-secondary) }
+.sku-line { align-items: center; gap: var(--space-xs) }
+.sku-chips { flex-wrap: wrap; gap: 4px; min-width: 0 }
+.spec-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr)); gap: var(--space-xs) }
+.spec-tile { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 10px; border: var(--line) solid var(--border); border-radius: var(--radius-control); background: var(--surface-subtle) }
+.spec-tile span { font: var(--caption); color: var(--text-secondary) }
+.spec-tile strong { font: var(--body-small); color: var(--heading); overflow-wrap: anywhere }
+.cycle-plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); gap: var(--space-xs); margin-top: var(--space-sm); padding-top: var(--space-sm); border-top: var(--line) solid var(--divider) }
+.cycle-plan { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 8px; border-radius: var(--radius-control); background: var(--surface); border: var(--line) solid var(--border) }
+.cycle-name { font: var(--caption); color: var(--text-secondary) }
+.cycle-plan strong { font: var(--body-strong); overflow-wrap: anywhere }
+.cycle-plan small { font: var(--caption); color: var(--text-secondary); overflow-wrap: anywhere }
 .limit-note { color: var(--text-secondary) }
 .buy-cta { width: 100% }
 .config-sheet { min-width: 0 }

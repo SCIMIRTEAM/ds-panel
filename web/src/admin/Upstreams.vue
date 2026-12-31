@@ -13,7 +13,7 @@ import StatusBadge from '../ui/StatusBadge.vue'
 import Reauth from '../portal/Reauth.vue'
 import { api, message, session } from '../portal/api'
 import {
-  adapterNames, localDate, mockModes,
+  adapterNames, localDate, mockModes, syncErrorLabels,
   type AuthorizedEndpoint, type RestConfig, type UpstreamSummary,
 } from '../portal/commerce'
 
@@ -373,6 +373,22 @@ onMounted(load)
           <span>每 {{ u.syncMinutes }} 分钟 · {{ u.serviceCount }} 台实例</span>
         </div>
         <p v-if="u.lastCatalogError" class="small last-error">上次拉取失败：{{ u.lastCatalogError.message }}</p>
+        <div class="kv-row small">
+          <span class="secondary">最近同步</span>
+          <span>{{ u.lastSyncAt ? localDate(u.lastSyncAt) : '尚未同步' }}</span>
+        </div>
+        <div class="kv-row small">
+          <span class="secondary">下次同步</span>
+          <span>{{ u.nextSyncAt ? localDate(u.nextSyncAt) : '—' }}</span>
+        </div>
+        <div v-if="u.lastSyncError" class="kv-row small">
+          <span class="secondary">失败原因</span>
+          <span class="sync-error-text">{{ syncErrorLabels[u.lastSyncError] ?? '同步失败，请检查上游配置' }}</span>
+        </div>
+        <div v-else-if="u.lastSyncStatus === 'ok'" class="kv-row small">
+          <span class="secondary">同步结果</span>
+          <span>同步成功</span>
+        </div>
 
         <template v-if="u.capabilities">
           <div class="row small">
@@ -581,6 +597,7 @@ onMounted(load)
 </template>
 
 <style scoped>
+.sync-error-text { color: var(--danger); text-align: right }
 .endpoint-list { display: grid; min-width: 0 }
 .endpoint-item {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;

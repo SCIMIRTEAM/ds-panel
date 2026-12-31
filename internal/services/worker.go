@@ -228,7 +228,7 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 			// AND action is not terminate AND adapter is idempotent may we safely resend
 			// using the exact original key.
 			if callErr == nil && rawRes.Outcome == upstream.OutcomeRejected && rawRes.ErrorCode == upstream.ErrNotFound {
-				if c.prevState == "running" && c.action != "terminate" && caps.Idempotent {
+				if c.prevState == "running" && c.action != "terminate" && c.action != "password" && caps.Idempotent {
 					wasLookup = false
 					rawRes, callErr = dispatchAdapter(callCtx, adapter, c)
 				} else if c.action == "terminate" {
@@ -332,6 +332,45 @@ func dispatchAdapter(ctx context.Context, adapter upstream.Adapter, c claimedOp)
 			Instance:        upstream.InstanceRef{AccountID: c.accountID, RemoteID: rid},
 			ReasonCode:      p.ReasonCode,
 		})
+
+	case "power":
+		var p struct {
+			Action string `json:"action"`
+		}
+		if err := json.Unmarshal(c.payloadRaw, &p); err != nil || !upstream.ValidPowerAction(p.Action) {
+			return upstream.OperationResult{Outcome: upstream.OutcomeRejected, ErrorCode: upstream.ErrInvalidRequest, SafeMessage: "invalid power action"}, nil
+		}
+		pc, ok := adapter.(upstream.PowerController)
+		if !ok {
+			return upstream.OperationResult{Outcome: upstream.OutcomeRejected, ErrorCode: upstream.ErrNotSupported, SafeMessage: "upstream does not support power"}, upstream.ErrUnsupported
+		}
+		return pc.Power(ctx, upstream.PowerRequest{
+			OperationHeader: header,
+			Instance:        upstream.InstanceRef{AccountID: c.accountID, RemoteID: c.remoteID.String},
+			Action:          p.Action,
+		})
+
+	case "reinstall":
+		var p struct {
+			OSID    string `json:"osId"`
+			OSGroup string `json:"osGroup"`
+		}
+		if err := json.Unmarshal(c.payloadRaw, &p); err != nil || p.OSID == "" {
+			return upstream.OperationResult{Outcome: upstream.OutcomeRejected, ErrorCode: upstream.ErrInvalidRequest, SafeMessage: "invalid reinstall payload"}, nil
+		}
+		ri, ok := adapter.(upstream.Reinstaller)
+		if !ok {
+			return upstream.OperationResult{Outcome: upstream.OutcomeRejected, ErrorCode: upstream.ErrNotSupported, SafeMessage: "upstream does not support reinstall"}, upstream.ErrUnsupported
+		}
+		return ri.Reinstall(ctx, upstream.ReinstallRequest{
+			OperationHeader: header,
+			Instance:        upstream.InstanceRef{AccountID: c.accountID, RemoteID: c.remoteID.String},
+			OSID:            p.OSID,
+			OSGroup:         p.OSGroup,
+		})
+
+	case "password":
+		return upstream.OperationResult{Outcome: upstream.OutcomeRejected, ErrorCode: upstream.ErrInvalidRequest, SafeMessage: "password operation requires explicit redelivery"}, nil
 
 	case "terminate":
 		var p struct {
@@ -453,6 +492,12 @@ func applyNormalizedToTx(
  raw_remote_status='running',suspend_reason='',remote_revision=GREATEST(remote_revision,$2),
  observed_at=$3,last_change_at=$3,version=version+1,updated_at=clock_timestamp()
  WHERE id=$1 AND status<>'terminated'`, c.serviceID, res.Revision, eff); err != nil {
+				return err
+			}
+
+		case "power", "reinstall", "password":
+			if _, err := tx.ExecContext(ctx, `UPDATE services SET last_sync_at=clock_timestamp(),last_sync_result='ok',last_sync_error='',updated_at=clock_timestamp()
+ WHERE id=$1 AND status<>'terminated'`, c.serviceID); err != nil {
 				return err
 			}
 
@@ -716,11 +761,11 @@ func (w *Worker) SyncOnce(ctx context.Context) (bool, error) {
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	snap, callErr := adapter.SyncStatus(callCtx, upstream.InstanceRef{AccountID: c.accountID, RemoteID: c.remoteID})
-	return true, w.applySyncSnapshot(ctx, c, snap, callErr)
+	snap, host, callErr := readStatusOrDetail(callCtx, adapter, c.accountID, c.remoteID)
+	return true, w.applySyncSnapshot(ctx, c, snap, host, callErr)
 }
 
-func (w *Worker) applySyncSnapshot(ctx context.Context, c claimedSync, snap upstream.ServiceSnapshot, callErr error) error {
+func (w *Worker) applySyncSnapshot(ctx context.Context, c claimedSync, snap upstream.ServiceSnapshot, host *upstream.HostDetail, callErr error) error {
 	tx, err := w.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -757,6 +802,10 @@ func (w *Worker) applySyncSnapshot(ctx context.Context, c claimedSync, snap upst
  WHERE service_id=$1 AND lease_token=$2`, c.serviceID, c.leaseToken); err != nil {
 			return err
 		}
+		if _, err = tx.ExecContext(ctx, `UPDATE services SET last_sync_at=clock_timestamp(),
+ last_sync_result='failed',last_sync_error='sync_failed',updated_at=clock_timestamp() WHERE id=$1`, c.serviceID); err != nil {
+			return err
+		}
 		return tx.Commit()
 	}
 
@@ -780,7 +829,8 @@ func (w *Worker) applySyncSnapshot(ctx context.Context, c claimedSync, snap upst
 	// Rule 3: A single not_found observation does NOT equal confirmed termination.
 	if !snap.Found {
 		if _, err = tx.ExecContext(ctx, `UPDATE services SET status='unknown',raw_remote_status='not_found',
- last_sync_at=clock_timestamp(),next_sync_at=clock_timestamp()+make_interval(mins=>$2),
+ last_sync_at=clock_timestamp(),last_sync_result='mismatch',last_sync_error='remote_not_found',
+ next_sync_at=clock_timestamp()+make_interval(mins=>$2),
  version=version+1,updated_at=clock_timestamp() WHERE id=$1`, c.serviceID, svc.syncMinutes); err != nil {
 			return err
 		}
@@ -810,6 +860,7 @@ func (w *Worker) applySyncSnapshot(ctx context.Context, c claimedSync, snap upst
 	if stale {
 		// Reject stale out-of-order observation without mutating status or expiry.
 		if _, err = tx.ExecContext(ctx, `UPDATE services SET last_sync_at=clock_timestamp(),
+ last_sync_result='stale',last_sync_error='',
  next_sync_at=clock_timestamp()+make_interval(mins=>$2),updated_at=clock_timestamp() WHERE id=$1`, c.serviceID, svc.syncMinutes); err != nil {
 			return err
 		}
@@ -839,6 +890,7 @@ func (w *Worker) applySyncSnapshot(ctx context.Context, c claimedSync, snap upst
 	if normalized == upstream.StatusUnknown {
 		if _, err = tx.ExecContext(ctx, `UPDATE services SET status='unknown',raw_remote_status=$2,
  remote_revision=GREATEST(remote_revision,$3),observed_at=$4,last_sync_at=clock_timestamp(),
+ last_sync_result='mismatch',last_sync_error='unrecognized_status',
  next_sync_at=clock_timestamp()+make_interval(mins=>$5),version=version+1,updated_at=clock_timestamp()
  WHERE id=$1`, c.serviceID, snap.RawStatus, snap.Revision, snap.ObservedAt.UTC(), svc.syncMinutes); err != nil {
 			return err
@@ -847,9 +899,15 @@ func (w *Worker) applySyncSnapshot(ctx context.Context, c claimedSync, snap upst
 		// Preserve risk_control/admin_hold suspend reason if still suspended.
 		if _, err = tx.ExecContext(ctx, `UPDATE services SET status=$2,last_trusted_status=$2,raw_remote_status=$3,
  expires_at=coalesce($4,expires_at),remote_revision=GREATEST(remote_revision,$5),observed_at=$6,
- last_sync_at=clock_timestamp(),next_sync_at=clock_timestamp()+make_interval(mins=>$7),
+ last_sync_at=clock_timestamp(),last_sync_result='ok',last_sync_error='',
+ next_sync_at=clock_timestamp()+make_interval(mins=>$7),
  version=version+1,updated_at=clock_timestamp() WHERE id=$1`,
 			c.serviceID, normalized, snap.RawStatus, snap.ExpiresAt, snap.Revision, snap.ObservedAt.UTC(), svc.syncMinutes); err != nil {
+			return err
+		}
+	}
+	if host != nil {
+		if err = applyHostMetaSyncTx(ctx, tx, c.serviceID, *host); err != nil {
 			return err
 		}
 	}

@@ -132,7 +132,7 @@ func New(c Config) http.Handler {
 		}
 
 		// Reject unexpected parameters before ServeMux could canonicalize and redirect them.
-		filterable := r.Method == "GET" && (r.URL.Path == "/api/v1/orders" || r.URL.Path == "/api/v1/orders/payments" || r.URL.Path == "/api/v1/payments/checkout" || r.URL.Path == "/api/v1/services" || r.URL.Path == "/api/v1/tickets" || r.URL.Path == "/api/v1/announcements" || strings.HasPrefix(r.URL.Path, "/api/v1/admin/") || strings.HasPrefix(r.URL.Path, "/api/v1/me"))
+		filterable := r.Method == "GET" && (r.URL.Path == "/api/v1/orders" || r.URL.Path == "/api/v1/orders/payments" || r.URL.Path == "/api/v1/payments/checkout" || r.URL.Path == "/api/v1/services" || strings.HasPrefix(r.URL.Path, "/api/v1/services/") || r.URL.Path == "/api/v1/tickets" || r.URL.Path == "/api/v1/announcements" || strings.HasPrefix(r.URL.Path, "/api/v1/admin/") || strings.HasPrefix(r.URL.Path, "/api/v1/me"))
 		if r.URL.RawPath != "" || (r.URL.RawQuery != "" && !filterable) || strings.Contains(r.URL.Path, "//") || strings.Contains(r.URL.Path, "/.") {
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -280,6 +280,9 @@ func (a *auth) consume(ctx context.Context, d *install.Deployment, sandbox *exte
 	defer func() { catalogWorker <- struct{}{} }()
 	var lastDomainRefresh time.Time
 	var lastRenewCheck time.Time
+	periodicSyncWorker := make(chan struct{}, 1)
+	defer func() { periodicSyncWorker <- struct{}{} }()
+	var lastPeriodicSync time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -302,6 +305,7 @@ func (a *auth) consume(ctx context.Context, d *install.Deployment, sandbox *exte
 						Registry:    a.registry(run),
 						Environment: run.Settings.Mode,
 					}
+					lastPeriodicSync = time.Now()
 					if domainMgr != nil {
 						_ = domainMgr.Refresh(batch, run.DB, run.Vault)
 						lastDomainRefresh = time.Now()
@@ -309,6 +313,22 @@ func (a *auth) consume(ctx context.Context, d *install.Deployment, sandbox *exte
 				}
 				if err = svcWorker.Drain(batch); err != nil && ctx.Err() == nil {
 					log.Print("DS-J102: upstream worker interrupted")
+				}
+				nowForSync := time.Now()
+				if nowForSync.Sub(lastPeriodicSync) >= time.Minute {
+					lastPeriodicSync = nowForSync
+					select {
+					case periodicSyncWorker <- struct{}{}:
+						go func(w *services.Worker) {
+							defer func() { <-periodicSyncWorker }()
+							syncCtx, stop := context.WithTimeout(ctx, 3*time.Minute)
+							defer stop()
+							if err := w.RunScheduledSync(syncCtx); err != nil && ctx.Err() == nil {
+								log.Print("DS-J107: scheduled instance synchronization interrupted")
+							}
+						}(svcWorker)
+					default:
+					}
 				}
 				pluginHost := &extensions.Host{
 					DB: run.DB, Vault: run.Vault, Sandbox: sandbox,

@@ -39,6 +39,7 @@ export const suspendReasons: Record<string, string> = {
 }
 export const opActions: Record<string, string> = {
   provision: '开通', renew: '续费', suspend: '暂停', resume: '恢复', terminate: '终止',
+  power: '电源操作', reinstall: '重装系统', password: '重置密码',
 }
 export const opStates: Record<string, string> = {
   queued: '排队中', running: '执行中', pending: '异步处理中', checking: '对查核对中',
@@ -143,6 +144,7 @@ export type MockState = {
 export type CapabilitySet = {
   catalog?: boolean; power?: boolean; reinstall?: boolean; adapterVersion: string; cycles: string[]; provision: boolean; renew: boolean; suspend: boolean; resume: boolean
   terminate: boolean; terminationRequest?: boolean; syncStatus: boolean; idempotent: boolean; asyncQuery: boolean
+  resetPassword?: boolean; vnc?: boolean; monitor?: boolean; osList?: boolean; hostDetail?: boolean; powerStatus?: boolean
 }
 export type AuthorizedEndpoint = {
   id: string; name: string; baseUrl: string; status: 'enabled' | 'disabled'; allowLocal: boolean; createdAt: string
@@ -167,6 +169,7 @@ export type UpstreamSummary = {
   id: string; name: string; pluginId: string; status: 'enabled' | 'disabled'; syncMinutes: number
   version: number; serviceCount: number; capabilities?: CapabilitySet; mock?: MockState; rest?: RestSummary
   lastCatalogError?: { code: string; stage?: string; status?: number; message: string; at?: string }
+  lastSyncAt?: string; nextSyncAt?: string; lastSyncStatus?: string; lastSyncError?: string; stockSyncedAt?: string
 }
 export type OperationSummary = {
   id: string; action: string; state: string; errorCode?: string; safeMessage?: string; attempts: number
@@ -196,6 +199,32 @@ export type Service = {
   expiresAt?: string; remoteRevision: number; observedAt?: string; lastChangeAt?: string; lastSyncAt?: string
   terminationIntentId?: string; terminationReason?: string; terminationRequestedAt?: string
   version: number; createdAt: string; activeOperation?: OperationSummary; operations?: Operation[]
+  ip?: string; ips?: string[]; username?: string; password?: string; port?: number; os?: string
+  cpu?: number; memoryMB?: number; diskGB?: number; dataDiskGB?: number; bandwidthMbps?: number; ipCount?: number
+  power?: PowerInfo; daysLeft?: number; actions?: string[]; capabilities?: Record<string, boolean>
+  lastSyncResult?: string; lastSyncError?: string; live?: boolean
+}
+export type PowerInfo = { status?: string; task?: string; des?: string; label?: string; busy?: boolean }
+export type MetricPoint = { t: number; v: Record<string, number> }
+export type MonitorResponse = { metric: string; unit: string; points: MetricPoint[]; cached?: boolean }
+export type OsImage = { id: string; name: string; family?: string; version?: string }
+export type InstanceLogItem = {
+  id: string; kind: string; action: string; detail: string; outcome?: string; createdAt: string; source: string
+}
+export const powerLabels: Record<string, string> = {
+  on: '运行中', off: '已关机', suspend: '已挂起', rescue: '救援模式', waiting: '处理中', process: '操作中', unknown: '待确认',
+}
+export function servicePowerLabel(s: Pick<Service, 'power'> & { status?: string }) {
+  if (s.status === 'provisioning') return '开通中'
+  return s.power?.label || powerLabels[s.power?.status || ''] || '待确认'
+}
+export const syncResultLabels: Record<string, string> = {
+  ok: '同步成功', failed: '同步失败', stale: '已跳过旧数据', mismatch: '状态待核对',
+}
+export const syncErrorLabels: Record<string, string> = {
+  sync_failed: '无法读取上游状态', adapter_unavailable: '上游适配器不可用', remote_not_found: '上游未找到该实例',
+  unrecognized_status: '上游状态无法识别', catalog_failed: '商品与库存同步失败', catalog_unsupported: '该上游不支持目录同步',
+  catalog_stale: '上游配置已变更，本次结果已忽略',
 }
 export function serviceBadge(status: string): 'normal' | 'unpaid' | 'checking' | 'suspended' | 'terminated' {
   switch (status) {

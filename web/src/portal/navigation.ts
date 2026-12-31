@@ -62,6 +62,7 @@ const pages = groups.flatMap(group => group.items)
 const checkout = { label: '演示收银台', tab: 'shop', icon: 'payment' } as const
 
 export function accountPage(path: string): Page | undefined {
+  if (/^\/services\/[a-f0-9-]{36}$/.test(path)) return { label: '实例详情', title: '实例详情', tab: 'server' }
   if (path.startsWith('/checkout/demo/')) return checkout
   return pages.find(item => item.path === path) ?? accessPages.find(item => item.path === path)
 }

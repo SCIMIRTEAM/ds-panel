@@ -148,6 +148,23 @@ func (f Fetcher) Fetch(ctx context.Context, id string, sync, scheduled bool) err
 			return saveFailure(id, err)
 		}
 	}
+	syncErrCode := ""
+	switch {
+	case callErr == nil:
+		syncErrCode = ""
+	case errors.Is(callErr, upstream.ErrUnsupported), errors.Is(callErr, upstream.ErrNoAdapter):
+		syncErrCode = "catalog_unsupported"
+	case errors.Is(callErr, stale):
+		syncErrCode = "catalog_stale"
+	default:
+		syncErrCode = "catalog_failed"
+	}
+	if _, err = tx.ExecContext(finish, `UPDATE upstream_accounts SET last_sync_at=clock_timestamp(),
+ next_sync_at=clock_timestamp()+make_interval(mins=>sync_minutes),
+ last_sync_status=CASE WHEN $2='' THEN 'ok' ELSE 'failed' END,last_sync_error=$2,updated_at=clock_timestamp()
+ WHERE id=$1`, id, syncErrCode); err != nil {
+		return err
+	}
 	if err = tx.Commit(); err != nil {
 		return saveFailure(id, err)
 	}

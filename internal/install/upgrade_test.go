@@ -21,6 +21,7 @@ func TestUpgradeFrom010(t *testing.T) { testUpgrade(t, 10) }
 func TestUpgradeFrom012(t *testing.T) { testUpgrade(t, 12) }
 func TestUpgradeFrom013(t *testing.T) { testUpgrade(t, 13) }
 func TestUpgradeFrom014(t *testing.T) { testUpgrade(t, 14) }
+func TestUpgradeFrom015(t *testing.T) { testUpgrade(t, 15) }
 func testUpgrade(t *testing.T, version int) {
 	pg, f, _, _, _ := reviewed(t)
 	s := f.Gate.Store
@@ -103,7 +104,12 @@ func testUpgrade(t *testing.T, version int) {
 			}
 		}
 		if version >= 14 {
-			return applyOperationCheckpoint(ctx, tx, c.Connection.User)
+			if err := applyOperationCheckpoint(ctx, tx, c.Connection.User); err != nil {
+				return err
+			}
+		}
+		if version >= 15 {
+			return applyCatalogDiagnostics(ctx, tx)
 		}
 		return nil
 	}); err != nil {
