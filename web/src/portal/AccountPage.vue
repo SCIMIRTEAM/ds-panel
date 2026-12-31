@@ -19,6 +19,7 @@ import Wallet from './Wallet.vue'
 import Orders from './Orders.vue'
 import DemoCheckout from './DemoCheckout.vue'
 import PortalServices from './Services.vue'
+import PortalServiceDetail from './ServiceDetailPage.vue'
 import PortalTickets from './Tickets.vue'
 import SpotlightNav, { type Tab } from '../ui/SpotlightNav.vue'
 import AdminAnnouncements from '../admin/Announcements.vue'
@@ -38,6 +39,10 @@ import type { Announcement } from './support'
 
 const path = ref(location.pathname)
 const page = computed(() => accountPage(path.value))
+const serviceDetailID = computed(() => {
+  const m = path.value.match(/^\/services\/([a-f0-9-]{36})$/)
+  return m ? m[1] : ''
+})
 const admin = computed(() => path.value.startsWith('/admin'))
 const announcements = ref<Announcement[]>([])
 const wideScreen = matchMedia('(min-width: 768px)')
@@ -194,6 +199,7 @@ onUnmounted(() => {
         <Upgrade v-if="path === '/admin/upgrade'" />
         <AdminServices v-if="path === '/admin/services'" />
         <PortalServices v-if="path === '/services'" />
+        <PortalServiceDetail v-if="serviceDetailID" :id="serviceDetailID" :key="serviceDetailID" />
         <PortalTickets v-if="path === '/tickets'" />
         <Wallet v-if="path === '/wallet'" @shop="navigate('shop')" />
         <Shop v-if="path === '/shop'" />

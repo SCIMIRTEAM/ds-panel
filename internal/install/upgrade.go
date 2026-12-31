@@ -237,7 +237,25 @@ func applyOperationCheckpoint(ctx context.Context, tx *sql.Tx, user string) erro
 	return err
 }
 
-const latestSchema = 14
+func applyInstanceDisplay(ctx context.Context, tx *sql.Tx, user string) error {
+	role := pq.QuoteIdentifier(user)
+	for _, stmt := range []string{
+		migrations.InstanceDisplay,
+		"GRANT UPDATE(ip,ips,remote_detail,power_status,power_task,power_des,power_updated_at,last_sync_error,last_sync_result) ON services TO " + role,
+		"GRANT UPDATE(last_sync_at,next_sync_at,last_sync_status,last_sync_error) ON upstream_accounts TO " + role,
+		"GRANT SELECT,INSERT,UPDATE ON worker_checkpoints TO " + role,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version,checksum) VALUES(15,$1)", digest([]byte(migrations.InstanceDisplay)))
+	return err
+}
+
+const latestSchema = 15
+
+// Migration file is 017_instance_display.sql to avoid filename conflicts with parallel branches.
 
 func schemaVersion(ctx context.Context, q queryer) int {
 	var count int
@@ -246,7 +264,7 @@ func schemaVersion(ctx context.Context, q queryer) int {
 	if err != nil || count > latestSchema || len(checksums) != count {
 		return 0
 	}
-	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream, migrations.Plugins, migrations.Payments, migrations.GenericRest, migrations.SupportContent, migrations.ThemesMarket, migrations.Domains, migrations.CatalogImport, migrations.Mofang, migrations.OperationCheckpoint}
+	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream, migrations.Plugins, migrations.Payments, migrations.GenericRest, migrations.SupportContent, migrations.ThemesMarket, migrations.Domains, migrations.CatalogImport, migrations.Mofang, migrations.OperationCheckpoint, migrations.InstanceDisplay}
 	for i, sum := range checksums {
 		if sum != digest([]byte(sources[i])) {
 			return 0
@@ -375,6 +393,14 @@ func (s Store) Upgrade(ctx context.Context, user, file string) error {
 				return ErrUpgrade
 			}
 			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','014','success',gen_random_uuid())`); err != nil {
+				return ErrUpgrade
+			}
+			fallthrough
+		case 14:
+			if applyInstanceDisplay(ctx, tx, c.Connection.User) != nil {
+				return ErrUpgrade
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','015','success',gen_random_uuid())`); err != nil {
 				return ErrUpgrade
 			}
 		default:

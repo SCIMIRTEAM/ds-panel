@@ -44,3 +44,6 @@ var Mofang string
 
 //go:embed 014_operation_checkpoint.sql
 var OperationCheckpoint string
+
+//go:embed 017_instance_display.sql
+var InstanceDisplay string

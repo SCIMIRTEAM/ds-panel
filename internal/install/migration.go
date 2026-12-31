@@ -63,7 +63,10 @@ func migrate(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requ
 	if err := applyMofang(ctx, tx); err != nil {
 		return err
 	}
-	return applyOperationCheckpoint(ctx, tx, c.Connection.User)
+	if err := applyOperationCheckpoint(ctx, tx, c.Connection.User); err != nil {
+		return err
+	}
+	return applyInstanceDisplay(ctx, tx, c.Connection.User)
 }
 
 func migrateInitial(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requestID string) error {

@@ -12,7 +12,7 @@ import StatusBadge from '../ui/StatusBadge.vue'
 import Reauth from './Reauth.vue'
 import { api, message, session } from './api'
 import {
-  cycles, localDate, money, opActions, opBadge, opEventKinds, opMessage, opStates, serviceBadge, serviceStatuses,
+  cycles, localDate, money, opActions, opBadge, opEventKinds, opMessage, opStates, serviceBadge, servicePowerLabel, serviceStatuses,
   suspendReasons, type Order, type Service, type Wallet,
 } from './commerce'
 
@@ -227,6 +227,14 @@ onMounted(() => load())
           </p>
 
           <dl class="kv-list">
+            <div v-if="s.ip || s.ips?.length" class="kv-row">
+              <dt>IP</dt>
+              <dd class="mono">{{ s.ip || s.ips?.[0] }}</dd>
+            </div>
+            <div v-if="s.power && s.power.status" class="kv-row">
+              <dt>电源状态</dt>
+              <dd>{{ servicePowerLabel(s) }}</dd>
+            </div>
             <div v-for="([key, val]) in specRows(s)" :key="key" class="kv-row">
               <dt>{{ key }}</dt>
               <dd class="mono">{{ val }}</dd>
@@ -254,6 +262,7 @@ onMounted(() => load())
         <template #footer>
           <div class="action-row card-actions">
             <PillButton variant="secondary" size="small" icon="right" @click="openDetail(s)">查看详情</PillButton>
+            <a class="detail-page-link" :href="'/services/' + s.id">实例详情页</a>
             <PillButton v-if="canRenew(s)" variant="ghost" size="small" icon="clock" :disabled="busy" @click="openAction(s, 'renew')">快捷续费</PillButton>
             <PillButton v-if="powerKind(s)" variant="ghost" size="small" icon="power" :disabled="busy"
               @click="openAction(s, powerKind(s) as 'suspend' | 'resume')">电源操作</PillButton>
@@ -401,6 +410,11 @@ onMounted(() => load())
 </template>
 
 <style scoped>
+.detail-page-link {
+  display: inline-flex; align-items: center; justify-content: center; min-height: var(--small-control-height);
+  padding-inline: var(--space-md); border-radius: var(--radius-pill); color: var(--link); font: var(--label); text-decoration: none;
+}
+.detail-page-link:hover { background: var(--brand-soft) }
 .shop-link { text-decoration: none }
 .shop-link:hover { text-decoration: underline }
 .service-card { grid-template-rows: auto minmax(0, 1fr) auto }

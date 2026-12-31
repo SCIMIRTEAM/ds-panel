@@ -13,8 +13,8 @@ import StatusBadge from '../ui/StatusBadge.vue'
 import Reauth from '../portal/Reauth.vue'
 import { api, message, session } from '../portal/api'
 import {
-  localDate, opActions, opBadge, opEventKinds, opMessage, opStates, serviceBadge, serviceStatuses, states,
-  suspendReasons, type Operation, type Service,
+  localDate, opActions, opBadge, opEventKinds, opMessage, opStates, serviceBadge, servicePowerLabel, serviceStatuses, states,
+  suspendReasons, syncErrorLabels, type Operation, type Service, type UpstreamSummary,
 } from '../portal/commerce'
 
 const adapters: Record<string, string> = { mock: '模拟', 'generic-rest': '通用接口', 'mofang-finance': '魔方财务', 'mofang-v10': '魔方 V10', placeholder: '占位' }
@@ -46,7 +46,9 @@ const canRefund = computed(() => has('refund.review'))
 
 const tab = ref<'instances' | 'queue' | 'manual'>(has('delivery.read') ? 'instances' : 'manual')
 const servicesList = ref<Service[]>([])
+const upstreams = ref<UpstreamSummary[]>([])
 const operations = ref<Operation[]>([])
+const accountSyncID = ref('')
 const statusFilter = ref('')
 const stateFilter = ref('')
 const busy = ref(false)
@@ -91,6 +93,9 @@ async function load() {
       if (statusFilter.value) q.set('status', statusFilter.value)
       reqs.push(api<{ services: Service[] }>('admin/services?' + q).then(r => { servicesList.value = r.services }))
     }
+    if (has('catalog.manage')) {
+      reqs.push(api<{ upstreams: UpstreamSummary[] }>('admin/upstreams').then(r => { upstreams.value = r.upstreams }).catch(() => { upstreams.value = [] }))
+    }
     const oq = new URLSearchParams()
     if (stateFilter.value) oq.set('state', stateFilter.value)
     reqs.push(api<{ operations: Operation[] }>('admin/operations?' + oq).then(r => { operations.value = r.operations }))
@@ -99,7 +104,7 @@ async function load() {
   finally { busy.value = false }
 }
 
-function openService(s: Service) {
+async function openService(s: Service) {
   selectedSvc.value = s
   svcAction.value = ''
   error.value = ''
@@ -108,6 +113,24 @@ function openService(s: Service) {
   resumeReason.value = s.suspendReason === 'risk_control' ? 'risk_cleared' : s.suspendReason === 'overdue' ? 'payment_received' : 'admin_release'
   terminateReason.value = s.terminationReason || 'admin_terminate'
   svcSheet.value = true
+  try {
+    const res = await api<Service & { service?: Service }>('admin/services/' + s.id)
+    selectedSvc.value = res.service ?? res
+  } catch { /* keep list snapshot when live detail is unavailable */ }
+}
+
+async function runAdminPower(action: string) {
+  const s = selectedSvc.value
+  if (!s || busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    await api('admin/services/' + s.id + '/power', { action }, crypto.randomUUID())
+    notice.value = '电源指令已提交。'
+    svcSheet.value = false
+  } catch (err) { error.value = message(err) }
+  finally { busy.value = false }
+  if (!error.value) await load()
 }
 
 function startSvcAction(next: 'suspend' | 'resume' | 'terminate') {
@@ -148,10 +171,29 @@ async function syncService(s: Service) {
   error.value = ''
   notice.value = ''
   try {
-    await api('admin/services/sync', { serviceId: s.id })
-    notice.value = '已加入同步队列。'
+    const res = await api<{ synced?: boolean }>('admin/services/sync', { serviceId: s.id })
+    notice.value = res.synced === false ? '同步未完成，请查看同步结果。' : '已完成同步。'
   } catch (err) { error.value = message(err) }
   finally { busy.value = false }
+  if (!error.value) await load()
+}
+
+async function syncAccount(u: UpstreamSummary) {
+  if (accountSyncID.value) return
+  accountSyncID.value = u.id
+  error.value = ''
+  notice.value = ''
+  try {
+    await api('admin/upstreams/sync', { accountId: u.id })
+    notice.value = '目录与库存已同步。'
+  } catch (err) { error.value = message(err) }
+  finally { accountSyncID.value = '' }
+  await load()
+}
+
+function accountErrorText(u: UpstreamSummary) {
+  if (!u.lastSyncError) return ''
+  return syncErrorLabels[u.lastSyncError] ?? '同步失败，请检查上游连接'
 }
 
 function openIntervention(op: Operation) {
@@ -240,6 +282,21 @@ onMounted(() => {
       </label>
       <PillButton type="submit" variant="secondary" icon="sliders" :disabled="busy">筛选</PillButton>
     </form>
+    <Card v-if="has('catalog.manage') && upstreams.length" class="upstream-sync-card">
+      <template #title>上游同步状态</template>
+      <template #action><HintIcon label="上游同步说明" text="库存目录按各上游设定的周期同步；实例详情每 5 分钟核对一次。" /></template>
+      <div class="sync-account-list">
+        <div v-for="u in upstreams" :key="u.id" class="sync-account-row">
+          <div class="sync-account-main">
+            <strong>{{ u.name }}</strong>
+            <span class="small secondary">上次同步 {{ u.lastSyncAt ? localDate(u.lastSyncAt) : '尚未同步' }} · 下次同步 {{ u.nextSyncAt ? localDate(u.nextSyncAt) : '—' }}</span>
+            <span v-if="u.lastSyncError" class="small error-text">{{ accountErrorText(u) }}</span>
+            <span v-else class="small secondary">{{ u.lastSyncStatus === 'ok' ? '最近同步成功' : '等待首次同步' }}</span>
+          </div>
+          <PillButton variant="secondary" size="small" icon="refresh" :loading="accountSyncID === u.id" :disabled="u.status !== 'enabled'" @click="syncAccount(u)">同步目录</PillButton>
+        </div>
+      </div>
+    </Card>
     <Card v-if="!servicesList.length">
       <LoadState v-if="busy" state="loading" />
       <LoadState v-else state="empty" title="暂无实例" />
@@ -261,6 +318,7 @@ onMounted(() => {
             <td data-label="状态">
               <div class="cell-stack">
                 <StatusBadge :status="serviceBadge(s.status)" :label="serviceStatuses[s.status]" />
+                <span class="small secondary">电源 · {{ servicePowerLabel(s) }}</span>
                 <span v-if="s.status === 'unknown'" class="small warn-text">
                   上次可信状态 {{ serviceStatuses[s.lastTrustedStatus] }} · 远端状态 {{ s.rawRemoteStatus || '—' }}
                 </span>
@@ -273,6 +331,7 @@ onMounted(() => {
             <td data-label="上游与远端">
               <div class="cell-stack small">
                 <span>上游 {{ s.accountName }}<template v-if="s.pluginId">（{{ adapters[s.pluginId] ?? s.pluginId }}）</template></span>
+                <span class="mono small">IP {{ s.ip || '—' }}</span>
                 <span class="mono secondary id-line">远端 {{ s.remoteId || '待分配' }}</span>
               </div>
             </td>
@@ -280,6 +339,10 @@ onMounted(() => {
               <div class="cell-stack small secondary">
                 <span class="date-line">到期 {{ s.expiresAt ? localDate(s.expiresAt) : '—' }}</span>
                 <span>修订 {{ s.remoteRevision }}</span>
+                <span class="small">最近同步 {{ s.lastSyncAt ? localDate(s.lastSyncAt) : '尚未同步' }}</span>
+                <span v-if="s.lastSyncResult" class="small" :class="s.lastSyncResult === 'ok' ? 'sync-ok' : 'error-text'">
+                  {{ s.lastSyncResult === 'ok' ? '同步成功' : '同步异常' }}<template v-if="s.lastSyncError"> · {{ syncErrorLabels[s.lastSyncError] ?? '需核对' }}</template>
+                </span>
               </div>
             </td>
             <td data-label="操作">
@@ -432,6 +495,12 @@ onMounted(() => {
         <span class="mono small">{{ selectedSvc.serviceNo }}</span>
       </div>
       <p class="small secondary">上游 {{ selectedSvc.accountName }} · 远端 {{ selectedSvc.remoteId || '待分配' }}</p>
+      <div class="admin-live-facts small">
+        <span>IP：{{ selectedSvc.ip || '—' }}</span>
+        <span>电源：{{ servicePowerLabel(selectedSvc) }}</span>
+        <span>最近同步：{{ selectedSvc.lastSyncAt ? localDate(selectedSvc.lastSyncAt) : '尚未同步' }}</span>
+        <span v-if="selectedSvc.lastSyncError">同步错误：{{ syncErrorLabels[selectedSvc.lastSyncError] ?? '同步失败' }}</span>
+      </div>
       <p v-if="selectedSvc.suspendReason" class="small">暂停原因：{{ suspendReasons[selectedSvc.suspendReason] ?? selectedSvc.suspendReason }}</p>
       <p v-if="error" role="alert" class="alert-banner">{{ error }}</p>
 
@@ -491,6 +560,11 @@ onMounted(() => {
       </template>
 
       <div v-else class="form-actions">
+        <template v-if="canManage && selectedSvc.capabilities?.power && selectedSvc.status === 'active' && selectedSvc.remoteId">
+          <PillButton variant="secondary" icon="power" :disabled="busy" @click="runAdminPower('on')">开机</PillButton>
+          <PillButton variant="secondary" icon="power" :disabled="busy" @click="runAdminPower('off')">关机</PillButton>
+          <PillButton variant="secondary" icon="refresh" :disabled="busy" @click="runAdminPower('reboot')">重启</PillButton>
+        </template>
         <PillButton v-if="!memberAPI && canManage && selectedSvc.status === 'active' && selectedSvc.remoteId" variant="secondary" icon="pause" @click="startSvcAction('suspend')">暂停实例</PillButton>
         <PillButton v-if="!memberAPI && canManage && selectedSvc.status === 'suspended' && selectedSvc.remoteId" variant="secondary" icon="check" @click="startSvcAction('resume')">恢复实例</PillButton>
         <PillButton v-if="canManage && selectedSvc.remoteId && selectedSvc.status !== 'terminated'" variant="secondary" icon="refresh" :disabled="busy" @click="syncService(selectedSvc)">手动同步</PillButton>
@@ -535,10 +609,10 @@ onMounted(() => {
 .date-line { white-space: nowrap }
 @container (width > 1060px) {
   .instances-table, .queue-table, .manual-table { table-layout: fixed }
-  .instances-table th:nth-child(1) { width: 30% }
+  .instances-table th:nth-child(1) { width: 26% }
   .instances-table th:nth-child(2) { width: 7.75rem }
-  .instances-table th:nth-child(4) { width: 11.75rem }
-  .instances-table th:nth-child(5) { width: 13.5rem }
+  .instances-table th:nth-child(4) { width: 13.25rem }
+  .instances-table th:nth-child(5) { width: 13rem }
 
   .queue-table th:nth-child(1) { width: 23% }
   .queue-table th:nth-child(2) { width: 8.5rem }
@@ -582,6 +656,12 @@ summary { min-height: var(--touch); cursor: pointer; font: var(--label); color: 
 .timeline-list { display: grid; gap: 6px; padding: var(--space-sm); background: var(--surface-subtle); border-radius: var(--radius-control); text-align: left; overflow-wrap: break-word }
 .intervention-row { padding-top: 6px; border-top: var(--line) solid var(--divider) }
 
+.sync-account-list { display: grid; gap: var(--space-sm) }
+.sync-account-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-sm); padding: var(--space-sm) 0; border-top: var(--line) solid var(--divider) }
+.sync-account-row:first-child { border-top: 0 }
+.sync-account-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 16rem; overflow-wrap: anywhere }
+.sync-ok { color: var(--success); font: var(--body-small) }
+.admin-live-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: var(--space-xs); color: var(--text-secondary) }
 .field-label { gap: var(--field-gap) }
 .op-key { padding: var(--space-sm) var(--space-md); background: var(--surface-subtle); border-radius: var(--radius-control) }
 </style>

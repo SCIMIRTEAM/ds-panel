@@ -68,7 +68,8 @@ func (s Store) List(ctx context.Context, q url.Values, admin bool) ([]Service, e
  s.account_id,a.name,a.plugin_id,coalesce(s.remote_id,''),s.name,s.cycle,s.options,s.status,s.last_trusted_status,
  s.raw_remote_status,s.suspend_reason,s.expires_at,s.remote_revision,s.observed_at,s.last_change_at,s.last_sync_at,
  coalesce(s.termination_intent_id::text,''),s.termination_reason,s.termination_requested_at,s.version,s.created_at,
- op.id,op.action,op.state,op.error_code,op.safe_message,op.attempts
+ op.id,op.action,op.state,op.error_code,op.safe_message,op.attempts,
+ s.ip,s.ips,s.remote_detail,s.power_status,s.power_task,s.power_des,s.power_updated_at,s.last_sync_error,s.last_sync_result
  FROM services s
  JOIN upstream_accounts a ON a.id=s.account_id
  LEFT JOIN LATERAL (
@@ -92,6 +93,10 @@ func (s Store) List(ctx context.Context, q url.Values, admin bool) ([]Service, e
 		var expiresAt, observedAt, lastChangeAt, lastSyncAt, termReqAt sql.NullTime
 		var opID, opAction, opState, opErr, opMsg sql.NullString
 		var opAttempts sql.NullInt64
+		var ips pq.StringArray
+		var detailRaw []byte
+		var powerStatus, powerTask, powerDes string
+		var powerUpdatedAt sql.NullTime
 		if err = rows.Scan(
 			&sv.ID, &sv.ServiceNo, &sv.UserID, &sv.OriginOrderID, &sv.ProductID,
 			&sv.AccountID, &sv.AccountName, &sv.PluginID, &sv.RemoteID, &sv.Name, &sv.Cycle, &optRaw,
@@ -99,6 +104,7 @@ func (s Store) List(ctx context.Context, q url.Values, admin bool) ([]Service, e
 			&expiresAt, &sv.RemoteRevision, &observedAt, &lastChangeAt, &lastSyncAt,
 			&sv.TerminationIntentID, &sv.TerminationReason, &termReqAt, &sv.Version, &sv.CreatedAt,
 			&opID, &opAction, &opState, &opErr, &opMsg, &opAttempts,
+			&sv.IP, &ips, &detailRaw, &powerStatus, &powerTask, &powerDes, &powerUpdatedAt, &sv.LastSyncError, &sv.LastSyncResult,
 		); err != nil {
 			return nil, err
 		}
@@ -124,6 +130,17 @@ func (s Store) List(ctx context.Context, q url.Values, admin bool) ([]Service, e
 		if termReqAt.Valid {
 			t := termReqAt.Time.UTC()
 			sv.TerminationRequestedAt = &t
+		}
+		sv.IPs = append([]string{}, ips...)
+		applyCachedDetail(&sv, detailRaw)
+		pw := upstream.PowerInfo{Status: powerStatus, Task: powerTask, Des: powerDes}
+		_ = powerUpdatedAt
+		if powerStatus != "" || powerTask != "" {
+			pw = pw.WithLabel()
+		}
+		sv.Power = pw
+		if sv.IP != "" && len(sv.IPs) == 0 {
+			sv.IPs = []string{sv.IP}
 		}
 		if opID.Valid {
 			sv.ActiveOperation = &OperationSummary{
@@ -330,8 +347,10 @@ func (s Store) ListUpstreams(ctx context.Context) ([]UpstreamSummary, error) {
 	rows, err := s.Tx.QueryContext(ctx, `SELECT a.id,a.name,a.plugin_id,a.status,a.sync_minutes,a.version,
  (SELECT count(*) FROM services sv WHERE sv.account_id=a.id),
  a.endpoint_id,a.secret_ref IS NOT NULL,a.secret_rotated_at,a.config,
- coalesce(e.name,''),coalesce(e.base_url,''),coalesce(e.allow_local,false)
+ coalesce(e.name,''),coalesce(e.base_url,''),coalesce(e.allow_local,false),
+ a.last_sync_at,a.next_sync_at,a.last_sync_status,a.last_sync_error,c.last_sync
  FROM upstream_accounts a
+ LEFT JOIN upstream_catalogs c ON c.account_id=a.id
  LEFT JOIN authorized_endpoints e ON e.id=a.endpoint_id
  ORDER BY a.name,a.id`)
 	if err != nil {
@@ -346,10 +365,15 @@ func (s Store) ListUpstreams(ctx context.Context) ([]UpstreamSummary, error) {
 		var rotAt sql.NullTime
 		var cfgRaw []byte
 		var epName, epURL string
+		var lastSync, nextSync, stockSync sql.NullTime
 		if err = rows.Scan(&u.ID, &u.Name, &u.PluginID, &u.Status, &u.SyncMinutes, &u.Version, &u.ServiceCount,
-			&epID, &hasSecret, &rotAt, &cfgRaw, &epName, &epURL, &epLocal); err != nil {
+			&epID, &hasSecret, &rotAt, &cfgRaw, &epName, &epURL, &epLocal,
+			&lastSync, &nextSync, &u.LastSyncStatus, &u.LastSyncError, &stockSync); err != nil {
 			return nil, err
 		}
+		setNullTime(&u.LastSyncAt, lastSync)
+		setNullTime(&u.NextSyncAt, nextSync)
+		setNullTime(&u.StockSyncedAt, stockSync)
 		if mofang.Builtin(u.PluginID) {
 			summary := &mofang.Summary{EndpointID: epID.String, EndpointName: epName, SecretConfigured: hasSecret}
 			if err := json.Unmarshal(cfgRaw, &summary.Config); err != nil {
@@ -409,6 +433,14 @@ func (s Store) ListUpstreams(ctx context.Context) ([]UpstreamSummary, error) {
 					Resume:         st.SupportsResume,
 					Terminate:      true,
 					SyncStatus:     true,
+					Power:          true,
+					Reinstall:      true,
+					ResetPassword:  true,
+					VNC:            true,
+					Monitor:        true,
+					OSList:         true,
+					HostDetail:     true,
+					PowerStatus:    true,
 					Idempotent:     true,
 					AsyncQuery:     st.SupportsLookup,
 				}

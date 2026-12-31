@@ -32,7 +32,7 @@ onMounted(() => {
       <div v-for="group in sections" :key="group.label" class="group">
         <div class="section-label">{{ group.label }}</div>
         <a v-for="item in group.items" :key="item.path" :href="item.path"
-          :aria-current="path === item.path ? 'page' : undefined">
+          :aria-current="path === item.path || (item.path === '/services' && path.startsWith('/services/')) ? 'page' : undefined">
           <Icon :name="item.icon" :size="16" />
           {{ item.label }}
         </a>

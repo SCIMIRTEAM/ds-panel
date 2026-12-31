@@ -93,9 +93,199 @@ type Reinstaller interface {
 	Reinstall(context.Context, ReinstallRequest) (OperationResult, error)
 }
 
+// Power status values describe runtime power, distinct from lifecycle Status
+// (provisioning/active/suspended/terminated).
+const (
+	PowerOn      = "on"
+	PowerOff     = "off"
+	PowerSuspend = "suspend"
+	PowerRescue  = "rescue"
+	PowerWaiting = "waiting"
+	PowerProcess = "process"
+	PowerUnknown = "unknown"
+)
+
+// Power task values describe an in-flight runtime operation.
+const (
+	TaskBooting           = "booting"
+	TaskShuttingDown      = "shutting_down"
+	TaskRebooting         = "rebooting"
+	TaskReinstalling      = "reinstalling"
+	TaskResettingPassword = "resetting_password"
+	TaskOperating         = "operating"
+)
+
+const (
+	PowerActionOn         = "on"
+	PowerActionOff        = "off"
+	PowerActionReboot     = "reboot"
+	PowerActionHardOff    = "hard_off"
+	PowerActionHardReboot = "hard_reboot"
+)
+
+func ValidPowerAction(action string) bool {
+	switch action {
+	case PowerActionOn, PowerActionOff, PowerActionReboot, PowerActionHardOff, PowerActionHardReboot:
+		return true
+	default:
+		return false
+	}
+}
+
+// PowerInfo is normalized runtime power state. Task is non-empty while an
+// upstream power transition is still in progress; Label is a display label.
+type PowerInfo struct {
+	Status string `json:"status"`
+	Task   string `json:"task,omitempty"`
+	Des    string `json:"des,omitempty"`
+	Label  string `json:"label"`
+	Busy   bool   `json:"busy"`
+}
+
+// HostDetail is a point-in-time read of a remote instance's details. Status is
+// the normalized lifecycle status and PowerStatus the raw runtime power string
+// (or PowerInfo when the adapter already normalized it). Password and Headers
+// are sensitive and must never be persisted in plain JSON caches or logs.
+type HostDetail struct {
+	RemoteID      string     `json:"remoteId"`
+	Name          string     `json:"name,omitempty"`
+	Hostname      string     `json:"hostname,omitempty"`
+	Status        string     `json:"status,omitempty"`
+	RawStatus     string     `json:"rawStatus,omitempty"`
+	SuspendReason string     `json:"suspendReason,omitempty"`
+	Revision      int64      `json:"revision,omitempty"`
+	PowerStatus   string     `json:"powerStatus,omitempty"`
+	PowerDes      string     `json:"powerDes,omitempty"`
+	IP            string     `json:"ip,omitempty"`
+	IPs           []string   `json:"ips,omitempty"`
+	Username      string     `json:"username,omitempty"`
+	Password      string     `json:"password,omitempty"`
+	Port          int        `json:"port,omitempty"`
+	OS            string     `json:"os,omitempty"`
+	ExpiresAt     *time.Time `json:"expiresAt,omitempty"`
+	CPU           int        `json:"cpu,omitempty"`
+	MemoryMB      int        `json:"memoryMB,omitempty"`
+	DiskGB        int        `json:"diskGB,omitempty"`
+	DataDiskGB    int        `json:"dataDiskGB,omitempty"`
+	BandwidthMbps int        `json:"bandwidthMbps,omitempty"`
+	IPCount       int        `json:"ipCount,omitempty"`
+	Actions       []string   `json:"actions,omitempty"`
+	ActionsSet    bool       `json:"actionsSet,omitempty"`
+	ObservedAt    time.Time  `json:"observedAt"`
+}
+
+// HostDetailReader is an optional adapter capability. It reads IP addresses,
+// login metadata, configuration specs, lifecycle status, expiry and optional
+// upstream action names without mutating the remote instance. Found instances
+// should return a populated HostDetail with ObservedAt set; missing instances
+// may return ErrNotFound in OperationResult-style errors or a HostDetail whose
+// Status is StatusTerminated only when upstream explicitly confirms deletion.
+type HostDetailReader interface {
+	HostDetail(ctx context.Context, ref InstanceRef) (HostDetail, error)
+}
+
+type HostDetailer = HostDetailReader
+
+// PowerStatusReader reads live power state without changing it. Adapters that
+// implement only HostDetailReader may return power status from HostDetail.
+type PowerStatusReader interface {
+	PowerStatus(ctx context.Context, ref InstanceRef) (PowerInfo, error)
+}
+
+type PowerStatusProvider = PowerStatusReader
+
+// OSImage is one reinstallable operating system image. ID is passed back as
+// ReinstallRequest.OSID; Family and Version are optional display grouping.
+type OSImage struct {
+	ID      string `json:"id"`
+	Family  string `json:"family,omitempty"`
+	Version string `json:"version,omitempty"`
+	Name    string `json:"name"`
+}
+
+type OS = OSImage
+
+// OSLister is optional. It lists images currently offered for this instance.
+type OSLister interface {
+	OSList(ctx context.Context, ref InstanceRef) ([]OSImage, error)
+}
+
+type OSListReader = OSLister
+
+// ResetPasswordRequest resets the guest login password. Password is write-only
+// and must never be logged or stored in operation request_payload. Adapters
+// should honor OperationHeader.IdempotencyKey and return EffectiveAt on
+// confirmed execution (or Pending + RemoteTaskID when asynchronous).
+type ResetPasswordRequest struct {
+	OperationHeader
+	Instance InstanceRef `json:"instance"`
+	Password string      `json:"-"`
+}
+
+type PasswordResetRequest = ResetPasswordRequest
+
+type PasswordResetter interface {
+	ResetPassword(context.Context, ResetPasswordRequest) (OperationResult, error)
+}
+
+type ResetPasswordProvider = PasswordResetter
+
+// VNCInfo describes how to open a remote console. PageURL is a browser-ready
+// console page URL (mode "page"). Alternatively WebsocketURL is a raw VNC-over-
+// WebSocket endpoint (mode "proxy"); Headers are only for the server-side proxy
+// handshake and must never be returned to browsers. Password is the optional
+// console credential shown to the authorized caller.
+type VNCInfo struct {
+	PageURL      string            `json:"pageUrl,omitempty"`
+	WebsocketURL string            `json:"websocketUrl,omitempty"`
+	Password     string            `json:"password,omitempty"`
+	Headers      map[string]string `json:"-"`
+}
+
+type VNCProvider interface {
+	VNC(ctx context.Context, ref InstanceRef) (VNCInfo, error)
+}
+
+type VNCConsole = VNCProvider
+
+// MetricPoint is one time-series sample. T is Unix seconds and V holds named
+// series values (for example cpu, memory, read/write, in/out).
+type MetricPoint struct {
+	T int64              `json:"t"`
+	V map[string]float64 `json:"v"`
+}
+
+// MonitorChart is optional. Metric is one of cpu, memory, disk, net; start and
+// end bound the query window. Implementations return points ordered by T and a
+// unit string such as "%", "KB/s" or "Mbps". Return ErrUnsupported if a metric
+// is unavailable.
+type MonitorChart interface {
+	MonitorChart(ctx context.Context, ref InstanceRef, metric string, start, end time.Time) ([]MetricPoint, string, error)
+}
+
+// HostLog is one upstream-side instance log row. Adapters that cannot read
+// upstream logs simply do not implement HostLogger.
+type HostLog struct {
+	ID       string    `json:"id"`
+	Detail   string    `json:"detail"`
+	Operator string    `json:"operator,omitempty"`
+	IP       string    `json:"-"`
+	Time     time.Time `json:"time"`
+}
+
+type HostLogger interface {
+	Logs(ctx context.Context, ref InstanceRef) ([]HostLog, error)
+}
+
 type CapabilitySet struct {
 	Power              bool     `json:"power,omitempty"`
 	Reinstall          bool     `json:"reinstall,omitempty"`
+	ResetPassword      bool     `json:"resetPassword,omitempty"`
+	VNC                bool     `json:"vnc,omitempty"`
+	Monitor            bool     `json:"monitor,omitempty"`
+	OSList             bool     `json:"osList,omitempty"`
+	HostDetail         bool     `json:"hostDetail,omitempty"`
+	PowerStatus        bool     `json:"powerStatus,omitempty"`
 	Catalog            bool     `json:"catalog,omitempty"`
 	AdapterVersion     string   `json:"adapterVersion"`
 	Cycles             []string `json:"cycles"`
@@ -310,7 +500,7 @@ func hasRequiredEvidence(action string, res OperationResult, prevExpiresAt *time
 			return false
 		}
 		return true
-	case "suspend", "resume", "power", "reinstall":
+	case "suspend", "resume", "power", "reinstall", "password":
 		return res.EffectiveAt != nil && !res.EffectiveAt.IsZero()
 	case "terminate":
 		return res.EffectiveAt != nil && !res.EffectiveAt.IsZero() && res.ErrorCode != ErrNotFound

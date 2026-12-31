@@ -54,6 +54,9 @@ func (a *auth) registry(run *install.Runtime) *upstream.Registry {
 }
 
 func (a *auth) services(w http.ResponseWriter, r *http.Request, run *install.Runtime, token string) bool {
+	if a.instanceDisplayRoute(w, r, run, token) {
+		return true
+	}
 	route := r.Method + " " + strings.TrimPrefix(r.URL.Path, "/api/v1/")
 	switch route {
 	case "POST admin/operations/lookup":
@@ -281,6 +284,12 @@ func (a *auth) services(w http.ResponseWriter, r *http.Request, run *install.Run
 	if route == "GET services" && out.Status == 200 {
 		if tags := a.pluginHost(run).RunDecorationHook(ctx, "service.decorate", map[string]any{"surface": "portal"}); len(tags) > 0 {
 			out.Body["decorations"] = tags
+		}
+	}
+	if (route == "POST services/sync" || route == "POST admin/services/sync") && out.Status == 200 {
+		wk := &services.Worker{DB: run.DB, Registry: a.registry(run), Environment: run.Settings.Mode}
+		if ok, syncErr := wk.SyncServiceNow(ctx, syncIn.ServiceID); syncErr == nil {
+			out.Body["synced"] = ok
 		}
 	}
 	respond(w, out.Status, out.Body)

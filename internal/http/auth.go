@@ -157,6 +157,10 @@ func (a *auth) serve(w http.ResponseWriter, r *http.Request, run *install.Runtim
 			a.page(w, r, run, index, token)
 			return
 		}
+		if strings.HasPrefix(path, "/services/") && len(strings.TrimPrefix(path, "/services/")) > 0 && !strings.Contains(strings.TrimPrefix(path, "/services/"), "/") {
+			a.page(w, r, run, index, token)
+			return
+		}
 	} else if !a.validCSRF(r, token) {
 		reject(w, 403, "session_required")
 		return
@@ -267,6 +271,10 @@ func (a *auth) page(w http.ResponseWriter, r *http.Request, run *install.Runtime
 		"/admin/announcements": "content.manage", "/admin/domains": "site.manage", "/admin/upgrade": "site.manage",
 	}
 	if strings.HasPrefix(path, "/checkout/demo/") && !account.Has("shop.use") {
+		reject(w, 403, "forbidden")
+		return
+	}
+	if strings.HasPrefix(path, "/services/") && !account.Has("service.use") {
 		reject(w, 403, "forbidden")
 		return
 	}
