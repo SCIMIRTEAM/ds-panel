@@ -9,6 +9,7 @@ import StatusBadge from '../ui/StatusBadge.vue'
 import { api, message, session } from '../portal/api'
 import { money } from '../portal/commerce'
 import type { AdminOverview } from '../portal/support'
+import { adminHref } from '../shared/adminPath'
 
 const has = (perm: string) => session.value?.account.permissions.includes(perm)
 const overview = ref<AdminOverview>()
@@ -91,7 +92,7 @@ onMounted(load)
           </div>
           <template #footer>
             <div class="row">
-              <a v-if="has('order.summary')" class="action-link" href="/admin/orders#status=unpaid">待付订单<Icon name="right" :size="16" /></a>
+              <a v-if="has('order.summary')" class="action-link" :href="adminHref('/orders#status=unpaid')">待付订单<Icon name="right" :size="16" /></a>
             </div>
           </template>
         </Card>
@@ -111,8 +112,8 @@ onMounted(load)
           </div>
           <template #footer>
             <div class="row">
-              <a v-if="has('refund.review')" class="action-link" href="/admin/payments">异常款与退款<Icon name="right" :size="16" /></a>
-              <a v-if="has('ledger.reconcile')" class="action-link" href="/admin/ledger">执行对账<Icon name="right" :size="16" /></a>
+              <a v-if="has('refund.review')" class="action-link" :href="adminHref('/payments')">异常款与退款<Icon name="right" :size="16" /></a>
+              <a v-if="has('ledger.reconcile')" class="action-link" :href="adminHref('/ledger')">执行对账<Icon name="right" :size="16" /></a>
             </div>
           </template>
         </Card>
@@ -132,8 +133,8 @@ onMounted(load)
           </div>
           <template #footer>
             <div class="row">
-              <a v-if="has('ledger.reconcile')" class="action-link" href="/admin/ledger">任务队列<Icon name="right" :size="16" /></a>
-              <a v-if="has('extensions.manage')" class="action-link" href="/admin/plugins">插件事件队列<Icon name="right" :size="16" /></a>
+              <a v-if="has('ledger.reconcile')" class="action-link" :href="adminHref('/ledger')">任务队列<Icon name="right" :size="16" /></a>
+              <a v-if="has('extensions.manage')" class="action-link" :href="adminHref('/plugins')">插件事件队列<Icon name="right" :size="16" /></a>
             </div>
           </template>
         </Card>
@@ -153,7 +154,7 @@ onMounted(load)
           </div>
           <template #footer>
             <div class="row">
-              <a v-if="has('delivery.read') || has('refund.review')" class="action-link" href="/admin/services#tab=manual">人工处置<Icon name="right" :size="16" /></a>
+              <a v-if="has('delivery.read') || has('refund.review')" class="action-link" :href="adminHref('/services#tab=manual')">人工处置<Icon name="right" :size="16" /></a>
             </div>
           </template>
         </Card>
@@ -173,8 +174,8 @@ onMounted(load)
           </div>
           <template #footer>
             <div class="row">
-              <a v-if="has('ticket.reply') || has('ticket.manage')" class="action-link" href="/admin/tickets#state=open">待受理工单<Icon name="right" :size="16" /></a>
-              <a v-if="has('ticket.reply') || has('ticket.manage')" class="action-link" href="/admin/tickets#assignee=unassigned">未分派工单<Icon name="right" :size="16" /></a>
+              <a v-if="has('ticket.reply') || has('ticket.manage')" class="action-link" :href="adminHref('/tickets#state=open')">待受理工单<Icon name="right" :size="16" /></a>
+              <a v-if="has('ticket.reply') || has('ticket.manage')" class="action-link" :href="adminHref('/tickets#assignee=unassigned')">未分派工单<Icon name="right" :size="16" /></a>
             </div>
           </template>
         </Card>
@@ -194,7 +195,7 @@ onMounted(load)
           </div>
           <template #footer>
             <div class="row">
-              <a v-if="has('content.manage')" class="action-link" href="/admin/announcements">管理公告<Icon name="right" :size="16" /></a>
+              <a v-if="has('content.manage')" class="action-link" :href="adminHref('/announcements')">管理公告<Icon name="right" :size="16" /></a>
             </div>
           </template>
         </Card>

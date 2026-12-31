@@ -44,3 +44,6 @@ var Mofang string
 
 //go:embed 014_operation_checkpoint.sql
 var OperationCheckpoint string
+
+//go:embed 018_admin_path.sql
+var AdminPath string

@@ -21,7 +21,6 @@ const admin = computed(() => user.value.permissions.includes('overview.read'))
 const today = new Date().toLocaleDateString('zh-CN', {
   timeZone: props.state.timezone, year: 'numeric', month: 'long', day: 'numeric', weekday: 'long',
 })
-function overview() { location.assign('/admin/overview') }
 </script>
 
 <template>
@@ -48,15 +47,11 @@ function overview() { location.assign('/admin/overview') }
       <div class="action-row">
         <PillButton icon="shop" @click="$emit('navigate', 'shop')">前往商城</PillButton>
         <PillButton icon="server" variant="secondary" @click="$emit('navigate', 'server')">我的服务器</PillButton>
-        <PillButton v-if="admin" icon="chart" variant="secondary" @click="overview">管理概览</PillButton>
       </div>
     </section>
 
     <Card class="span-4 status">
       <template #title><Icon name="activity" module />{{ admin ? '可用性检查' : '账号状态' }}</template>
-      <template v-if="admin" #action>
-        <a class="icon-action" href="/admin/overview" aria-label="进入管理概览" title="进入管理概览"><Icon name="arrow" /></a>
-      </template>
       <div v-if="admin" class="checks">
         <div class="row spread">
           <span><Icon name="monitor" :size="16" />站点</span>

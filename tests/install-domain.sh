@@ -2,7 +2,7 @@
 # shellcheck disable=SC2034,SC2317,SC2329
 set -euo pipefail
 cd "$(dirname "$0")/.."
-unset DS_INSTALL_DOMAIN DS_INSTALL_TLS DS_TLS_MODE DS_INSTALL_TRUSTED_PROXY DS_TRUSTED_PROXY
+unset DS_INSTALL_DOMAIN DS_INSTALL_ADMIN_PATH DS_ADMIN_PATH DS_INSTALL_TLS DS_TLS_MODE DS_INSTALL_TRUSTED_PROXY DS_TRUSTED_PROXY
 for args in "" "--domain 127.0.0.1" "--domain https://site.test" "--domain site.LOCAL" "--domain site.Localhost" "--domain site.test --tls off" "--domain site.test --http-listen :8080"; do
   read -r -a argv <<< "$args"
   if output="$(bash scripts/install.sh --yes "${argv[@]}" 2>&1)"; then
@@ -12,6 +12,14 @@ for args in "" "--domain 127.0.0.1" "--domain https://site.test" "--domain site.
   grep -Eq -- '--domain|自动 HTTPS|监听 :80' <<< "$output"
 done
 
+for bad_path in "admin" "/a" "/a/b" "/login" "/api" "/home" "/assets" "/mark.svg" "/admin/"; do
+  if output="$(bash scripts/install.sh --yes --domain panel.example.test --admin-path "$bad_path" 2>&1)"; then
+    echo "未拒绝无效的后台路径：$bad_path" >&2
+    exit 1
+  fi
+  grep -q -- '--admin-path' <<< "$output"
+done
+
 export DS_INSTALL_LIB_ONLY=true
 (
   # shellcheck source=/dev/null
@@ -19,10 +27,20 @@ export DS_INSTALL_LIB_ONLY=true
   parse_args --yes --domain Panel.Example.test
   apply_defaults
   test "$DOMAIN" = panel.example.test
+  test "$ADMIN_PATH" = /admin
   test "$TLS_MODE" = auto
   test "$HTTP_LISTEN" = :80
   test "$HTTPS_LISTEN" = :443
   print_wizard_access | grep -q 'ds-panel reissue-code'
+  print_wizard_access | grep -q '/admin'
+)
+(
+  # shellcheck source=/dev/null
+  source scripts/install.sh
+  parse_args --yes --domain panel.example.test --admin-path /xyz-manage
+  apply_defaults
+  test "$ADMIN_PATH" = /xyz-manage
+  print_wizard_access | grep -q '/xyz-manage'
 )
 
 # 验证包装脚本语法及防重定向保护（绝不向非终端/日志输出安装码）。

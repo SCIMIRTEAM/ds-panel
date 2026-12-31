@@ -1,5 +1,6 @@
 import { shallowRef, watchEffect } from 'vue'
 import { api } from '../portal/api'
+import { isAdminEntry } from '../shared/adminPath'
 import { scheme } from './mode'
 import { validateTheme, type Theme } from './validate'
 
@@ -29,7 +30,7 @@ let serial = 0
 export async function refreshAppearance() {
   const id = ++serial
   try {
-    const path = location.pathname.startsWith('/admin') ? 'admin/appearance' : 'appearance'
+    const path = isAdminEntry() ? 'admin/appearance' : 'appearance'
     const result = await api<{ theme: unknown; slots: Slot[] }>(path)
     if (id !== serial) return
     siteTheme.value = result.theme ? validateTheme(result.theme) : undefined

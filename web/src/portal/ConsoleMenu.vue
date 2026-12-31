@@ -3,13 +3,13 @@ import { computed, onMounted, ref } from 'vue'
 import Icon from '../ui/Icon.vue'
 import PillButton from '../ui/PillButton.vue'
 import { roles, type State } from './api'
-import { groups } from './navigation'
+import { groups as portalGroups, type NavGroup } from './navigation'
 
-const props = defineProps<{ state: State; path: string; busy: boolean }>()
+const props = defineProps<{ state: State; path: string; busy: boolean; groups?: NavGroup[] }>()
 defineEmits<{ logout: [] }>()
 const user = computed(() => props.state.account)
 const role = computed(() => user.value.roles.find(role => role !== 'user') ?? 'user')
-const sections = computed(() => groups.map(group => ({
+const sections = computed(() => (props.groups ?? portalGroups).map(group => ({
   label: group.label,
   items: group.items.filter(item => !item.permissions || item.permissions.some(p => user.value.permissions.includes(p))),
 })).filter(group => group.items.length))

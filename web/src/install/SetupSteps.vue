@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { adminPathErrors, DEFAULT_ADMIN_PATH, validateAdminPath } from '../shared/adminPath'
 import { passwordErrors } from '../ui/password'
 import Card from '../ui/Card.vue'
 import Field from '../ui/Field.vue'
@@ -9,7 +10,7 @@ import PillButton from '../ui/PillButton.vue'
 import Segments from '../ui/Segments.vue'
 import { InstallError, post, type Review } from './api'
 
-const props = defineProps<{ external: boolean; origin: string; csrf: string }>()
+const props = defineProps<{ external: boolean; origin: string; csrf: string; defaultAdminPath?: string }>()
 const step = defineModel<number>('step', { required: true })
 const address = new URL(props.origin)
 const verifiedOrigin = ref('')
@@ -23,9 +24,13 @@ const caName = ref('')
 watch(ca, () => { caName.value = '' })
 const site = reactive({
   mode: 'demo', name: '', origin: props.origin, timezone: 'Asia/Shanghai', currency: 'CNY',
-  domain: address.protocol === 'https:' ? address.hostname : '', email: '', password: '', confirm: '',
+  domain: address.protocol === 'https:' ? address.hostname : '',
+  adminPath: props.defaultAdminPath || DEFAULT_ADMIN_PATH,
+  email: '', password: '', confirm: '',
 })
 const review = ref<Review>()
+const installed = ref<{ redirect: string; adminPath: string; adminUrl: string }>()
+const copied = ref(false)
 let databaseId = ''
 const busy = ref(false)
 const error = ref('')
@@ -33,18 +38,33 @@ const title = ref<HTMLElement>()
 const errorField = ref('')
 const fields: Record<string, string> = {
   bad_name: 'name', bad_email: 'email', bad_timezone: 'timezone', password_mismatch: 'confirm',
-
+  bad_admin_path: 'adminPath', admin_path_reserved: 'adminPath',
 }
 const sources = [{ value: 'bundled', label: '随包数据库' }, { value: 'external', label: '外部数据库' }]
 const modes = [{ value: 'demo', label: '演示' }, { value: 'production', label: '正式' }]
 const tls = [{ value: 'verify-full', label: '验证证书与主机' }, { value: 'disable', label: '关闭（仅回环）' }]
+const adminPathLiveCode = computed(() => {
+  const val = site.adminPath.trim()
+  return val ? validateAdminPath(val) : ''
+})
+const adminPathLiveError = computed(() =>
+  adminPathLiveCode.value ? adminPathErrors[adminPathLiveCode.value] : '',
+)
+const previewAdminUrl = computed(() => {
+  const val = site.adminPath.trim()
+  const base = verifiedOrigin.value || props.origin
+  if (!val) return base + DEFAULT_ADMIN_PATH
+  return base + (val.startsWith('/') ? val : '/' + val)
+})
 const summary = computed((): [string, string][] => {
   const s = review.value?.settings
   if (!s) return []
+  const adminPath = s.adminPath || DEFAULT_ADMIN_PATH
   const rows: [string, string][] = [
     ['环境', s.mode === 'demo' ? '演示' : '正式'], ['站点名称', s.name], ['规范站点地址', s.origin],
   ]
   if (s.domain) rows.push(['站点域名', s.domain])
+  rows.push(['后台路径', adminPath], ['管理后台地址', s.origin + adminPath])
   rows.push(['展示时区', s.timezone], ['结算币种', s.currency], ['数据库', kind.value === 'bundled' ? '随包数据库' : '外部数据库'])
   return rows
 })
@@ -79,6 +99,7 @@ const errors: Record<string, string> = {
   bad_name: '站点名称需为 1 至 80 个可见字符。',
   bad_timezone: '请输入有效时区，如 UTC。',
   bad_currency: '请选择支持的结算币种。',
+  ...adminPathErrors,
   ...passwordErrors,
   bad_email: '请输入完整的管理员邮箱。',
   session_required: '安装会话已过期，请在本机重新签发安装码并刷新。',
@@ -101,6 +122,17 @@ function back() {
   step.value--
   if (step.value > 2) focusStep()
 }
+async function copyAdminUrl() {
+  if (!installed.value?.adminUrl) return
+  try {
+    await navigator.clipboard.writeText(installed.value.adminUrl)
+    copied.value = true
+    window.setTimeout(() => { copied.value = false }, 2000)
+  } catch {
+    copied.value = false
+  }
+}
+
 async function advance() {
   if (busy.value) return
   busy.value = true
@@ -126,11 +158,26 @@ async function advance() {
       }
       verifiedOrigin.value = origin
     } else if (step.value === 5) {
-      review.value = await post<Review>('site', props.csrf, { databaseId, ...site, domain: site.domain.trim() })
+      const raw = site.adminPath.trim()
+      const code = validateAdminPath(raw)
+      if (code) throw new InstallError(code)
+      const res = await post<{ adminPath: string }>('admin-path', props.csrf, { databaseId, adminPath: raw })
+      site.adminPath = res.adminPath
+    } else if (step.value === 6) {
+      review.value = await post<Review>('site', props.csrf, {
+        databaseId, ...site, domain: site.domain.trim(), adminPath: site.adminPath.trim(),
+      })
     } else {
-      const result = await post<{ redirect: string }>('submit', props.csrf, { requestId: review.value?.requestId })
+      const result = await post<{ redirect: string; adminPath?: string; adminUrl?: string }>('submit', props.csrf, {
+        requestId: review.value?.requestId,
+      })
       if (result.redirect !== verifiedOrigin.value + '/login') throw new InstallError('https_unavailable')
-      location.replace(result.redirect)
+      const finalPath = result.adminPath || site.adminPath.trim() || DEFAULT_ADMIN_PATH
+      const finalAdminUrl = result.adminUrl || verifiedOrigin.value + finalPath
+      if (finalAdminUrl !== verifiedOrigin.value + finalPath) throw new InstallError('https_unavailable')
+      installed.value = { redirect: result.redirect, adminPath: finalPath, adminUrl: finalAdminUrl }
+      step.value = 8
+      await focusStep()
       return
     }
     step.value++
@@ -194,7 +241,23 @@ async function advance() {
       <p class="form-help">请确保 TCP 80/443 未被其他程序占用，并在防火墙和云安全组放行。解析通过后自动申请 ACME 证书。</p>
       <p v-if="busy" role="status">正在检测解析、签发证书并验证 HTTPS…</p>
     </Card>
-    <template v-else-if="step === 5">
+    <Card v-else-if="step === 5" :entrance="0">
+      <template #title>
+        <Icon name="lock" module /><span ref="title" tabindex="-1">设置后台路径</span>
+      </template>
+      <template #action>
+        <HintIcon label="后台路径说明" text="管理后台与前台分离，须以 / 开头，长度 2 至 32 位（不含 /），仅允许字母、数字、- 和 _，不可与系统保留路径冲突。" />
+      </template>
+      <Field v-model.trim="site.adminPath" icon="key" label="后台路径" required :readonly="busy" maxlength="33"
+        placeholder="/admin" autocomplete="off" spellcheck="false" autocapitalize="off"
+        :error="errorField === 'adminPath' ? error : adminPathLiveError" @input="error = ''; errorField = ''" />
+      <div class="preview-box row">
+        <span class="secondary small">后台访问地址</span>
+        <code class="mono">{{ previewAdminUrl }}</code>
+      </div>
+      <p class="form-help">默认路径为 /admin，建议修改为不易猜测的自定义前缀。安装后可在后台随时更改，遗忘时可通过主机命令行查看或重置。</p>
+    </Card>
+    <template v-else-if="step === 6">
       <Card :entrance="0">
         <template #title><Icon name="sliders" module /><span ref="title" tabindex="-1">站点设置</span></template>
         <Segments v-model="site.mode" label="环境模式" :options="modes" />
@@ -219,7 +282,7 @@ async function advance() {
         </div>
       </Card>
     </template>
-    <template v-else>
+    <template v-else-if="step === 7">
       <Card paper :entrance="0">
         <template #title><Icon name="check" module /><span ref="title" tabindex="-1">确认安装</span></template>
         <p>安装后将创建站点和首位管理员，并关闭安装入口。</p>
@@ -232,12 +295,35 @@ async function advance() {
         </dl>
       </Card>
     </template>
-    <p v-if="error && !errorField" role="alert">{{ error }} <a v-if="step === 6" :href="verifiedOrigin + '/login'">前往登录</a></p>
-    <div class="form-actions">
+    <template v-else-if="installed">
+      <Card paper :entrance="0">
+        <template #title><Icon name="check" module /><span ref="title" tabindex="-1">安装完成</span></template>
+        <p>站点与首位管理员已创建，安装入口已关闭。请妥善保存管理后台地址，前台不会展示后台入口。</p>
+      </Card>
+      <Card :entrance="1">
+        <dl>
+          <div class="row">
+            <dt class="secondary">管理后台地址</dt>
+            <dd class="mono">{{ installed.adminUrl }}</dd>
+          </div>
+          <div class="row">
+            <dt class="secondary">前台登录地址</dt>
+            <dd class="mono">{{ installed.redirect }}</dd>
+          </div>
+        </dl>
+        <div class="form-actions done-actions">
+          <PillButton variant="secondary" icon="copy" @click="copyAdminUrl">{{ copied ? '已复制' : '复制后台地址' }}</PillButton>
+          <a class="action-link secondary-link" :href="installed.redirect">前往前台登录</a>
+          <a class="action-link primary-link" :href="installed.adminUrl"><Icon name="arrow" :size="16" />前往管理后台</a>
+        </div>
+      </Card>
+    </template>
+    <p v-if="error && !errorField" role="alert">{{ error }} <a v-if="step === 7" :href="verifiedOrigin + '/login'">前往登录</a></p>
+    <div v-if="!installed" class="form-actions">
       <PillButton variant="secondary" :disabled="busy" @click="back">上一步</PillButton>
-      <PillButton type="submit" :icon="step === 6 ? 'check' : 'arrow'" :loading="busy"
-        :disabled="(step === 3 && kind === 'external' && !external) || (step === 4 && !site.domain.trim())">
-        {{ step === 3 ? '验证并继续' : step === 4 ? (error ? '重新检测并签发' : '检测并开启 HTTPS') : step === 5 ? '核对安装信息' : '确认并安装' }}
+      <PillButton type="submit" :icon="step === 7 ? 'check' : 'arrow'" :loading="busy"
+        :disabled="(step === 3 && kind === 'external' && !external) || (step === 4 && !site.domain.trim()) || (step === 5 && (!site.adminPath.trim() || !!adminPathLiveError))">
+        {{ step === 3 ? '验证并继续' : step === 4 ? (error ? '重新检测并签发' : '检测并开启 HTTPS') : step === 5 ? '保存后台路径' : step === 6 ? '核对安装信息' : '确认并安装' }}
       </PillButton>
     </div>
   </form>
@@ -253,4 +339,29 @@ a { color: var(--link) }
 dl, dd { margin: 0 }
 dl > div { justify-content: space-between; padding-block: var(--space-md) }
 dl > div + div { border-top: var(--line) solid var(--divider) }
+.preview-box {
+  justify-content: space-between;
+  padding: var(--space-md) var(--space-lg);
+  border-radius: var(--radius-control);
+  background: var(--well);
+  border: var(--line) solid var(--border);
+}
+.mono { font: var(--code); overflow-wrap: anywhere }
+.small { font: var(--body-small) }
+.done-actions { flex-wrap: wrap }
+.action-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-sm);
+  min-height: var(--control-height);
+  padding: 0 var(--space-lg);
+  border-radius: var(--radius-pill);
+  font: var(--button);
+  text-decoration: none;
+}
+.primary-link { background: var(--brand-primary); color: var(--on-primary) }
+.primary-link:hover { background: var(--brand-hover); text-decoration: none }
+.secondary-link { background: var(--surface-subtle); color: var(--text-primary); border: var(--line) solid var(--border) }
+.secondary-link:hover { border-color: var(--border-hover); text-decoration: none }
 </style>

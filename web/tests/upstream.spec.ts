@@ -1,4 +1,4 @@
-import { bindDomain, fixtureBuild, fixtureServe, secureLogin } from './install-domain'
+import { bindDomain, finishInstallToLogin, fixtureBuild, fixtureServe } from './install-domain'
 import { createServer } from 'node:http'
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync, spawn } from 'node:child_process'
@@ -93,7 +93,7 @@ async function bootSite(mode: 'demo' | 'production') {
       await field('确认密码').fill(password)
       await button('核对安装信息').click()
       await button('确认并安装').click()
-      await expect(page).toHaveURL(secureLogin)
+      await finishInstallToLogin(page)
       await page.goto(origin + '/login')
       await field('邮箱').fill(email)
       await field('密码').fill(password)
@@ -120,7 +120,7 @@ test('production · blocks mock upstream adapter in UI and API across both theme
   try {
     await page.emulateMedia({ colorScheme: 'light' })
     await app.install(page)
-    await page.getByRole('link', { name: '上游账号' }).click()
+    await page.goto(app.origin + '/admin/upstreams')
     await expect(page.getByRole('heading', { name: '上游账号管理' })).toBeVisible()
     await expect(page.getByText('正式环境')).toBeVisible()
     await expect(page.getByRole('alert')).toContainText('正式站禁用模拟适配器')
@@ -164,7 +164,7 @@ test('demo · upstream lifecycle, disconnect recovery, risk suspend, termination
     const adminField = (label: string) => page.getByLabel(label, { exact: true })
 
     // 1. Configure Mock upstream in disconnect mode to verify real recovery in browser.
-    await page.getByRole('link', { name: '上游账号' }).click()
+    await page.goto(app.origin + '/admin/upstreams')
     await expect(page.getByText('演示环境')).toBeVisible()
     await adminBtn('新增账号').click()
     await adminField('账号名称').fill('本地演练上游')
@@ -179,11 +179,11 @@ test('demo · upstream lifecycle, disconnect recovery, risk suspend, termination
     await checkLayout(page)
 
     // Verify /home reflects configured upstream.
-    await page.getByRole('link', { name: '概览', exact: true }).click()
+    await page.goto(app.origin + '/home')
     await expect(page.getByText('上游已配置')).toBeVisible()
 
     // 2. Publish product mapped to the Mock account.
-    await page.getByRole('link', { name: '商品管理' }).click()
+    await page.goto(app.origin + '/admin/products')
     await adminBtn('新增商品').click()
     await adminField('商品名称').fill('云主机演练版')
     await adminField('商品编码 SKU').fill('DEMO-VM-1')
@@ -387,7 +387,7 @@ test('上游目录 · 筛选、批量定价、复核、去重与库存同步', a
     const { password } = await app.install(page)
     const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
     const dialog = page.getByRole('dialog')
-    await page.getByRole('link', { name: '上游账号' }).click()
+    await page.goto(app.origin + '/admin/upstreams')
     await click('新增账号')
     await dialog.getByLabel('账号名称').fill('测试目录')
     await dialog.getByLabel('适配器类型').selectOption('mock')
@@ -514,7 +514,7 @@ test('魔方账号切换、凭据保留和目录拉取', async ({ page }) => {
     const dialog = page.getByRole('dialog')
     const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
     const field = (name: string) => dialog.getByLabel(name, { exact: true })
-    await page.getByRole('link', { name: '上游账号' }).click()
+    await page.goto(app.origin + '/admin/upstreams')
     await click('新增端点')
     await field('端点标识').fill('member')
     await field('端点名称').fill('会员接口')

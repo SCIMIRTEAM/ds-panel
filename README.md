@@ -36,7 +36,9 @@ bash <(wget -qO- https://raw.githubusercontent.com/SCIMIRTEAM/ds-panel/main/scri
 
 原生安装优先下载 GitHub Release 并校验 SHA256。若 OpenSSL 支持 Ed25519，脚本还会验证官方清单签名，验签失败立即中止。没有可用的发行包时，脚本可自动准备 Go 和 Node.js 并从源码构建（可用 `--no-source-fallback` 关闭回退）。
 
-先把域名的 A/AAAA 记录指向本机公网 IP，放行 TCP 80/443。非交互安装须传 `--domain panel.example.com`。部署后以 root 运行 `ds-panel reissue-code`，在可信网络打开 `http://<公网IP>/install`。向导验证解析并签发证书，完成后跳转到 `https://域名/login`。HTTP 明文传输，请优先使用 [SSH 隧道](deploy/README.md#安装向导)。
+先把域名的 A/AAAA 记录指向本机公网 IP，放行 TCP 80/443。非交互安装须传 `--domain panel.example.com`，可选 `--admin-path /xyz-manage` 预设后台路径（默认 `/admin`）。部署后以 root 运行 `ds-panel reissue-code`，在可信网络打开 `http://<公网IP>/install`。向导验证解析并签发证书、设置独立的管理后台路径，完成后显示后台访问地址（`https://域名<后台路径>`）。HTTP 明文传输，请优先使用 [SSH 隧道](deploy/README.md#安装向导)。
+
+管理后台与前台用户中心分离，仅通过配置的后台路径访问（未配置的路径与旧路径均返回 404）。安装后可在后台「后台路径」页面复核身份修改，遗忘时可在主机执行 `ds-panel admin-path` 查看或 `ds-panel admin-path reset` 重置为 `/admin`。
 
 ### 从源码手动构建（备选）
 

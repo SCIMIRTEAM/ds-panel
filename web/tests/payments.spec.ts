@@ -1,4 +1,4 @@
-import { bindDomain, fixtureBuild, fixtureServe, secureLogin } from './install-domain'
+import { bindDomain, finishInstallToLogin, fixtureBuild, fixtureServe } from './install-domain'
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -92,7 +92,7 @@ async function bootSite(mode: 'demo' | 'production') {
       await field('确认密码').fill(password)
       await button('核对安装信息').click()
       await button('确认并安装').click()
-      await expect(page).toHaveURL(secureLogin)
+      await finishInstallToLogin(page)
       await page.goto(origin + '/login')
       await field('邮箱').fill(email)
       await field('密码').fill(password)
@@ -119,7 +119,7 @@ test('production · blocks demo payment channel and checks light and dark respon
   try {
     await page.emulateMedia({ colorScheme: 'light' })
     const { password } = await app.install(page)
-    await page.getByRole('link', { name: '支付与退款' }).click()
+    await page.goto(app.origin + '/admin/payments')
     await expect(page.getByRole('heading', { name: '支付与退款查账' })).toBeVisible()
     await page.getByRole('radio', { name: '支付渠道' }).check()
     await expect(page.getByText('正式环境禁止添加或启用演示支付渠道。')).toBeVisible()
@@ -166,7 +166,7 @@ test('demo · channel setup, external top-up, checkout callbacks, duplicate susp
     const dlg = page.getByRole('dialog')
 
     // 1. Owner registers & enables demo-checkout channel with server-generated Vault secret.
-    await page.getByRole('link', { name: '支付与退款' }).click()
+    await page.goto(app.origin + '/admin/payments')
     await page.getByRole('radio', { name: '支付渠道' }).check()
     await btn('新增支付渠道').click()
     await dlg.getByLabel('当前账号密码', { exact: true }).fill(password)
@@ -179,7 +179,7 @@ test('demo · channel setup, external top-up, checkout callbacks, duplicate susp
     await checkLayout(page)
 
     // 2. User performs external channel top-up via Wallet -> DemoCheckout -> signed callback -> wallet credited.
-    await page.getByRole('link', { name: '我的钱包' }).click()
+    await page.goto(app.origin + '/wallet')
     await btn('渠道充值').click()
     await dlg.getByLabel('充值金额（CNY）', { exact: true }).fill('120')
     await btn('前往收银台充值').click()
@@ -201,7 +201,7 @@ test('demo · channel setup, external top-up, checkout callbacks, duplicate susp
     await expect(page.getByText('CNY 120.00').first()).toBeVisible()
 
     // 3. Finance/Owner inspects anomaly queue, refunds the duplicate suspense payment, and verifies reconciliation!
-    await page.getByRole('link', { name: '支付与退款' }).click()
+    await page.goto(app.origin + '/admin/payments')
     await expect(page.getByText('同单第二笔真实来款')).toBeVisible()
     await page.getByLabel('仅看异常款').check()
     await btn('筛选').click()

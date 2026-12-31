@@ -9,18 +9,20 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"ds-panel/internal/adminpath"
 	"ds-panel/internal/domains"
 	"ds-panel/internal/identity"
 )
 
 // Only these public settings are eligible for the confirmation response.
 type Settings struct {
-	Name     string `json:"name"`
-	Origin   string `json:"origin"`
-	Timezone string `json:"timezone"`
-	Currency string `json:"currency"`
-	Mode     string `json:"mode"`
-	Domain   string `json:"domain,omitempty"`
+	Name      string `json:"name"`
+	Origin    string `json:"origin"`
+	Timezone  string `json:"timezone"`
+	Currency  string `json:"currency"`
+	Mode      string `json:"mode"`
+	Domain    string `json:"domain,omitempty"`
+	AdminPath string `json:"adminPath,omitempty"`
 }
 type SiteInput struct {
 	Settings
@@ -61,6 +63,11 @@ func (s Settings) validate(origin string) error {
 			return ErrInput("bad_domain")
 		}
 	}
+	if s.AdminPath != "" {
+		if _, err := adminpath.Validate(s.AdminPath); err != nil {
+			return ErrInput(err.Error())
+		}
+	}
 	return nil
 }
 func (s SiteInput) prepare(ctx context.Context, origin string) (Settings, owner, error) {
@@ -70,6 +77,15 @@ func (s SiteInput) prepare(ctx context.Context, origin string) (Settings, owner,
 		return Settings{}, owner{}, ErrInput("bad_domain")
 	}
 	s.Domain = display
+	if s.AdminPath == "" {
+		s.AdminPath = adminpath.Default
+	} else {
+		normalized, err := adminpath.Validate(s.AdminPath)
+		if err != nil {
+			return Settings{}, owner{}, ErrInput(err.Error())
+		}
+		s.AdminPath = normalized
+	}
 	if err := s.Settings.validate(origin); err != nil {
 		return Settings{}, owner{}, err
 	}

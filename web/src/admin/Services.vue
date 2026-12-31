@@ -12,6 +12,7 @@ import Sheet from '../ui/Sheet.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
 import Reauth from '../portal/Reauth.vue'
 import { api, message, session } from '../portal/api'
+import { adminHref } from '../shared/adminPath'
 import {
   localDate, opActions, opBadge, opEventKinds, opMessage, opStates, serviceBadge, serviceStatuses, states,
   suspendReasons, type Operation, type Service,
@@ -218,7 +219,7 @@ onMounted(() => {
       <HintIcon label="人工处置说明" text="先核实上游结果，确认未执行后再重试或退款。处置原因、证据和操作人都会留档。" />
     </template>
     <template #actions>
-      <a v-if="has('catalog.manage')" class="pill-link" href="/admin/upstreams"><Icon name="cloud" :size="16" />上游账号</a>
+      <a v-if="has('catalog.manage')" class="pill-link" :href="adminHref('/upstreams')"><Icon name="cloud" :size="16" />上游账号</a>
       <PillButton variant="ghost" icon="refresh" :disabled="busy" @click="load">刷新</PillButton>
     </template>
   </PageHeader>

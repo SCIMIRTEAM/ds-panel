@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"ds-panel/internal/adminpath"
 	"ds-panel/internal/domains"
 )
 
@@ -51,6 +52,7 @@ type draft struct {
 	admin                owner
 	binding              *domains.InstallBinding
 	verified             bool
+	adminPath            string
 }
 type Review struct {
 	RequestID string   `json:"requestId"`
@@ -140,6 +142,28 @@ func (f *Flow) BindDomain(ctx context.Context, session, csrf, ref, raw string) (
 	return d.binding.Origin(), nil
 }
 
+func (f *Flow) CheckAdminPath(session, csrf, ref, raw string) (string, error) {
+	if !f.mu.TryLock() {
+		return "", conflict
+	}
+	defer f.mu.Unlock()
+	claim, _, err := f.permit(session, csrf)
+	d := &f.draft
+	if err != nil || d.claim != claim || ref != d.ref {
+		return "", conflict
+	}
+	if !d.verified {
+		return "", ErrInput("domain_unverified")
+	}
+	normalized, err := adminpath.Validate(raw)
+	if err != nil {
+		return "", ErrInput(err.Error())
+	}
+	d.review = Review{}
+	d.adminPath = normalized
+	return normalized, nil
+}
+
 func (f *Flow) Prepare(ctx context.Context, session, csrf, ref string, in SiteInput) (Review, error) {
 	if !f.mu.TryLock() {
 		return Review{}, conflict
@@ -156,6 +180,9 @@ func (f *Flow) Prepare(ctx context.Context, session, csrf, ref string, in SiteIn
 	}
 	if !f.draft.verified || !f.draft.binding.ValidFor(host) {
 		return Review{}, ErrInput("domain_unverified")
+	}
+	if in.AdminPath == "" && f.draft.adminPath != "" {
+		in.AdminPath = f.draft.adminPath
 	}
 	settings, admin, err := in.prepare(ctx, f.Origin)
 	if err != nil {

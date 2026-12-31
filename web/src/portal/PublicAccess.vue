@@ -12,15 +12,17 @@ import AnnouncementList from './AnnouncementList.vue'
 import { api, message, type State } from './api'
 import type { Announcement } from './support'
 
-const props = defineProps<{ state: State }>()
+const props = defineProps<{ state: State; admin?: boolean }>()
+const emit = defineEmits<{ authenticated: [] }>()
 const announcements = ref<Announcement[]>([])
 onMounted(async () => {
+  if (props.admin) return
   try {
     announcements.value = (await api<{ announcements: Announcement[] }>('announcements')).announcements
   } catch { /* non-blocking public announcements */ }
 })
-const register = location.pathname === '/register'
-const recover = location.pathname === '/recover'
+const register = !props.admin && location.pathname === '/register'
+const recover = !props.admin && location.pathname === '/recover'
 const challenge = ref(!register && !recover && props.state.challenge)
 const email = ref('')
 const password = ref('')
@@ -29,7 +31,9 @@ const code = ref('')
 const busy = ref(false)
 const error = ref('')
 const result = ref('')
-const title = computed(() => register ? '创建账号' : recover ? '重设密码' : challenge.value ? '二步验证' : '登录')
+const title = computed(() =>
+  register ? '创建账号' : recover ? '重设密码' : challenge.value ? '二步验证' : props.admin ? '管理后台登录' : '登录',
+)
 
 async function submit() {
   if (busy.value) return
@@ -51,9 +55,13 @@ async function submit() {
         return
       }
     }
+    if (props.admin) {
+      emit('authenticated')
+      return
+    }
     location.replace('/home')
   } catch (e) {
-    error.value = e instanceof Error && e.message === 'invalid_credentials' && title.value === '登录'
+    error.value = e instanceof Error && e.message === 'invalid_credentials' && !register && !recover && !challenge.value
       ? '邮箱或密码不正确。' : message(e)
   } finally {
     code.value = password.value = confirm.value = ''
@@ -71,13 +79,15 @@ async function submit() {
       </div>
       <div class="stack site-block">
         <strong>{{ state.site }}</strong>
-        <p class="showcase-desc">云服务控制台</p>
+        <p class="showcase-desc">{{ admin ? '管理后台' : '云服务控制台' }}</p>
       </div>
       <DotGlobe class="globe" />
       <div class="showcase-status">
-        <div class="status-item"><span>服务门户</span><strong>在线运行</strong></div>
-        <div class="status-item"><span>自助注册</span><strong>{{ state.registration ? '已开放' : '已关闭' }}</strong></div>
-        <div class="status-item"><span>服务动态</span><strong>{{ announcements.length }} 条</strong></div>
+        <div class="status-item"><span>{{ admin ? '管理入口' : '服务门户' }}</span><strong>在线运行</strong></div>
+        <div v-if="!admin" class="status-item"><span>自助注册</span><strong>{{ state.registration ? '已开放' : '已关闭' }}</strong></div>
+        <div v-else class="status-item"><span>访问隔离</span><strong>已启用</strong></div>
+        <div v-if="!admin" class="status-item"><span>服务动态</span><strong>{{ announcements.length }} 条</strong></div>
+        <div v-else class="status-item"><span>身份复核</span><strong>按操作校验</strong></div>
       </div>
     </div>
     <div class="page stack form-panel">
@@ -110,10 +120,10 @@ async function submit() {
           </PillButton>
         </div>
       </form>
-      <div class="row spread">
+      <div v-if="!admin || challenge" class="row spread">
         <a v-if="register || recover" href="/login">返回登录</a>
         <PillButton v-else-if="challenge" variant="ghost" @click="challenge = false; error = ''">重新输入密码</PillButton>
-        <template v-else>
+        <template v-else-if="!admin">
           <a v-if="state.registration" href="/register">注册账号</a>
           <a href="/recover">找回密码</a>
         </template>

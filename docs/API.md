@@ -23,8 +23,9 @@
 | `POST install/checks` | 运行环境检查；请求体为空 |
 | `POST install/database` | 校验数据库配置并返回 `databaseId` |
 | `POST install/domain` | 检测域名 A/AAAA 解析并申请 ACME 证书，返回 HTTPS 站点地址 |
+| `POST install/admin-path` | 校验并暂存自定义管理后台路径前缀（默认 `/admin`） |
 | `POST install/site` | 提交站点和管理员信息以供确认 |
-| `POST install/submit` | 使用 `requestId` 完成安装 |
+| `POST install/submit` | 使用 `requestId` 完成安装，返回前台登录地址和后台访问地址 |
 
 ## 账号
 
@@ -47,6 +48,7 @@
 | POST | `admin/registration`、`admin/users/status`、`admin/users/roles`、`admin/users/revoke` | 配置注册、启用或停用用户、修改角色、撤销会话 |
 | POST | `admin/users/recover`、`admin/users/reset-mfa` | 签发密码恢复令牌或重置多因素认证 |
 | GET | `admin/audit` | 按 `target`、`action`、`outcome` 或 `request_id` 查询审计日志 |
+| GET、PUT | `admin/admin-path` | 查看或修改管理后台路径前缀（需要 `site.manage`；修改需要近期身份复核，生效后旧路径立即返回 404） |
 
 只有所有者可以管理管理员和其他所有者。系统至少保留一位启用的所有者。
 

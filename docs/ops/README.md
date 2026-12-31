@@ -16,6 +16,7 @@
 | `ds-panel reissue-code` | 在安装完成前重新签发安装码 |
 | `ds-panel recover` | 恢复中断的首次安装 |
 | `ds-panel migrate` | 执行尚未应用的数据库迁移 |
+| `ds-panel admin-path` | 查看当前管理后台路径；`admin-path reset` 重置为 `/admin`；`admin-path set <路径>` 修改后台路径 |
 | `ds-panel health` | 检查本机 `/healthz` |
 | `ds-panel backup` | 创建加密备份 |
 | `ds-panel restore` | 将备份恢复到隔离环境 |

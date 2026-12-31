@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"ds-panel/internal/adminpath"
 	"ds-panel/internal/domains"
 	"ds-panel/internal/identity"
 	"ds-panel/internal/install"
@@ -21,15 +22,16 @@ const (
 )
 
 type Config struct {
-	WorkerContext   context.Context
-	DemoTopUp       bool
-	Database        install.Database
-	External        install.ExternalTarget
-	Gate            *install.Gate
-	Access          Access
-	Domains         *domains.Manager
-	Upgrade         *upgrade.Manager
-	RenewalInterval time.Duration
+	WorkerContext    context.Context
+	DemoTopUp        bool
+	DefaultAdminPath string
+	Database         install.Database
+	External         install.ExternalTarget
+	Gate             *install.Gate
+	Access           Access
+	Domains          *domains.Manager
+	Upgrade          *upgrade.Manager
+	RenewalInterval  time.Duration
 }
 
 func respond(w http.ResponseWriter, status int, value any) {
@@ -127,7 +129,11 @@ func (c Config) register(mux *http.ServeMux, onInstalled func(context.Context)) 
 				checks[i] = install.Check{ID: "database", Title: "随包数据库", Status: install.Warn, Reason: "随包数据库不可用。已授权外部数据库。", Fix: "在下一步填写已授权的外部数据库并验证连接。"}
 			}
 		}
-		respond(w, 200, map[string]any{"checks": checks, "external": external, "origin": c.Access.origin})
+		defaultAdmin := adminpath.Default
+		if normalized, err := adminpath.Validate(c.DefaultAdminPath); err == nil {
+			defaultAdmin = normalized
+		}
+		respond(w, 200, map[string]any{"checks": checks, "external": external, "origin": c.Access.origin, "defaultAdminPath": defaultAdmin})
 	}))
 
 	flow := &install.Flow{Gate: c.Gate, Origin: c.Access.origin, Bundled: c.Database, External: c.External, Domains: c.Domains}
@@ -159,6 +165,21 @@ func (c Config) register(mux *http.ServeMux, onInstalled func(context.Context)) 
 			return
 		}
 		respond(w, 200, map[string]string{"origin": origin})
+	}))
+	mux.HandleFunc("POST "+prefix+"admin-path", c.protected(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			DatabaseID string `json:"databaseId"`
+			AdminPath  string `json:"adminPath"`
+		}
+		if !decode(w, r, &in, 512) {
+			return
+		}
+		normalized, err := flow.CheckAdminPath(session(r), r.Header.Get("X-CSRF-Token"), in.DatabaseID, in.AdminPath)
+		if err != nil {
+			installFailure(w, err)
+			return
+		}
+		respond(w, 200, map[string]string{"adminPath": normalized})
 	}))
 	mux.HandleFunc("POST "+prefix+"site", c.protected(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
@@ -197,7 +218,12 @@ func (c Config) register(mux *http.ServeMux, onInstalled func(context.Context)) 
 			return
 		}
 		redirect := httpsRedirectURL(host, c.Domains.HTTPSListen(), "/login")
-		respond(w, 201, map[string]string{"redirect": redirect})
+		adminPath, err := c.Gate.Store.GetAdminPath(r.Context())
+		if err != nil || adminPath == "" {
+			adminPath = adminpath.Default
+		}
+		adminURL := httpsRedirectURL(host, c.Domains.HTTPSListen(), adminPath)
+		respond(w, 201, map[string]string{"redirect": redirect, "adminPath": adminPath, "adminUrl": adminURL})
 	}))
 }
 

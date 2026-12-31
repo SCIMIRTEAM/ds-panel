@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
-import PluginSlots from '../ui/PluginSlots.vue'
 import { refreshAppearance, observeAppearance } from '../themes/appearance'
 import { mode } from '../themes/mode'
 import Card from '../ui/Card.vue'
@@ -21,24 +20,11 @@ import DemoCheckout from './DemoCheckout.vue'
 import PortalServices from './Services.vue'
 import PortalTickets from './Tickets.vue'
 import SpotlightNav, { type Tab } from '../ui/SpotlightNav.vue'
-import AdminAnnouncements from '../admin/Announcements.vue'
-import AdminOverview from '../admin/Overview.vue'
-import AdminTickets from '../admin/Tickets.vue'
-import Ledger from '../admin/Ledger.vue'
-import Payments from '../admin/Payments.vue'
-import Products from '../admin/Products.vue'
-import AdminServices from '../admin/Services.vue'
-import Upstreams from '../admin/Upstreams.vue'
-import Plugins from '../admin/Plugins.vue'
-import Domains from '../admin/Domains.vue'
-import Upgrade from '../admin/Upgrade.vue'
-import Users from '../admin/Users.vue'
 import { api, message, refresh, session } from './api'
 import type { Announcement } from './support'
 
 const path = ref(location.pathname)
 const page = computed(() => accountPage(path.value))
-const admin = computed(() => path.value.startsWith('/admin'))
 const announcements = ref<Announcement[]>([])
 const wideScreen = matchMedia('(min-width: 768px)')
 const desktop = ref(wideScreen.matches)
@@ -58,20 +44,6 @@ function popstate() {
   show(location.pathname)
 }
 function navigate(tab: Tab) {
-  if (admin.value) {
-    const can = (p: string) => session.value?.account.permissions.includes(p)
-    const dest = {
-      overview: can('overview.read') ? '/admin/overview' : '/home',
-      shop: '/admin/orders',
-      server: can('delivery.read') ? '/admin/services' : can('catalog.manage') ? '/admin/products' : '',
-      ticket: can('ticket.reply') || can('ticket.manage') ? '/admin/tickets' : '',
-      user: can('users.read') ? '/admin' : '/account',
-    }[tab]
-    if (dest) {
-      if (path.value !== dest) location.assign(dest)
-      return
-    }
-  }
   const url = { overview: '/home', server: '/services', user: '/account', shop: '/shop', ticket: '/tickets' }[tab]
   if (path.value !== url) {
     history.pushState(null, '', url)
@@ -155,7 +127,7 @@ onUnmounted(() => {
     <PublicAccess :state="session" />
     <p v-if="error" role="alert">{{ error }}</p>
   </main>
-  <div v-else class="console" :class="{ backoffice: admin }">
+  <div v-else class="console">
     <aside v-if="desktop" class="sidebar">
       <SiteBrand />
       <ConsoleMenu :state="session" :path="path" :busy="busy" @logout="logout" />
@@ -167,10 +139,10 @@ onUnmounted(() => {
     <div class="column">
       <header class="console-bar">
         <div v-if="desktop" class="breadcrumb row">
-          <Icon :name="admin ? 'shield' : 'layers'" :size="16" />
-          <span>{{ admin ? '管理后台' : '用户中心' }}</span>
+          <Icon name="layers" :size="16" />
+          <span>用户中心</span>
           <Icon name="right" :size="16" />
-          <strong>{{ path === '/admin' ? '用户管理' : page.label }}</strong>
+          <strong>{{ page.label }}</strong>
         </div>
         <div v-else class="mobile-brand">
           <button class="icon-action" type="button" aria-label="打开菜单" aria-haspopup="dialog"
@@ -182,31 +154,18 @@ onUnmounted(() => {
       <main class="account workspace page stack">
         <p v-if="error" role="alert">{{ error }}</p>
         <Dashboard v-if="path === '/home'" :state="session" :announcements="announcements" @navigate="navigate" />
-        <AdminOverview v-if="path === '/admin/overview'" />
-        <AdminTickets v-if="path === '/admin/tickets'" />
-        <AdminAnnouncements v-if="path === '/admin/announcements'" />
-        <Ledger v-if="path === '/admin/ledger'" />
-        <Payments v-if="path === '/admin/payments'" />
-        <Products v-if="path === '/admin/products'" />
-        <Upstreams v-if="path === '/admin/upstreams'" />
-        <Plugins v-if="path === '/admin/plugins'" />
-        <Domains v-if="path === '/admin/domains'" />
-        <Upgrade v-if="path === '/admin/upgrade'" />
-        <AdminServices v-if="path === '/admin/services'" />
         <PortalServices v-if="path === '/services'" />
         <PortalTickets v-if="path === '/tickets'" />
         <Wallet v-if="path === '/wallet'" @shop="navigate('shop')" />
         <Shop v-if="path === '/shop'" />
         <DemoCheckout v-if="path.startsWith('/checkout/demo/')" />
-        <div v-if="path === '/orders' || path === '/admin/orders'" class="order-layout">
-          <Orders :admin="admin" />
-          <PluginSlots v-if="admin" name="admin.order.sidebar" />
+        <div v-if="path === '/orders'" class="order-layout">
+          <Orders :admin="false" />
         </div>
         <SecurityCenter v-if="path === '/account'" />
-        <Users v-if="path === '/admin'" />
       </main>
     </div>
-    <SpotlightNav v-if="!desktop" class="portal-nav" :backoffice="admin" :model-value="page.tab" @update:model-value="navigate" />
+    <SpotlightNav v-if="!desktop" class="portal-nav" :model-value="page.tab" @update:model-value="navigate" />
   </div>
 </template>
 

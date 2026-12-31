@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"ds-panel/db/migrations"
+	"ds-panel/internal/adminpath"
 	"github.com/lib/pq"
 )
 
@@ -63,7 +64,18 @@ func migrate(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requ
 	if err := applyMofang(ctx, tx); err != nil {
 		return err
 	}
-	return applyOperationCheckpoint(ctx, tx, c.Connection.User)
+	if err := applyOperationCheckpoint(ctx, tx, c.Connection.User); err != nil {
+		return err
+	}
+	if err := applyAdminPath(ctx, tx, c.Connection.User); err != nil {
+		return err
+	}
+	if c.Settings.AdminPath != "" && c.Settings.AdminPath != adminpath.Default {
+		if _, err := tx.ExecContext(ctx, "UPDATE site_settings SET value=$1 WHERE key='admin_path'", c.Settings.AdminPath); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func migrateInitial(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requestID string) error {

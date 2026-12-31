@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     DS-Panel Windows 原生版安装脚本（兼容 Windows PowerShell 5.1）。
@@ -38,6 +38,7 @@ param(
     [string]$AcmeEmail = '',
     [string]$HttpListen = ':80',
     [string]$HttpsListen = ':443',
+    [string]$AdminPath = '/admin',
     [switch]$SkipService,
     [switch]$Start
 )
@@ -121,10 +122,25 @@ function Test-TaskExists {
     return $true
 }
 
+function Test-AdminPath {
+    param([string]$Value)
+    if ($Value -notmatch '^/[A-Za-z0-9_-]{2,32}$') { return $false }
+    $reserved = @(
+        '/api', '/install', '/login', '/register', '/recover', '/home', '/account',
+        '/shop', '/orders', '/services', '/tickets', '/wallet', '/assets',
+        '/healthz', '/readyz', '/metrics', '/checkout', '/mark.svg', '/mode.js', '/.well-known'
+    )
+    return ($reserved -notcontains $Value.ToLowerInvariant())
+}
+
 # ------------------------------------------------------------------ 前置检查
 
 if (-not (Test-Administrator)) {
     Fail '需要以管理员身份运行 PowerShell（创建服务与收紧 ACL 需要提升权限）。'
+}
+
+if (-not (Test-AdminPath -Value $AdminPath)) {
+    Fail '参数 -AdminPath 无效：须以 / 开头，长度 2 至 32 位（不含 /），仅允许字母、数字、- 和 _，且不可与系统保留路径冲突。'
 }
 
 $exePath = Join-Path $InstallDir 'ds-panel.exe'
@@ -261,7 +277,7 @@ if (-not $installed) {
 
 # ------------------------------------------------------------------ 服务注册
 
-$serveArgs = 'serve --data "' + $dataFull + '" --key-file "' + $keyFull + '" --listen ' + $Listen
+$serveArgs = 'serve --data "' + $dataFull + '" --key-file "' + $keyFull + '" --listen ' + $Listen + ' --admin-path ' + $AdminPath
 if ($Origin -ne '') { $serveArgs = $serveArgs + ' --origin ' + $Origin }
 if ($TrustedProxy -ne '') { $serveArgs = $serveArgs + ' --trusted-proxy ' + $TrustedProxy }
 if ($TlsMode -ne 'off') { $serveArgs = $serveArgs + ' --tls-mode ' + $TlsMode }

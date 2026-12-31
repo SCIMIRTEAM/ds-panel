@@ -237,7 +237,23 @@ func applyOperationCheckpoint(ctx context.Context, tx *sql.Tx, user string) erro
 	return err
 }
 
-const latestSchema = 14
+const latestSchema = 15
+
+// Migration file is 018_admin_path.sql to avoid filename conflicts with parallel branches.
+func applyAdminPath(ctx context.Context, tx *sql.Tx, user string) error {
+	role := pq.QuoteIdentifier(user)
+	for _, stmt := range []string{
+		migrations.AdminPath,
+		"REVOKE ALL ON admin_path_setting FROM PUBLIC, " + role,
+		"GRANT SELECT,UPDATE ON admin_path_setting TO " + role,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version,checksum) VALUES(15,$1)", digest([]byte(migrations.AdminPath)))
+	return err
+}
 
 func schemaVersion(ctx context.Context, q queryer) int {
 	var count int
@@ -246,7 +262,7 @@ func schemaVersion(ctx context.Context, q queryer) int {
 	if err != nil || count > latestSchema || len(checksums) != count {
 		return 0
 	}
-	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream, migrations.Plugins, migrations.Payments, migrations.GenericRest, migrations.SupportContent, migrations.ThemesMarket, migrations.Domains, migrations.CatalogImport, migrations.Mofang, migrations.OperationCheckpoint}
+	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream, migrations.Plugins, migrations.Payments, migrations.GenericRest, migrations.SupportContent, migrations.ThemesMarket, migrations.Domains, migrations.CatalogImport, migrations.Mofang, migrations.OperationCheckpoint, migrations.AdminPath}
 	for i, sum := range checksums {
 		if sum != digest([]byte(sources[i])) {
 			return 0
@@ -375,6 +391,14 @@ func (s Store) Upgrade(ctx context.Context, user, file string) error {
 				return ErrUpgrade
 			}
 			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','014','success',gen_random_uuid())`); err != nil {
+				return ErrUpgrade
+			}
+			fallthrough
+		case 14:
+			if applyAdminPath(ctx, tx, c.Connection.User) != nil {
+				return ErrUpgrade
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','018','success',gen_random_uuid())`); err != nil {
 				return ErrUpgrade
 			}
 		default:

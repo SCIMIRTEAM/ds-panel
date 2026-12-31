@@ -13,6 +13,7 @@ func TestSettings(t *testing.T) {
 	}
 	withDomain := valid
 	withDomain.Domain = "panel.example.com"
+	withDomain.AdminPath = "/xyz-manage"
 	if err := withDomain.validate(origin); err != nil {
 		t.Fatal(err)
 	}
@@ -22,6 +23,11 @@ func TestSettings(t *testing.T) {
 		func(s *Settings) { s.Domain = "https://bad.example.com" },
 		func(s *Settings) { s.Domain = "127.0.0.1" },
 		func(s *Settings) { s.Domain = "*.example.com" },
+		func(s *Settings) { s.AdminPath = "admin" },
+		func(s *Settings) { s.AdminPath = "/a" },
+		func(s *Settings) { s.AdminPath = "/login" },
+		func(s *Settings) { s.AdminPath = "/api" },
+		func(s *Settings) { s.AdminPath = "/a/b" },
 	} {
 		s := valid
 		change(&s)

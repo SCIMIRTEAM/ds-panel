@@ -1,4 +1,4 @@
-import { bindDomain, fixtureBuild, fixtureServe, secureLogin } from './install-domain'
+import { bindDomain, finishInstallToLogin, fixtureBuild, fixtureServe } from './install-domain'
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -92,7 +92,7 @@ async function bootSite(mode: 'demo' | 'production', extraEnv: Record<string, st
       await field('确认密码').fill(password)
       await button('核对安装信息').click()
       await button('确认并安装').click()
-      await expect(page).toHaveURL(secureLogin)
+      await finishInstallToLogin(page)
       await page.goto(origin + '/login')
       await field('邮箱').fill(email)
       await field('密码').fill(password)
@@ -255,7 +255,7 @@ test('service tickets · attachment upload/download, internal note isolation, su
     // Support staff opens Admin Overview -> clicks into Support Queue -> assigns, adds internal note + attachment, sends public reply.
     const staffPage = await staffCtx.newPage()
     await loginAs(staffPage, app.origin, 'staff@example.invalid', userPwd)
-    await staffPage.getByRole('link', { name: '运营总览', exact: true }).click()
+    await staffPage.goto(app.origin + '/admin/overview')
     await expect(staffPage.getByRole('heading', { name: '管理概览' })).toBeVisible()
     await expect(staffPage.getByText('待处理工单')).toBeVisible()
     await staffPage.getByRole('link', { name: '待受理工单' }).click()
@@ -341,7 +341,7 @@ test('announcements & admin overview · audience isolation, pinned ordering, wit
     await app.install(page)
 
     // 1. Navigate to Announcements Management and create public + authenticated (pinned) + future scheduled announcements.
-    await page.getByRole('link', { name: '公告管理' }).click()
+    await page.goto(app.origin + '/admin/announcements')
     await expect(page.getByRole('heading', { name: '公告管理' })).toBeVisible()
 
     // Public announcement with XSS payload in plain text.
@@ -397,7 +397,7 @@ test('announcements & admin overview · audience isolation, pinned ordering, wit
     await checkLayout(page)
 
     // 3. Verify logged-in /home sees both active announcements (pinned first) and zero XSS.
-    await page.getByRole('link', { name: '概览', exact: true }).click()
+    await page.goto(app.origin + '/home')
     await expect(page.getByText('已登录用户置顶通知')).toBeVisible()
     await expect(page.getByText(/公开维护通知/)).toBeVisible()
     expect(await page.evaluate(() => (window as unknown as Record<string, unknown>).__xss)).toBeUndefined()
@@ -413,7 +413,7 @@ test('announcements & admin overview · audience isolation, pinned ordering, wit
     expect(await anonPage.evaluate(() => (window as unknown as Record<string, unknown>).__xss)).toBeUndefined()
 
     // 5. Withdraw the public announcement and verify immediate offline removal for anonymous visitor.
-    await page.getByRole('link', { name: '公告管理' }).click()
+    await page.goto(app.origin + '/admin/announcements')
     const pubCard = page.locator('article, section').filter({ hasText: '公开维护通知' }).first()
     await pubCard.getByRole('button', { name: '撤回' }).click()
     await expect(page.locator('p[role="status"]')).toContainText('公告已撤回。')

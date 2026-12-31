@@ -34,7 +34,7 @@ export const claim = (code: string, csrf: string) => request<Status>('claim', {
   body: new URLSearchParams({ code }),
 })
 
-export const inspect = (csrf: string) => request<{ checks: Check[]; origin: string; external: boolean }>('checks', {
+export const inspect = (csrf: string) => request<{ checks: Check[]; origin: string; external: boolean; defaultAdminPath?: string }>('checks', {
   method: 'POST',
   headers: { 'X-CSRF-Token': csrf },
 })
@@ -46,9 +46,10 @@ export type Settings = {
   timezone: string
   currency: string
   domain: string
+  adminPath?: string
 }
 export type Review = { requestId: string; settings: Settings }
-export function post<T>(endpoint: 'database' | 'domain' | 'site' | 'submit', csrf: string, data: object) {
+export function post<T>(endpoint: 'database' | 'domain' | 'admin-path' | 'site' | 'submit', csrf: string, data: object) {
   return request<T>(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },

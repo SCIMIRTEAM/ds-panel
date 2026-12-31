@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"ds-panel/internal/adminpath"
 	"ds-panel/internal/domains"
 	httpapi "ds-panel/internal/http"
 	"ds-panel/internal/install"
@@ -65,6 +66,8 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return runBackup(ctx, args, stdout)
 	case "restore", "restore-resume":
 		return runRestore(ctx, command, args, stdout)
+	case "admin-path":
+		return runAdminPath(ctx, args, stdout)
 	}
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -81,8 +84,13 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	acmeStaging := flags.Bool("acme-staging", envBool("ACME_STAGING"), "use Let's Encrypt staging directory")
 	acmeDirectory := flags.String("acme-directory", env("ACME_DIRECTORY", ""), "custom ACME directory URL")
 	publicIP := flags.String("public-ip", env("PUBLIC_IP", ""), "comma-separated public IPv4/IPv6 addresses")
+	defaultAdminPath := flags.String("admin-path", env("ADMIN_PATH", adminpath.Default), "default admin path for install wizard")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return errors.New("invalid options")
+	}
+	normalizedAdminPath, err := adminpath.Validate(*defaultAdminPath)
+	if err != nil {
+		return fmt.Errorf("invalid --admin-path: %w", err)
 	}
 	mode := strings.ToLower(strings.TrimSpace(*tlsMode))
 	if mode == "" {
@@ -140,7 +148,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		if realBin, err := filepath.EvalSymlinks(initialBin); err == nil && realBin != "" {
 			initialBin = realBin
 		}
-		err := runServe(ctx, store, initialBin, mode, *listen, *origin, *proxy, *httpListen, *httpsListen, *acmeEmail, *acmeStaging, *acmeDirectory, *publicIP)
+		err := runServe(ctx, store, initialBin, mode, *listen, *origin, *proxy, *httpListen, *httpsListen, *acmeEmail, *acmeStaging, *acmeDirectory, *publicIP, normalizedAdminPath)
 		if errors.Is(err, errRestartSelf) {
 			if initialBin == "" {
 				return errors.New("cannot resolve binary path for self-restart")
@@ -149,11 +157,11 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		return err
 	default:
-		return errors.New("usage: ds-panel version|init|reissue-code|recover|migrate|serve|health|backup|restore|restore-resume|upgrade|rollback ...")
+		return errors.New("usage: ds-panel version|init|reissue-code|recover|migrate|serve|health|backup|restore|restore-resume|upgrade|rollback|admin-path ...")
 	}
 }
 
-func runServe(ctx context.Context, store install.Store, initialBin, mode, listen, origin, proxy, httpListen, httpsListen, acmeEmail string, acmeStaging bool, acmeDirectory, publicIP string) error {
+func runServe(ctx context.Context, store install.Store, initialBin, mode, listen, origin, proxy, httpListen, httpsListen, acmeEmail string, acmeStaging bool, acmeDirectory, publicIP, defaultAdminPath string) error {
 	db := install.Database{
 		Schema: env("DB_SCHEMA", "ds_panel"), RuntimeUser: env("DB_RUNTIME_USER", ""), RuntimePasswordFile: env("DB_RUNTIME_PASSWORD_FILE", ""),
 		Address: env("DB_ADDR", ""), Name: env("DB_NAME", ""), User: env("DB_USER", ""),
@@ -246,14 +254,15 @@ func runServe(ctx context.Context, store install.Store, initialBin, mode, listen
 		domainMgr := newDomainManager(domCfg)
 		upgMgr := recordServerMeta(readyzURL)
 		handler := httpapi.New(httpapi.Config{
-			WorkerContext: serveCtx,
-			DemoTopUp:     env("DEMO_TOPUP", "") == "true",
-			Gate:          install.NewGate(store),
-			Access:        access,
-			Database:      db,
-			External:      ext,
-			Domains:       domainMgr,
-			Upgrade:       upgMgr,
+			WorkerContext:    serveCtx,
+			DemoTopUp:        env("DEMO_TOPUP", "") == "true",
+			DefaultAdminPath: defaultAdminPath,
+			Gate:             install.NewGate(store),
+			Access:           access,
+			Database:         db,
+			External:         ext,
+			Domains:          domainMgr,
+			Upgrade:          upgMgr,
 		})
 		tlsCfg := &tls.Config{
 			MinVersion:     tls.VersionTLS12,
@@ -291,14 +300,15 @@ func runServe(ctx context.Context, store install.Store, initialBin, mode, listen
 	domainMgr := newDomainManager(domCfg)
 	upgMgr := recordServerMeta(readyzURL)
 	err = serve(serveCtx, ln, httpapi.New(httpapi.Config{
-		WorkerContext: serveCtx,
-		DemoTopUp:     env("DEMO_TOPUP", "") == "true",
-		Gate:          install.NewGate(store),
-		Access:        access,
-		Database:      db,
-		External:      ext,
-		Domains:       domainMgr,
-		Upgrade:       upgMgr,
+		WorkerContext:    serveCtx,
+		DemoTopUp:        env("DEMO_TOPUP", "") == "true",
+		DefaultAdminPath: defaultAdminPath,
+		Gate:             install.NewGate(store),
+		Access:           access,
+		Database:         db,
+		External:         ext,
+		Domains:          domainMgr,
+		Upgrade:          upgMgr,
 	}))
 	if restarting.Load() && err == nil {
 		return errRestartSelf
