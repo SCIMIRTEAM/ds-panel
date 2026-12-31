@@ -254,7 +254,7 @@ func (s Store) SaveAccount(ctx context.Context, in Account) (string, error) {
 		return "", invalid
 	}
 
-	if (!mofang.Builtin(in.PluginID) && in.Config != (mofang.Config{})) || (in.PluginID != mofang.V10 && in.OperatePassword != "") {
+	if (!mofang.Builtin(in.PluginID) && in.Config != (mofang.Config{})) || (in.PluginID != mofang.V10 && (in.OperatePassword != "" || in.Gateway != "")) {
 		return "", invalid
 	}
 	for _, value := range []string{in.APISecret, in.OperatePassword} {

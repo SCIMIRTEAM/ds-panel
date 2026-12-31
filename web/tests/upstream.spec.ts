@@ -517,7 +517,7 @@ test('魔方账号切换、凭据保留和目录拉取', async ({ page }) => {
     await click('关闭弹层')
     for (const finance of [true, false]) {
       await click('编辑账号')
-      await dialog.getByLabel('适配器类型').selectOption({ label: finance ? '魔方财务' : '魔方云 V10' })
+      await dialog.getByLabel('适配器类型').selectOption({ label: finance ? '魔方财务' : '魔方 V10' })
       await expect(dialog.getByLabel('已授权出站端点')).toHaveValue('member')
       await expect(field('请求超时（秒）')).toHaveValue('15')
       await expect(field(finance ? '接口密钥' : '接口令牌')).toHaveValue('')
@@ -530,7 +530,7 @@ test('魔方账号切换、凭据保留和目录拉取', async ({ page }) => {
       }
       await checkLayout(page)
       await click('保存配置')
-      await expect(page.locator('.upstream-card').getByText(finance ? '魔方财务' : '魔方云 V10', { exact: true })).toBeVisible()
+      await expect(page.locator('.upstream-card').getByText(finance ? '魔方财务' : '魔方 V10', { exact: true })).toBeVisible()
       await click('拉取商品')
       await expect(dialog.getByRole('checkbox', { name: finance ? '财务商品' : '云端商品' })).toBeVisible()
       expect(await page.content()).not.toContain(secret)

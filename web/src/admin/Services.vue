@@ -17,7 +17,7 @@ import {
   suspendReasons, type Operation, type Service,
 } from '../portal/commerce'
 
-const adapters: Record<string, string> = { mock: '模拟', 'generic-rest': '通用接口', 'mofang-finance': '魔方财务', 'mofang-v10': '魔方云 V10', placeholder: '占位' }
+const adapters: Record<string, string> = { mock: '模拟', 'generic-rest': '通用接口', 'mofang-finance': '魔方财务', 'mofang-v10': '魔方 V10', placeholder: '占位' }
 const results: Record<string, string> = { ...opStates, unknown: '结果不明' }
 const eventKinds = opEventKinds
 const interventions: Record<string, string> = {

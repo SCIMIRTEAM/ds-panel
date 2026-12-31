@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -21,14 +22,18 @@ const (
 
 func Builtin(plugin string) bool { return plugin == Finance || plugin == V10 }
 
+var validGateway = regexp.MustCompile(`^[A-Za-z0-9_]{1,64}$`)
+
 type Config struct {
 	Username       string `json:"username,omitempty"`
 	APIMode        string `json:"apiMode,omitempty"`
+	Gateway        string `json:"gateway,omitempty"`
 	TimeoutSeconds int    `json:"timeoutSeconds,omitempty"`
 }
 
 func (c *Config) Normalize(plugin string) bool {
 	c.Username = strings.TrimSpace(c.Username)
+	c.Gateway = strings.TrimSpace(c.Gateway)
 	if c.TimeoutSeconds == 0 {
 		c.TimeoutSeconds = 15
 	}
@@ -36,12 +41,29 @@ func (c *Config) Normalize(plugin string) bool {
 		return false
 	}
 	if plugin == V10 {
-		return c.APIMode == ""
+		if c.APIMode != "" {
+			return false
+		}
+		return c.Gateway == "" || validGateway.MatchString(c.Gateway)
+	}
+	if c.Gateway != "" {
+		return false
 	}
 	if c.APIMode == "" {
 		c.APIMode = "auto"
 	}
 	return c.APIMode == "auto" || c.APIMode == "legacy" || c.APIMode == "v1"
+}
+
+func (c Config) EffectiveGateway() string {
+	if c.Gateway == "" {
+		return "credit"
+	}
+	return c.Gateway
+}
+
+func (s *Session) Gateway() string {
+	return s.account.EffectiveGateway()
 }
 
 type Summary struct {

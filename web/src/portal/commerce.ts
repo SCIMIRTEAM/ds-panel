@@ -157,12 +157,12 @@ export type RestSummary = {
   secretConfigured: boolean; secretRotatedAt?: string; config: RestConfig
 }
 export const adapterNames: Record<string, string> = {
-  'generic-rest': '通用接口适配器', 'mofang-finance': '魔方财务', 'mofang-v10': '魔方云 V10',
+  'generic-rest': '通用接口适配器', 'mofang-finance': '魔方财务', 'mofang-v10': '魔方 V10',
   mock: '模拟适配器', placeholder: '占位账号',
 }
 export type UpstreamSummary = {
   mofang?: {
-    endpointId: string; endpointName: string; username: string; apiMode?: string; timeoutSeconds: number; secretConfigured: boolean
+    endpointId: string; endpointName: string; username: string; apiMode?: string; gateway?: string; timeoutSeconds: number; secretConfigured: boolean
   }
   id: string; name: string; pluginId: string; status: 'enabled' | 'disabled'; syncMinutes: number
   version: number; serviceCount: number; capabilities?: CapabilitySet; mock?: MockState; rest?: RestSummary

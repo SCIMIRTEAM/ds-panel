@@ -49,6 +49,7 @@ const mofang = computed(() => ['mofang-finance', 'mofang-v10'].includes(pluginId
 const finance = computed(() => pluginId.value === 'mofang-finance')
 const username = ref('')
 const apiMode = ref('auto')
+const gateway = ref('')
 const mofangTimeout = ref('15')
 const operatePassword = ref('')
 const hasSecret = ref(false)
@@ -149,6 +150,7 @@ function openAccount(item?: UpstreamSummary) {
   const rc = item?.rest?.config
   username.value = item?.mofang?.username ?? ''
   apiMode.value = item?.mofang?.apiMode ?? 'auto'
+  gateway.value = item?.mofang?.gateway ?? ''
   mofangTimeout.value = String(item?.mofang?.timeoutSeconds ?? 15)
   hasSecret.value = !!(item?.rest?.secretConfigured || item?.mofang?.secretConfigured)
   restEndpointID.value = item?.mofang?.endpointId ?? item?.rest?.endpointId ?? endpoints.value.find(e => e.status === 'enabled')?.id ?? ''
@@ -212,7 +214,10 @@ async function save() {
         body.username = username.value.trim()
         body.timeoutSeconds = Number(mofangTimeout.value)
         if (finance.value) body.apiMode = apiMode.value
-        else if (operatePassword.value.trim()) body.operatePassword = operatePassword.value
+        else {
+          if (gateway.value.trim()) body.gateway = gateway.value.trim()
+          if (operatePassword.value.trim()) body.operatePassword = operatePassword.value
+        }
         if (restSecret.value.trim()) body.apiSecret = restSecret.value
       } else if (pluginId.value === 'generic-rest') {
         const allowedOptionFields = restAllowedFields.value
@@ -353,6 +358,7 @@ onMounted(load)
 
         <div v-if="u.mofang" class="info-panel stack">
           <div class="kv-row small"><span class="secondary">授权端点</span>{{ u.mofang.endpointName }}</div>
+          <div v-if="u.pluginId === 'mofang-v10'" class="kv-row small"><span class="secondary">支付方式</span><span class="mono">{{ u.mofang.gateway || 'credit' }}</span></div>
           <div class="kv-row small"><span class="secondary">加密凭据</span>{{ u.mofang.secretConfigured ? '已加密保存' : '未配置' }}</div>
         </div>
         <template v-if="u.rest">
@@ -423,7 +429,7 @@ onMounted(load)
               <option value="placeholder">占位账号</option>
               <option value="generic-rest">通用接口适配器</option>
               <option value="mofang-finance">魔方财务</option>
-              <option value="mofang-v10">魔方云 V10</option>
+              <option value="mofang-v10">魔方 V10</option>
               <option v-if="mockAllowed" value="mock">模拟适配器</option>
               <option v-for="p in plugins" :key="p.id" :value="p.id">{{ p.name }}</option>
             </select>
@@ -442,7 +448,7 @@ onMounted(load)
             <h3>{{ pluginLabel(pluginId) }}</h3>
             <HintIcon label="接口配置说明" :text="finance
               ? '超时可设为 3 至 60 秒。选择站点根地址。自动识别会先尝试标准前端接口，找不到时切换到 V1 接口。密钥留空不修改，修改需复核身份。'
-              : '超时可设为 3 至 60 秒。选择站点根地址。操作密码用于续费等敏感操作，可选填。令牌和密码留空不修改，修改需复核身份。'" />
+              : '超时可设为 3 至 60 秒。选择站点根地址。支付方式标识留空默认 credit；操作密码用于续费等敏感操作，可选填。令牌和密码留空不修改，修改需复核身份。'" />
           </div>
           <div class="form-grid">
             <label class="full">已授权出站端点
@@ -461,7 +467,10 @@ onMounted(load)
                 <option value="v1">V1 接口</option>
               </select>
             </label>
-            <Field v-else v-model="operatePassword" label="操作密码" placeholder="选填，留空不修改" type="password" autocomplete="new-password" maxlength="512" />
+            <template v-else>
+              <Field v-model="gateway" label="支付方式标识" placeholder="留空默认 credit" maxlength="64" pattern="[A-Za-z0-9_]{1,64}" autocomplete="off" />
+              <Field v-model="operatePassword" label="操作密码" placeholder="选填，留空不修改" type="password" autocomplete="new-password" maxlength="512" />
+            </template>
             <Field v-model="mofangTimeout" label="请求超时（秒）" required inputmode="numeric" pattern="[3-9]|[1-5][0-9]|60" />
           </div>
           <Reauth v-if="needsReauth" />
@@ -469,7 +478,7 @@ onMounted(load)
         <template v-else-if="pluginId === 'generic-rest'">
           <div class="row section-divider">
             <h3>通用接口配置</h3>
-            <HintIcon label="认证与转发说明" text="上游需实现本面板的标准接口，包括商品目录和实例生命周期接口。对接魔方财务或魔方云 V10，请直接选择对应的内置适配器。凭据留空不修改。" />
+            <HintIcon label="认证与转发说明" text="上游需实现本面板的标准接口，包括商品目录和实例生命周期接口。对接魔方财务或魔方 V10，请直接选择对应的内置适配器。凭据留空不修改。" />
           </div>
           <div class="form-grid">
             <label class="full">已授权出站端点
