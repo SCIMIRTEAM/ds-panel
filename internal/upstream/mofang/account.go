@@ -120,3 +120,11 @@ func (UnsupportedOperations) Terminate(context.Context, upstream.TerminateReques
 func (UnsupportedOperations) LookupOperation(context.Context, upstream.OperationRef) (upstream.OperationResult, error) {
 	return upstream.OperationResult{}, upstream.ErrUnsupported
 }
+
+// EffectiveGateway returns the configured payment gateway or the default "credit".
+func (c Config) EffectiveGateway() string {
+	if g := strings.TrimSpace(c.Gateway); g != "" {
+		return g
+	}
+	return "credit"
+}
