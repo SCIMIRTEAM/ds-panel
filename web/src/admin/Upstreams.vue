@@ -50,6 +50,7 @@ const finance = computed(() => pluginId.value === 'mofang-finance')
 const username = ref('')
 const apiMode = ref('auto')
 const mofangTimeout = ref('15')
+const gateway = ref('')
 const operatePassword = ref('')
 const hasSecret = ref(false)
 function clearCredentials() {
@@ -148,6 +149,7 @@ function openAccount(item?: UpstreamSummary) {
 
   const rc = item?.rest?.config
   username.value = item?.mofang?.username ?? ''
+  gateway.value = item?.mofang?.gateway ?? ''
   apiMode.value = item?.mofang?.apiMode ?? 'auto'
   mofangTimeout.value = String(item?.mofang?.timeoutSeconds ?? 15)
   hasSecret.value = !!(item?.rest?.secretConfigured || item?.mofang?.secretConfigured)
@@ -212,7 +214,10 @@ async function save() {
         body.username = username.value.trim()
         body.timeoutSeconds = Number(mofangTimeout.value)
         if (finance.value) body.apiMode = apiMode.value
-        else if (operatePassword.value.trim()) body.operatePassword = operatePassword.value
+        else {
+          body.gateway = gateway.value.trim()
+          if (operatePassword.value.trim()) body.operatePassword = operatePassword.value
+        }
         if (restSecret.value.trim()) body.apiSecret = restSecret.value
       } else if (pluginId.value === 'generic-rest') {
         const allowedOptionFields = restAllowedFields.value
@@ -344,6 +349,8 @@ onMounted(load)
         <template v-if="u.capabilities">
           <div class="row small">
             <StatusBadge status="normal" :label="u.capabilities.terminate ? '开通/续费/终止' : '开通/续费'" />
+            <StatusBadge v-if="u.capabilities.terminationRequest" status="normal" label="申请停用" />
+            <StatusBadge v-else-if="u.pluginId === 'mofang-finance'" status="suspended" icon="close" label="不支持删除" />
             <StatusBadge v-if="u.capabilities.power" status="normal" label="电源控制" />
             <StatusBadge v-if="u.capabilities.reinstall" status="normal" label="重装系统" />
             <StatusBadge v-if="!u.mofang" :status="u.capabilities.resume ? 'normal' : 'unpaid'" :label="u.capabilities.resume ? '支持恢复' : '不支持恢复'" />
@@ -423,7 +430,7 @@ onMounted(load)
               <option value="placeholder">占位账号</option>
               <option value="generic-rest">通用接口适配器</option>
               <option value="mofang-finance">魔方财务</option>
-              <option value="mofang-v10">魔方云 V10</option>
+              <option value="mofang-v10">魔方 V10</option>
               <option v-if="mockAllowed" value="mock">模拟适配器</option>
               <option v-for="p in plugins" :key="p.id" :value="p.id">{{ p.name }}</option>
             </select>
@@ -462,6 +469,13 @@ onMounted(load)
               </select>
             </label>
             <Field v-else v-model="operatePassword" label="操作密码" placeholder="选填，留空不修改" type="password" autocomplete="new-password" maxlength="512" />
+            <div v-if="!finance" class="gateway-field">
+              <div class="row">
+                <label for="payment-gateway">支付网关</label>
+                <HintIcon label="支付网关说明" text="开通和续费用于支付上游订单。留空默认使用余额（credit），仅支持字母、数字、下划线和短横线。" />
+              </div>
+              <input id="payment-gateway" v-model="gateway" placeholder="默认余额" maxlength="64" pattern="[A-Za-z0-9_\-]{1,64}" autocomplete="off" />
+            </div>
             <Field v-model="mofangTimeout" label="请求超时（秒）" required inputmode="numeric" pattern="[3-9]|[1-5][0-9]|60" />
           </div>
           <Reauth v-if="needsReauth" />
@@ -469,7 +483,7 @@ onMounted(load)
         <template v-else-if="pluginId === 'generic-rest'">
           <div class="row section-divider">
             <h3>通用接口配置</h3>
-            <HintIcon label="认证与转发说明" text="上游需实现本面板的标准接口，包括商品目录和实例生命周期接口。对接魔方财务或魔方云 V10，请直接选择对应的内置适配器。凭据留空不修改。" />
+            <HintIcon label="认证与转发说明" text="上游需实现本面板的标准接口，包括商品目录和实例生命周期接口。对接魔方财务或魔方 V10，请直接选择对应的内置适配器。凭据留空不修改。" />
           </div>
           <div class="form-grid">
             <label class="full">已授权出站端点
@@ -555,6 +569,8 @@ onMounted(load)
 }
 
 .section-divider { padding-top: var(--space-sm); border-top: var(--line) solid var(--divider) }
+.gateway-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--field-gap); min-width: 0 }
+.gateway-field label { font: var(--label) }
 @media (min-width: 640px) { .cycle-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) } }
 .check-line {
   display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-sm);

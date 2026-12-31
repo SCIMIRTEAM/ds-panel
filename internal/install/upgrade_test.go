@@ -19,6 +19,7 @@ func TestUpgradeFrom009(t *testing.T) { testUpgrade(t, 9) }
 func TestUpgradeFrom011(t *testing.T) { testUpgrade(t, 11) }
 func TestUpgradeFrom010(t *testing.T) { testUpgrade(t, 10) }
 func TestUpgradeFrom012(t *testing.T) { testUpgrade(t, 12) }
+func TestUpgradeFrom013(t *testing.T) { testUpgrade(t, 13) }
 func testUpgrade(t *testing.T, version int) {
 	pg, f, _, _, _ := reviewed(t)
 	s := f.Gate.Store
@@ -91,7 +92,12 @@ func testUpgrade(t *testing.T, version int) {
 			}
 		}
 		if version >= 12 {
-			return applyCatalogImport(ctx, tx, c.Connection.User)
+			if err := applyCatalogImport(ctx, tx, c.Connection.User); err != nil {
+				return err
+			}
+		}
+		if version >= 13 {
+			return applyMofang(ctx, tx)
 		}
 		return nil
 	}); err != nil {

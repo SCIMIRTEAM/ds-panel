@@ -3,6 +3,9 @@ package mofangv10
 
 import (
 	"context"
+	"errors"
+	"strconv"
+	"strings"
 	"time"
 
 	"ds-panel/internal/platform"
@@ -17,38 +20,46 @@ type Adapter struct{ *mofang.Client }
 func New(load mofang.Loader, proxy *platform.OutboundProxy) *Adapter {
 	return &Adapter{&mofang.Client{Plugin: PluginID, Load: load, Proxy: proxy}}
 }
-func pay(ctx context.Context, s *mofang.Session, d mofang.Object) bool {
-	id := d.Str("order_id", "id")
-	if mofang.Paid(d) || id == "" || id == "0" {
-		return true
-	}
-	if !mofang.ValidID(id) {
-		return false
-	}
-	res, err := s.Post(ctx, "/pay", s.WithOperatePassword(mofang.Object{"id": id, "gateway": "credit", "use_credit": 1}))
-	return err == nil && res.Data().Str("code", "order_status") != "Unpaid" && res.Str("code") != "Unpaid"
+func pay(ctx context.Context, s *mofang.Session, id string) (mofang.Object, error) {
+	return s.Post(ctx, "/pay", s.WithOperatePassword(mofang.Object{"id": id, "gateway": s.Gateway(), "use_credit": 1}))
 }
 
 func (a *Adapter) Provision(ctx context.Context, r upstream.ProvisionRequest) (upstream.OperationResult, error) {
 	if !mofang.ValidID(r.RemoteSKU) || !upstream.ValidCycle(r.Cycle) {
 		return mofang.Rejected(upstream.ErrInvalidRequest)
 	}
+	ctx, f, done := a.Begin(ctx, r.AccountID, "provision", r.OperationHeader)
+	defer done()
+	if f.Step == "confirmed" {
+		return f.Confirm(ctx, upstream.ServiceSnapshot{})
+	}
+	if f.Step == "settling" {
+		return mofang.Unconfirmed("")
+	}
 	s, err := a.Open(ctx, r.AccountID)
 	if err != nil {
-		return mofang.Failure(err)
+		return f.OpenFailure(err)
 	}
-	opts := mofang.Object{}
-	for k, v := range r.Options {
-		opts[k] = v
+	if f.Step == "" {
+		opts := mofang.Object{}
+		for k, v := range r.Options {
+			opts[k] = v
+		}
+		opts["billing_cycle"] = r.Cycle
+		if !f.Mark(ctx, "settling") {
+			return mofang.Unconfirmed("")
+		}
+		settled, err := s.Post(ctx, "/product/settle", mofang.Object{"product_id": r.RemoteSKU, "config_options": opts, "qty": 1})
+		if err != nil {
+			return f.FirstStepFailure(ctx, err)
+		}
+		d := settled.Data()
+		if !f.RecordOrder(ctx, "settled", d.Str("order_id", "id"), mofang.Paid(d)) {
+			return mofang.Unconfirmed("")
+		}
 	}
-	opts["billing_cycle"] = r.Cycle
-	settled, err := s.Post(ctx, "/product/settle", mofang.Object{"product_id": r.RemoteSKU, "config_options": opts, "qty": 1})
-	if err != nil {
-		return mofang.Failure(err)
-	}
-	d := settled.Data()
-	orderID := d.Str("order_id", "id")
-	if !mofang.ValidID(orderID) || !pay(ctx, s, d) {
+	orderID := f.Order
+	if !mofang.ValidID(orderID) || !f.Pay(ctx, s, pay) {
 		return mofang.Unconfirmed(orderID)
 	}
 	order, err := s.Get(ctx, "/order/"+orderID, nil)
@@ -62,6 +73,9 @@ func (a *Adapter) Provision(ctx context.Context, r upstream.ProvisionRequest) (u
 				data[k] = v
 			}
 		}
+	}
+	if strings.EqualFold(data.Str("order_status", "status"), "Unpaid") {
+		return mofang.Unconfirmed(orderID)
 	}
 	id := data.Str("host_id")
 	if id == "" {
@@ -90,7 +104,7 @@ func (a *Adapter) Provision(ctx context.Context, r upstream.ProvisionRequest) (u
 	}
 	snap, _ := details(ctx, s, id)
 	snap.RemoteID = id
-	return mofang.Confirm(snap, time.Time{}, orderID)
+	return f.Confirm(ctx, snap)
 }
 
 func renewCycle(d mofang.Object, unit string) string {
@@ -111,49 +125,25 @@ func renewCycle(d mofang.Object, unit string) string {
 	return ""
 }
 func (a *Adapter) Renew(ctx context.Context, r upstream.RenewRequest) (upstream.OperationResult, error) {
-	id := r.Instance.RemoteID
-	if !mofang.ValidID(id) || !upstream.ValidCycle(r.CycleUnit) || r.CycleCount > 1 {
-		return mofang.Rejected(upstream.ErrInvalidRequest)
-	}
-	s, err := a.Open(ctx, r.Instance.AccountID)
-	if err != nil {
-		return mofang.Failure(err)
-	}
-	path := "/host/" + id + "/renew"
-	res, err := s.Get(ctx, path, nil)
-	if err != nil {
-		return mofang.Failure(err)
-	}
-	d := res.Data()
-	if d.Flag("renew_forbidden") || mofang.Obj(d["host"]).Flag("renew_forbidden") {
-		return mofang.Rejected(upstream.ErrNotSupported)
-	}
-	cycle := renewCycle(d, r.CycleUnit)
-	if cycle == "" {
-		cycle = renewCycle(mofang.Obj(d["host"]), r.CycleUnit)
-	}
-	if cycle == "" {
-		return mofang.Rejected(upstream.ErrInvalidRequest)
-	}
-	prev := r.PreviousExpiresAt
-	if prev.IsZero() {
-		snap, err := details(ctx, s, id)
-		if err != nil || snap.ExpiresAt == nil {
-			return mofang.Unconfirmed("")
+	return a.RenewHost(ctx, r, details, func(ctx context.Context, s *mofang.Session) (string, mofang.Object, error) {
+		path := "/host/" + r.Instance.RemoteID + "/renew"
+		res, err := s.Get(ctx, path, nil)
+		if err != nil {
+			return "", nil, err
 		}
-		prev = *snap.ExpiresAt
-	}
-	order, err := s.Post(ctx, path, s.WithOperatePassword(mofang.Object{"billing_cycle": cycle}))
-	if err != nil {
-		return mofang.Failure(err)
-	}
-	orderID := order.Data().Str("order_id")
-	if orderID != "" && !pay(ctx, s, order.Data()) {
-		return mofang.Unconfirmed(orderID)
-	}
-	snap, _ := details(ctx, s, id)
-	snap.RemoteID = id
-	return mofang.Confirm(snap, prev, orderID)
+		d := res.Data()
+		if d.Flag("renew_forbidden") || mofang.Obj(d["host"]).Flag("renew_forbidden") {
+			return "", nil, upstream.ErrUnsupported
+		}
+		cycle := renewCycle(d, r.CycleUnit)
+		if cycle == "" {
+			cycle = renewCycle(mofang.Obj(d["host"]), r.CycleUnit)
+		}
+		if cycle == "" {
+			return "", nil, nil
+		}
+		return path, s.WithOperatePassword(mofang.Object{"billing_cycle": cycle}), nil
+	}, pay)
 }
 
 func host(ctx context.Context, s *mofang.Session, id string) (mofang.Object, error) {
@@ -175,7 +165,12 @@ func details(ctx context.Context, s *mofang.Session, id string) (upstream.Servic
 	if err != nil {
 		return upstream.ServiceSnapshot{}, err
 	}
-	return mofang.Snapshot(id, h.Str("status"), h.Unix("due_time"))
+	status := h.Str("status")
+	switch strings.ToLower(status) {
+	case "failed", "fraud":
+		status = "unknown"
+	}
+	return mofang.Snapshot(id, status, h.Unix("due_time"))
 }
 func (a *Adapter) SyncStatus(ctx context.Context, r upstream.InstanceRef) (upstream.ServiceSnapshot, error) {
 	if !mofang.ValidID(r.RemoteID) {
@@ -238,4 +233,95 @@ func (a *Adapter) control(ctx context.Context, r upstream.InstanceRef, action st
 	}
 	_, err = s.Post(ctx, path, s.WithOperatePassword(body))
 	return mofang.Control(r.RemoteID, err)
+}
+
+// A refund record describes an application. Even its approval does not
+// establish that the host has actually been terminated.
+func pendingRequest(d mofang.Object) bool {
+	for _, key := range []string{"refund", "refund_record", "record", "request", "refund_info", "list"} {
+		if child := mofang.Obj(d[key]); child != nil && pendingRequest(child) {
+			return true
+		}
+		if rows, ok := d[key].([]any); ok {
+			for _, row := range rows {
+				if pendingRequest(mofang.Obj(row)) {
+					return true
+				}
+			}
+		}
+	}
+	if d.Flag("pending", "is_refunding", "has_pending", "is_pending") {
+		return true
+	}
+	switch strings.ToLower(d.Str("refund_status", "status")) {
+	case "pending", "processing", "refunding", "suspending", "pending_review", "pendingreview", "waiting", "approved", "1":
+		return true
+	}
+	return false
+}
+
+func (a *Adapter) Terminate(ctx context.Context, r upstream.TerminateRequest) (upstream.OperationResult, error) {
+	id := r.Instance.RemoteID
+	n, err := strconv.ParseInt(id, 10, 64)
+	if !mofang.ValidID(id) || err != nil {
+		return mofang.Rejected(upstream.ErrInvalidRequest)
+	}
+	ctx, f, done := a.Begin(ctx, r.Instance.AccountID, "terminate", r.OperationHeader)
+	defer done()
+	if f.Step == "confirmed" && mofang.ValidID(f.Host) && f.Expires > 0 {
+		eff := time.Unix(f.Expires, 0).UTC()
+		return upstream.OperationResult{Outcome: upstream.OutcomeSucceeded, RemoteID: f.Host, EffectiveAt: &eff}, nil
+	}
+	s, err := a.Open(ctx, r.Instance.AccountID)
+	if err != nil {
+		return f.OpenFailure(err)
+	}
+	info, err := s.Get(ctx, "/refund/host/"+id+"/refund", nil)
+	if f.Step != "" {
+		snap, readErr := details(ctx, s, id)
+		if readErr == nil && snap.Status == upstream.StatusTerminated {
+			eff := snap.ObservedAt.UTC()
+			if !f.MarkConfirmed(ctx, id, eff.Unix()) {
+				return mofang.Unconfirmed(id)
+			}
+			return upstream.OperationResult{Outcome: upstream.OutcomeSucceeded, RemoteID: id, EffectiveAt: &eff}, nil
+		}
+		if f.Step == "requested" {
+			return mofang.Unconfirmed(id)
+		}
+		if err == nil && pendingRequest(info.Data()) {
+			_ = f.Mark(ctx, "requested")
+			return mofang.Unconfirmed(id)
+		}
+		return mofang.Unconfirmed("")
+	}
+	if errors.Is(err, mofang.ErrMissing) {
+		return upstream.OperationResult{}, upstream.ErrUnsupported
+	}
+	if err != nil {
+		return mofang.Failure(err)
+	}
+	if !pendingRequest(info.Data()) {
+		if !f.Mark(ctx, "requesting") {
+			return mofang.Unconfirmed("")
+		}
+		body := s.WithSecurityVerification(mofang.Object{"host_id": n, "type": "Immediate", "suspend_reason": r.ReasonCode})
+		res, err := s.Post(ctx, "/refund", body)
+		if errors.Is(err, mofang.ErrHTTPMissing) {
+			if !f.Reset(ctx) {
+				return mofang.Unconfirmed("")
+			}
+			return upstream.OperationResult{}, upstream.ErrUnsupported
+		}
+		if err != nil {
+			return f.FirstStepFailure(ctx, err)
+		}
+		if res.Flag("need_security_verify") || res.Data().Flag("need_security_verify") {
+			return f.ResetRejected(ctx, upstream.ErrUnauthorized)
+		}
+	}
+	if !f.Mark(ctx, "requested") {
+		return mofang.Unconfirmed("")
+	}
+	return mofang.Unconfirmed(id)
 }

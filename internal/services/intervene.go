@@ -13,6 +13,7 @@ import (
 	"ds-panel/internal/orders"
 	"ds-panel/internal/payments"
 	"ds-panel/internal/upstream"
+	"ds-panel/internal/upstream/mofang"
 	"github.com/lib/pq"
 )
 
@@ -277,8 +278,8 @@ func (s Store) ManualRetry(ctx context.Context, requestID string, in Interventio
 		return OperationSummary{}, ErrRetryNotAllowed
 	}
 	if _, err = s.Tx.ExecContext(ctx, `UPDATE service_operations SET state='queued',result_outcome='',error_code='',
- safe_message='经人工确认未执行，已按原操作键重新入队',first_sent_at=NULL,next_check_at=clock_timestamp(),
- lease_until=NULL,completed_at=NULL,updated_at=clock_timestamp() WHERE id=$1`, in.OperationID); err != nil {
+ safe_message='经人工确认未执行，已按原操作键重新入队',checkpoint=CASE WHEN checkpoint IS NOT NULL THEN '{}'::jsonb ELSE NULL END,
+ first_sent_at=NULL,next_check_at=clock_timestamp(),lease_until=NULL,completed_at=NULL,updated_at=clock_timestamp() WHERE id=$1`, in.OperationID); err != nil {
 		var p *pq.Error
 		if errors.As(err, &p) && p.Code == "23505" {
 			return OperationSummary{}, ErrOperationBusy
@@ -545,6 +546,13 @@ func (s Store) ApplyManualClose(ctx context.Context, requestID string, in Closeo
 				if snap.Status == upstream.StatusTerminated {
 					return OperationSummary{}, ErrEvidenceMismatch
 				}
+			}
+		}
+		if c.action == "terminate" && c.pluginID == mofang.V10 {
+			if _, err = s.Tx.ExecContext(ctx, `UPDATE services SET status=last_trusted_status,termination_intent_id=NULL,
+ termination_reason='',termination_requested_at=NULL,version=version+1,updated_at=clock_timestamp()
+ WHERE id=$1 AND status='terminating'`, c.serviceID); err != nil {
+				return OperationSummary{}, err
 			}
 		}
 		if _, err = s.Tx.ExecContext(ctx, `UPDATE service_operations SET state='rejected',result_outcome='rejected',

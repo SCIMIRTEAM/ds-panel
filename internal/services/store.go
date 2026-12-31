@@ -882,7 +882,7 @@ func (s Store) ExecuteTerminateAdmin(ctx context.Context, in TerminateInput, key
 	if err != nil {
 		return OperationSummary{}, err
 	}
-	if mofang.Builtin(svc.pluginID) {
+	if svc.pluginID == mofang.Finance {
 		return OperationSummary{}, ErrOperationUnsupported
 	}
 	if svc.version != in.Version || svc.status == upstream.StatusTerminated || !svc.remoteID.Valid {
@@ -896,12 +896,12 @@ func (s Store) ExecuteTerminateAdmin(ctx context.Context, in TerminateInput, key
 	}
 	var intentID string
 	var nextVersion int64
-	err = s.Tx.QueryRowContext(ctx, `UPDATE services SET status='terminating',last_trusted_status='terminating',
+	err = s.Tx.QueryRowContext(ctx, `UPDATE services SET status='terminating',last_trusted_status=CASE WHEN $4 THEN last_trusted_status ELSE 'terminating' END,
  termination_intent_id=coalesce(termination_intent_id,gen_random_uuid()),
  termination_reason=CASE WHEN termination_reason='' THEN $2 ELSE termination_reason END,
  termination_requested_at=coalesce(termination_requested_at,clock_timestamp()),
  version=version+1,updated_at=clock_timestamp()
- WHERE id=$1 AND version=$3 RETURNING termination_intent_id::text,version`, in.ServiceID, in.Reason, svc.version).Scan(&intentID, &nextVersion)
+ WHERE id=$1 AND version=$3 RETURNING termination_intent_id::text,version`, in.ServiceID, in.Reason, svc.version, svc.pluginID == mofang.V10).Scan(&intentID, &nextVersion)
 	if err != nil {
 		return OperationSummary{}, err
 	}
@@ -913,7 +913,11 @@ func (s Store) ExecuteTerminateAdmin(ctx context.Context, in TerminateInput, key
 	if err != nil {
 		return OperationSummary{}, err
 	}
-	return s.insertOperation(ctx, in.ServiceID, svc.accountID, "terminate", reqKey, svc.pluginID+"/v1", nextVersion, string(payload), in.Reason, intentID, "已授权终止操作并入队")
+	message := "已授权终止操作并入队"
+	if svc.pluginID == mofang.V10 {
+		message = "停用申请已入队，等待上游确认"
+	}
+	return s.insertOperation(ctx, in.ServiceID, svc.accountID, "terminate", reqKey, svc.pluginID+"/v1", nextVersion, string(payload), in.Reason, intentID, message)
 }
 
 // EnqueueSync coalesces manual refresh into the shared periodic sync queue.

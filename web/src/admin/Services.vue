@@ -17,7 +17,7 @@ import {
   suspendReasons, type Operation, type Service,
 } from '../portal/commerce'
 
-const adapters: Record<string, string> = { mock: '模拟', 'generic-rest': '通用接口', 'mofang-finance': '魔方财务', 'mofang-v10': '魔方云 V10', placeholder: '占位' }
+const adapters: Record<string, string> = { mock: '模拟', 'generic-rest': '通用接口', 'mofang-finance': '魔方财务', 'mofang-v10': '魔方 V10', placeholder: '占位' }
 const results: Record<string, string> = { ...opStates, unknown: '结果不明' }
 const eventKinds = opEventKinds
 const interventions: Record<string, string> = {
@@ -32,10 +32,15 @@ const errors: Record<string, string> = {
 function payState(value?: string) {
   return value ? states[value as keyof typeof states] ?? value : '未知'
 }
+function opActionLabel(op: Pick<Operation, 'action' | 'pluginId'>) {
+  if (op.pluginId === 'mofang-v10' && op.action === 'terminate') return '申请停用'
+  return opActions[op.action] ?? op.action
+}
 
 const has = (perm: string) => session.value?.account.permissions.includes(perm)
 const canManage = computed(() => has('service.manage'))
 const memberAPI = computed(() => ['mofang-finance', 'mofang-v10'].includes(selectedSvc.value?.pluginId ?? ''))
+const requestOnly = computed(() => selectedSvc.value?.pluginId === 'mofang-v10')
 const canTerminate = computed(() => has('service.terminate'))
 const canRefund = computed(() => has('refund.review'))
 
@@ -129,7 +134,7 @@ async function runSvcAction() {
       await api('admin/services/terminate', {
         serviceId: s.id, version: s.version, confirmNo: confirmNo.value.trim(), reason: terminateReason.value,
       }, requestKey)
-      notice.value = '终止操作已入队。'
+      notice.value = requestOnly.value ? '停用申请已入队，等待上游确认。' : '终止操作已入队。'
     }
     svcSheet.value = false
   } catch (err) { error.value = message(err) }
@@ -261,7 +266,7 @@ onMounted(() => {
                 </span>
                 <span v-if="s.suspendReason" class="small secondary">暂停原因 · {{ suspendReasons[s.suspendReason] ?? s.suspendReason }}</span>
                 <p v-if="s.terminationRequestedAt && s.status !== 'terminated'" role="alert" class="small alert-note">
-                  {{ localDate(s.terminationRequestedAt) }} 已申请终止，暂停续费。
+                  {{ localDate(s.terminationRequestedAt) }} {{ s.pluginId === 'mofang-v10' ? '停用待确认' : '已申请终止' }}，暂停续费。
                 </p>
               </div>
             </td>
@@ -312,7 +317,7 @@ onMounted(() => {
           <tr v-for="op in operations" :key="op.id">
             <td data-label="操作与实例">
               <div class="cell-stack">
-                <strong>{{ opActions[op.action] ?? op.action }} · {{ op.serviceName }}</strong>
+                <strong>{{ opActionLabel(op) }} · {{ op.serviceName }}</strong>
                 <span class="mono small secondary id-line">操作键 {{ op.requestKey }}</span>
               </div>
             </td>
@@ -372,7 +377,7 @@ onMounted(() => {
           <tr v-for="op in manualOps" :key="op.id">
             <td data-label="操作与服务">
               <div class="cell-stack">
-                <strong>{{ opActions[op.action] ?? op.action }} · {{ op.serviceName || op.serviceNo }}</strong>
+                <strong>{{ opActionLabel(op) }} · {{ op.serviceName || op.serviceNo }}</strong>
                 <span v-if="op.serviceName" class="mono secondary id-line">{{ op.serviceNo }}</span>
                 <span class="mono secondary id-line">操作号 {{ op.id }}</span>
                 <template v-if="op.orderNo">
@@ -464,10 +469,11 @@ onMounted(() => {
       </template>
 
       <template v-else-if="svcAction === 'terminate'">
-        <p role="alert" class="alert-banner">终止「{{ selectedSvc.serviceNo }}」后数据无法恢复。</p>
-        <label class="stack field-label">终止原因
+        <p v-if="requestOnly" class="small">仅向上游申请停用。确认终止后更新本站状态，不自动退款。</p>
+        <p v-else role="alert" class="alert-banner">终止「{{ selectedSvc.serviceNo }}」后数据无法恢复。</p>
+        <label class="stack field-label">{{ requestOnly ? '停用原因' : '终止原因' }}
           <select v-model="terminateReason">
-            <option value="admin_terminate">管理员执行终止</option>
+            <option value="admin_terminate">{{ requestOnly ? '管理员申请停用' : '管理员执行终止' }}</option>
             <option value="customer_request">核准用户终止申请</option>
             <option value="overdue">长期欠费清理</option>
             <option value="risk_control">风控违规清退</option>
@@ -478,9 +484,9 @@ onMounted(() => {
         <Reauth />
         <div class="form-actions">
           <PillButton variant="secondary" :disabled="busy" @click="svcAction = ''">取消</PillButton>
-          <PillButton variant="danger" icon="power" :loading="busy"
+          <PillButton :variant="requestOnly ? 'primary' : 'danger'" icon="power" :loading="busy"
             :disabled="confirmNo.trim() !== selectedSvc.serviceNo || !session?.account.recent"
-            @click="runSvcAction">确认执行终止</PillButton>
+            @click="runSvcAction">{{ requestOnly ? '确认申请停用' : '确认执行终止' }}</PillButton>
         </div>
       </template>
 
@@ -488,7 +494,7 @@ onMounted(() => {
         <PillButton v-if="!memberAPI && canManage && selectedSvc.status === 'active' && selectedSvc.remoteId" variant="secondary" icon="pause" @click="startSvcAction('suspend')">暂停实例</PillButton>
         <PillButton v-if="!memberAPI && canManage && selectedSvc.status === 'suspended' && selectedSvc.remoteId" variant="secondary" icon="check" @click="startSvcAction('resume')">恢复实例</PillButton>
         <PillButton v-if="canManage && selectedSvc.remoteId && selectedSvc.status !== 'terminated'" variant="secondary" icon="refresh" :disabled="busy" @click="syncService(selectedSvc)">手动同步</PillButton>
-        <PillButton v-if="!memberAPI && canTerminate && selectedSvc.remoteId && selectedSvc.status !== 'terminated'" variant="outline" icon="power" @click="startSvcAction('terminate')">执行终止</PillButton>
+        <PillButton v-if="(!memberAPI || (requestOnly && selectedSvc.status !== 'terminating')) && canTerminate && selectedSvc.remoteId && selectedSvc.status !== 'terminated'" variant="outline" icon="power" @click="startSvcAction('terminate')">{{ requestOnly ? '申请停用' : '执行终止' }}</PillButton>
       </div>
     </div>
   </Sheet>
@@ -496,7 +502,7 @@ onMounted(() => {
   <Sheet v-model="opSheet" title="人工处置">
     <form v-if="selectedOp" class="trade stack" @submit.prevent="runIntervention">
       <p class="mono small op-key">操作键 {{ selectedOp.requestKey }}</p>
-      <p class="small secondary">操作 {{ opActions[selectedOp.action] ?? selectedOp.action }} · 当前状态 {{ opStates[selectedOp.state] ?? selectedOp.state }}</p>
+      <p class="small secondary">操作 {{ opActionLabel(selectedOp) }} · 当前状态 {{ opStates[selectedOp.state] ?? selectedOp.state }}</p>
       <label class="stack field-label">处置动作
         <select v-model="opAction">
           <option v-if="canManage" value="lookup">重新查询上游</option>

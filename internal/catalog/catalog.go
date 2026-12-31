@@ -89,6 +89,8 @@ type Mapping struct {
 }
 type Account struct {
 	mofang.Config
+	// Distinguish an omitted gateway on edit from explicitly restoring the default.
+	GatewayInput    *string      `json:"gateway,omitempty"`
 	OperatePassword string       `json:"operatePassword,omitempty"`
 	ID              string       `json:"id"`
 	Name            string       `json:"name"`
@@ -254,6 +256,13 @@ func (s Store) SaveAccount(ctx context.Context, in Account) (string, error) {
 		return "", invalid
 	}
 
+	if in.GatewayInput != nil {
+		in.Config.Gateway = *in.GatewayInput
+	} else if in.PluginID == mofang.V10 && ValidID(in.ID) && in.Config.Gateway == "" {
+		if err := s.Tx.QueryRowContext(ctx, "SELECT coalesce(config->>'gateway','') FROM upstream_accounts WHERE id=$1 AND plugin_id=$2", in.ID, in.PluginID).Scan(&in.Config.Gateway); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", err
+		}
+	}
 	if (!mofang.Builtin(in.PluginID) && in.Config != (mofang.Config{})) || (in.PluginID != mofang.V10 && in.OperatePassword != "") {
 		return "", invalid
 	}
