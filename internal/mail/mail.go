@@ -66,24 +66,24 @@ func NormalizeTemplate(raw string) (string, bool) {
 }
 
 type viewModel struct {
-	Lang            string
-	SiteName        string
-	Subtitle        string
-	LogoURL         string
-	Footer          string
-	ICP             string
-	Contacts        []contactItem
-	Heading         string
-	Greeting        string
-	Paragraphs      []string
-	HighlightLabel  string
-	HighlightValue  string
-	ActionLabel     string
-	ActionURL       string
-	Details         []detailRow
-	TimeLabel       string
-	FormattedTime   string
-	Notice          string
+	Lang           string
+	SiteName       string
+	Subtitle       string
+	LogoURL        string
+	Footer         string
+	ICP            string
+	Contacts       []contactItem
+	Heading        string
+	Greeting       string
+	Paragraphs     []string
+	HighlightLabel string
+	HighlightValue string
+	ActionLabel    string
+	ActionURL      string
+	Details        []detailRow
+	TimeLabel      string
+	FormattedTime  string
+	Notice         string
 }
 
 type contactItem struct {
@@ -197,7 +197,7 @@ func Render(templateName string, ctx SiteContext, data TemplateData) (Message, e
 		contacts = append(contacts, contactItem{Label: "QQ群", Value: v})
 	}
 	if v := strings.TrimSpace(s.ContactTelegram); v != "" {
-		contacts = append(contacts, contactItem{Label: "电报账号", Value: v})
+		contacts = append(contacts, contactItem{Label: "Telegram", Value: v})
 	}
 	if v := strings.TrimSpace(s.ContactPhone); v != "" {
 		contacts = append(contacts, contactItem{Label: "联系电话", Value: v})

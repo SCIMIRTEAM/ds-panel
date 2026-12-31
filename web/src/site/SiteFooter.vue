@@ -5,7 +5,7 @@ import { siteInfo } from './settings'
 const contacts = computed(() => [
   siteInfo.value.contactEmail && { label: '客服邮箱', value: siteInfo.value.contactEmail },
   siteInfo.value.contactQQ && { label: 'QQ群', value: siteInfo.value.contactQQ },
-  siteInfo.value.contactTelegram && { label: '电报账号', value: siteInfo.value.contactTelegram },
+  siteInfo.value.contactTelegram && { label: 'Telegram', value: siteInfo.value.contactTelegram },
   siteInfo.value.contactPhone && { label: '联系电话', value: siteInfo.value.contactPhone },
 ].filter(Boolean) as { label: string; value: string }[])
 

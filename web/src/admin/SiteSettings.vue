@@ -50,8 +50,8 @@ function setAssetInput(kind: AssetKind, el: unknown) {
 }
 
 const assetMeta: { kind: AssetKind; title: string; field: 'logoLight' | 'logoDark' | 'favicon'; hint: string }[] = [
-  { kind: 'logo-light', title: '浅色 Logo', field: 'logoLight', hint: '用于浅色界面。PNG/JPG/WebP/SVG，最大 2 MiB。' },
-  { kind: 'logo-dark', title: '深色 Logo', field: 'logoDark', hint: '留空时自动使用浅色 Logo。' },
+  { kind: 'logo-light', title: '浅色标志', field: 'logoLight', hint: '用于浅色界面，未设置时使用默认图形。' },
+  { kind: 'logo-dark', title: '深色标志', field: 'logoDark', hint: '用于深色界面，留空时沿用浅色标志。' },
   { kind: 'favicon', title: '网站图标', field: 'favicon', hint: '浏览器标签页图标，建议使用方形图。' },
 ]
 
@@ -72,15 +72,32 @@ function isCustomPreview(kind: AssetKind) {
   return Boolean(previewSrc(kind))
 }
 
+const currencyNames: Record<string, string> = {
+  CNY: '人民币', USD: '美元', EUR: '欧元', HKD: '港元', JPY: '日元',
+  KRW: '韩元', SGD: '新加坡元', GBP: '英镑', TWD: '新台币',
+}
+const currencyDisplay = computed(() => currencyNames[form.currency] || form.currency)
 const currencyPreview = computed(() =>
   (form.currencySymbol.trim() || defaultCurrencySymbol(form.currency)) + ' 100.00')
 
-const timezones = [
-  'Asia/Shanghai', 'Asia/Hong_Kong', 'Asia/Taipei', 'Asia/Singapore', 'Asia/Tokyo', 'Asia/Seoul',
-  'UTC', 'Europe/London', 'Europe/Berlin', 'Europe/Paris', 'America/New_York', 'America/Los_Angeles',
+const timezones: { value: string; label: string }[] = [
+  { value: 'Asia/Shanghai', label: '北京时间' },
+  { value: 'Asia/Hong_Kong', label: '香港' },
+  { value: 'Asia/Taipei', label: '台北' },
+  { value: 'Asia/Singapore', label: '新加坡' },
+  { value: 'Asia/Tokyo', label: '东京' },
+  { value: 'Asia/Seoul', label: '首尔' },
+  { value: 'UTC', label: '协调世界时' },
+  { value: 'Europe/London', label: '伦敦' },
+  { value: 'Europe/Berlin', label: '柏林' },
+  { value: 'Europe/Paris', label: '巴黎' },
+  { value: 'America/New_York', label: '纽约' },
+  { value: 'America/Los_Angeles', label: '洛杉矶' },
 ]
 const timezoneOptions = computed(() =>
-  timezones.includes(form.timezone) ? timezones : [form.timezone, ...timezones].filter(Boolean))
+  timezones.some(item => item.value === form.timezone)
+    ? timezones
+    : [{ value: form.timezone, label: form.timezone }, ...timezones].filter(item => item.value))
 
 function fillForm(s: SiteSettings) {
   for (const key of writableKeys) form[key] = s[key] ?? (key === 'currency' ? 'CNY' : '')
@@ -254,7 +271,7 @@ onMounted(load)
 
 <template>
   <div class="page stack site-settings-page">
-    <PageHeader title="站点设置" subtitle="管理品牌、页脚、搜索信息与显示格式，保存后立即生效。">
+    <PageHeader title="站点设置">
       <template #actions>
         <PillButton variant="ghost" icon="refresh" :disabled="busy" @click="load">刷新</PillButton>
         <PillButton variant="secondary" icon="mail" :disabled="!loaded" @click="openMailPreview">邮件预览</PillButton>
@@ -272,22 +289,22 @@ onMounted(load)
       <Card :entrance="0">
         <template #title>
           <Icon name="layers" module />基本信息
-          <HintIcon label="基本信息说明" text="默认名称为 DS-Panel，留空名称也会显示为 DS-Panel。" />
+          <HintIcon label="基本信息说明" text="站点名称留空时默认显示为 DS-Panel。" />
         </template>
         <div class="form-grid">
-          <Field v-model="form.name" label="站点名称" placeholder="DS-Panel" maxlength="80" />
+          <Field v-model="form.name" label="站点名称" placeholder="留空使用默认名称" maxlength="80" />
           <Field v-model="form.subtitle" label="副标题" placeholder="云服务控制台" maxlength="160" />
           <Field v-model="form.description" class="full" type="multiline" label="站点简介"
             placeholder="简短介绍站点服务" maxlength="500" rows="2" />
           <Field v-model="form.footer" label="页脚文字" placeholder="版权或站点说明" maxlength="500" />
-          <Field v-model="form.icp" label="备案号" placeholder="例如：ICP 备案号" maxlength="120" />
+          <Field v-model="form.icp" label="备案号" placeholder="示例：备案号" maxlength="120" />
         </div>
       </Card>
 
       <Card :entrance="1">
         <template #title>
           <Icon name="monitor" module />品牌图片
-          <HintIcon label="品牌图片说明" text="仅支持 PNG、SVG、WebP、JPG，每个最大 2 MiB。" />
+          <HintIcon label="品牌图片说明" text="支持常见网页图片格式（PNG、JPG、WebP、SVG），单张最大 2 MiB。" />
         </template>
         <div class="asset-grid">
           <section v-for="item in assetMeta" :key="item.kind" class="asset-panel stack">
@@ -300,12 +317,12 @@ onMounted(load)
             </div>
             <p class="form-help asset-state">
               <template v-if="item.kind === 'logo-dark'">
-                {{ form.logoDark ? '当前：自定义深色 Logo' : form.logoLight ? '当前：回退浅色 Logo' : '当前：默认图形' }}
+                {{ form.logoDark ? '当前：自定义深色标志' : form.logoLight ? '当前：沿用浅色标志' : '当前：默认图形' }}
               </template>
               <template v-else>{{ isCustomPreview(item.kind) ? '当前：自定义图片' : '当前：默认图形' }}</template>
             </p>
             <input :ref="el => setAssetInput(item.kind, el)" hidden type="file"
-              :aria-label="item.title + ' 文件'" accept=".png,.jpg,.jpeg,.svg,.webp,image/png,image/jpeg,image/svg+xml,image/webp"
+              :aria-label="item.title + '文件'" accept=".png,.jpg,.jpeg,.svg,.webp,image/png,image/jpeg,image/svg+xml,image/webp"
               :disabled="!canManage" @change="uploadAsset(item.kind, $event)" />
             <div class="form-actions asset-actions">
               <PillButton size="small" variant="secondary" icon="upload" :disabled="busy || !canManage"
@@ -329,9 +346,9 @@ onMounted(load)
           <HintIcon label="联系方式说明" text="填写后展示在首页与登录页页脚。" />
         </template>
         <div class="form-grid">
-          <Field v-model.trim="form.contactEmail" label="客服邮箱" inputmode="email" maxlength="120" placeholder="support@example.com" />
+          <Field v-model.trim="form.contactEmail" label="客服邮箱" inputmode="email" maxlength="120" />
           <Field v-model.trim="form.contactQQ" label="QQ群" inputmode="numeric" maxlength="64" placeholder="群号" />
-          <Field v-model.trim="form.contactTelegram" label="电报账号" maxlength="120" placeholder="@username" />
+          <Field v-model.trim="form.contactTelegram" label="Telegram" maxlength="120" />
           <Field v-model.trim="form.contactPhone" label="联系电话" maxlength="64" placeholder="电话或其他联系方式" />
         </div>
       </Card>
@@ -342,7 +359,7 @@ onMounted(load)
           <HintIcon label="搜索信息说明" text="用于网页标题与搜索摘要，不影响站点功能。" />
         </template>
         <div class="form-grid">
-          <Field v-model="form.seoTitle" class="full" label="搜索标题" maxlength="120" placeholder="DS-Panel" />
+          <Field v-model="form.seoTitle" class="full" label="搜索标题" maxlength="120" placeholder="留空使用站点名称" />
           <Field v-model="form.seoDescription" class="full" type="multiline" label="搜索描述" maxlength="300" rows="2" />
           <Field v-model="form.seoKeywords" class="full" label="搜索关键词" maxlength="300" placeholder="多个关键词用逗号分隔" />
         </div>
@@ -361,16 +378,16 @@ onMounted(load)
           </label>
           <label class="select-field">展示时区
             <select v-model="form.timezone" aria-label="展示时区">
-              <option v-for="tz in timezoneOptions" :key="tz" :value="tz">{{ tz }}</option>
+              <option v-for="tz in timezoneOptions" :key="tz.value" :value="tz.value">{{ tz.label }}</option>
             </select>
           </label>
-          <Field v-model="form.currency" label="结算币种" disabled />
+          <Field :model-value="currencyDisplay" label="结算币种" disabled />
           <div class="symbol-row">
             <Field v-model="form.currencySymbol" label="币种符号" :placeholder="defaultCurrencySymbol(form.currency)" maxlength="16" />
             <HintIcon label="币种符号说明" text="只改显示符号，结算币种不变；留空用默认符号。" />
           </div>
         </div>
-        <p class="form-help">日期数字格式：{{ form.language === 'zh-TW' ? '繁体中文' : '简体中文' }} · 币种符号示例：{{ currencyPreview }}</p>
+        <p class="form-help">金额示例：{{ currencyPreview }}</p>
       </Card>
 
       <div class="form-actions page-actions">

@@ -109,7 +109,12 @@ export function defaultCurrencySymbol(currency: string) {
 }
 
 export function currencySymbol(currency = siteInfo.value.currency) {
-  return siteInfo.value.currencySymbol.trim() || defaultCurrencySymbol(currency)
+  const code = currency.trim().toUpperCase()
+  const siteCurrency = siteInfo.value.currency.trim().toUpperCase()
+  if (code && code === siteCurrency) {
+    return siteInfo.value.currencySymbol.trim() || defaultCurrencySymbol(code)
+  }
+  return defaultCurrencySymbol(code || siteCurrency)
 }
 
 export function siteLocale() {
@@ -181,10 +186,14 @@ export function applySiteSettings(input: unknown, fromServer = true) {
 
 export function syncSessionSite(state: { timezone?: string; currency?: string }) {
   if (siteLoaded.value) return
+  const nextCurrency = state.currency || siteInfo.value.currency
   siteInfo.value = {
     ...siteInfo.value,
     timezone: state.timezone || siteInfo.value.timezone,
-    currency: state.currency || siteInfo.value.currency,
+    currency: nextCurrency,
+    currencySymbol: nextCurrency !== siteInfo.value.currency
+      ? defaultCurrencySymbol(nextCurrency)
+      : siteInfo.value.currencySymbol,
   }
 }
 

@@ -33,7 +33,7 @@ import Plugins from '../admin/Plugins.vue'
 import Domains from '../admin/Domains.vue'
 import SiteSettings from '../admin/SiteSettings.vue'
 import SiteFooter from '../site/SiteFooter.vue'
-import { adminPath, isAdminPath, siteDocumentTitle, syncSessionSite } from '../site/settings'
+import { adminPath, siteDocumentTitle, syncSessionSite } from '../site/settings'
 import Upgrade from '../admin/Upgrade.vue'
 import Users from '../admin/Users.vue'
 import { api, message, refresh, session } from './api'
@@ -42,7 +42,7 @@ import type { Announcement } from './support'
 const siteSettingsPath = adminPath('settings')
 const path = ref(location.pathname)
 const page = computed(() => accountPage(path.value))
-const admin = computed(() => isAdminPath(path.value))
+const admin = computed(() => path.value.startsWith('/admin'))
 const announcements = ref<Announcement[]>([])
 const wideScreen = matchMedia('(min-width: 768px)')
 const desktop = ref(wideScreen.matches)

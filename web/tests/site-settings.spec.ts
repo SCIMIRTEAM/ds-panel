@@ -14,7 +14,7 @@ const pngBuffer = Buffer.from(
   'base64',
 )
 
-async function mockSiteApi(page: Page, initial: Partial<typeof defaultSettings> = {}, permissions = ['site.manage', 'users.read']) {
+async function mockSiteApi(page: Page, initial: Partial<typeof defaultSettings> = {}, permissions = ['site.manage', 'users.read', 'refund.review', 'shop.use']) {
   const state = { ...defaultSettings, ...initial }
   const assets = { lightVersion: 1, darkVersion: 1, faviconVersion: 1 }
   const calls = { put: [] as Record<string, unknown>[], upload: [] as string[], del: [] as string[], adminGet: 0 }
@@ -41,6 +41,34 @@ async function mockSiteApi(page: Page, initial: Partial<typeof defaultSettings> 
     }
     if (path === 'admin/appearance' || path === 'appearance') return route.fulfill({ json: { theme: null, slots: [] } })
     if (path === 'announcements') return route.fulfill({ json: { announcements: [] } })
+    if (path === 'me/wallet') return route.fulfill({ json: { wallet: {
+      currency: state.currency, balanceMinor: '10000', heldMinor: '0', availableMinor: '10000', frozen: false, entries: [],
+    } } })
+    if (path === 'payments/channels') return route.fulfill({ json: { channels: [] } })
+    if (path === 'products' || path === 'catalog') {
+      const products = [{
+        id: 'p-1', sku: 'VM-1', name: '云主机一型', version: 1, status: 'published', optionsSchema: {}, purchaseLimit: 0,
+        prices: [{ cycle: 'month', amountMinor: '2500', renewMinor: '2500', currency: state.currency, revision: 1, validFrom: '2026-01-01T00:00:00Z' }],
+      }]
+      return route.fulfill({ json: path === 'products' ? { catalog: { products } } : { products } })
+    }
+    if (path === 'orders') return route.fulfill({ json: { orders: [{
+      id: 'o-1', orderNo: 'ORD-001', kind: 'purchase', name: '云主机一型', version: 1,
+      amountMinor: '2500', currency: state.currency, payState: 'paid', deliveryState: 'succeeded',
+      createdAt: '2026-01-01T00:00:00Z', expiresAt: '2026-01-02T00:00:00Z',
+    }] } })
+    if (path === 'admin/payments') return route.fulfill({ json: {
+      payments: [
+        { id: 'pay-1', orderId: 'o-1', orderNo: 'ORD-001', orderKind: 'purchase', orderPayState: 'paid',
+          channelId: 'ch-1', channelName: '演示渠道', pluginId: 'demo', attemptNo: 1, attemptRef: 'A-1',
+          amountMinor: '5000', currency: state.currency, state: 'succeeded', createdAt: '2026-01-01T00:00:00Z', refundable: false },
+        { id: 'pay-2', orderId: 'o-2', orderNo: 'ORD-002', orderKind: 'purchase', orderPayState: 'unpaid',
+          channelId: 'ch-1', channelName: '演示渠道', pluginId: 'demo', attemptNo: 1, attemptRef: 'A-2',
+          amountMinor: '5000', currency: 'USD', expectedAmountMinor: '5000', expectedCurrency: state.currency,
+          state: 'mismatch', anomalyReason: 'currency_mismatch', createdAt: '2026-01-01T00:00:00Z', refundable: false },
+      ],
+      events: [], channels: [], refunds: [], canManageChannels: false,
+    } })
     if (path === 'site' && method === 'GET') return route.fulfill({ json: state })
     if (path === 'admin/site-settings/mail-preview' && method === 'GET') {
       if (!permissions.includes('site.manage')) return route.fulfill({ status: 403, json: { error: 'forbidden' } })
@@ -137,12 +165,22 @@ test('site settings edits brand, SEO, locale, assets and mail preview with RBAC'
   await page.goto('/admin/settings')
 
   await expect(page.getByRole('heading', { level: 1, name: '站点设置' })).toBeVisible()
+  await expect(page.locator('.page-header p')).toHaveCount(0)
   const nav = page.getByRole('navigation', { name: '账号导航' })
   await expect(nav.getByRole('link', { name: '站点设置' })).toHaveAttribute('aria-current', 'page')
   await expect(page.locator('.sidebar .wordmark-text')).toHaveText('安装时站点名')
 
-  await page.getByRole('button', { name: '浅色 Logo说明' }).focus()
+  await expect(page.getByLabel('备案号', { exact: true })).toHaveAttribute('placeholder', '示例：备案号')
+  await expect(page.getByLabel('客服邮箱', { exact: true })).not.toHaveAttribute('placeholder', /example\.com/)
+  await expect(page.getByLabel('Telegram', { exact: true })).not.toHaveAttribute('placeholder', /@username/)
+  const tzLabels = await page.getByLabel('展示时区', { exact: true }).locator('option').allTextContents()
+  expect(tzLabels).toEqual(expect.arrayContaining(['北京时间', '东京', '首尔']))
+
+  await page.getByRole('button', { name: '品牌图片说明' }).focus()
   await expect(page.getByRole('tooltip')).toContainText('2 MiB')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: '浅色标志说明' }).focus()
+  await expect(page.getByRole('tooltip')).toContainText('浅色界面')
   await page.keyboard.press('Escape')
 
   // Dark logo falls back to light logo and then the built-in default mark.
@@ -150,7 +188,7 @@ test('site settings edits brand, SEO, locale, assets and mail preview with RBAC'
   await expect(brandImg).toHaveAttribute('src', /logo.*\.svg/)
 
   // Upload validation rejects wrong format and files above 2 MiB before calling the API.
-  const lightInput = page.getByLabel('浅色 Logo 文件', { exact: true })
+  const lightInput = page.getByLabel('浅色标志文件', { exact: true })
   await lightInput.setInputFiles({ name: 'logo.gif', mimeType: 'image/gif', buffer: Buffer.from('GIF89a') })
   await expect(page.getByRole('alert')).toContainText('仅支持 PNG、JPG、WebP 或 SVG 图片。')
   await lightInput.setInputFiles({ name: 'big.png', mimeType: 'image/png', buffer: Buffer.alloc(2 * 1024 * 1024 + 1) })
@@ -162,11 +200,11 @@ test('site settings edits brand, SEO, locale, assets and mail preview with RBAC'
   await expect(brandImg).toHaveAttribute('src', /\/site-assets\/logo-light\?v=/)
   expect(csrf()).toBe('csrf-token')
 
-  await page.getByLabel('深色 Logo 文件', { exact: true }).setInputFiles({ name: 'dark.svg', mimeType: 'image/svg+xml',
+  await page.getByLabel('深色标志文件', { exact: true }).setInputFiles({ name: 'dark.svg', mimeType: 'image/svg+xml',
     buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>') })
   await expect.poll(() => calls.upload).toEqual(['logo-light', 'logo-dark'])
 
-  await page.getByLabel('网站图标 文件', { exact: true }).setInputFiles({ name: 'icon.webp', mimeType: 'image/webp', buffer: pngBuffer })
+  await page.getByLabel('网站图标文件', { exact: true }).setInputFiles({ name: 'icon.webp', mimeType: 'image/webp', buffer: pngBuffer })
   await expect.poll(() => calls.upload).toContain('favicon')
   await expect(page.locator('link[rel~="icon"]')).toHaveAttribute('href', /\/site-assets\/favicon\?v=/)
 
@@ -178,7 +216,7 @@ test('site settings edits brand, SEO, locale, assets and mail preview with RBAC'
   await page.getByLabel('备案号', { exact: true }).fill('京ICP备00000000号')
   await page.getByLabel('客服邮箱', { exact: true }).fill('help@example.invalid')
   await page.getByLabel('QQ群', { exact: true }).fill('12345678')
-  await page.getByLabel('电报账号', { exact: true }).fill('@example_service')
+  await page.getByLabel('Telegram', { exact: true }).fill('@example_service')
   await page.getByLabel('联系电话', { exact: true }).fill('400-000-0000')
   await page.getByLabel('搜索标题', { exact: true }).fill('星环云站 - 云服务器')
   await page.getByLabel('搜索描述', { exact: true }).fill('星环云站提供弹性云服务器')
@@ -201,14 +239,25 @@ test('site settings edits brand, SEO, locale, assets and mail preview with RBAC'
   await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', '星环云站提供弹性云服务器')
   await expect(page.locator('meta[name="keywords"]')).toHaveAttribute('content', '云服务器,主机')
 
-  // Public user home and login pages pick up brand, subtitle, footer, contacts and currency symbol.
+  // Public user home, wallet, shop, orders and admin payments pick up custom symbol for site currency only.
+  await page.goto('/wallet')
+  await expect(page.locator('.paper .kpi')).toHaveText('CN¥ 100.00')
+  await page.goto('/shop')
+  await expect(page.locator('.price-value')).toHaveText('CN¥ 25.00')
+  await page.goto('/orders')
+  await expect(page.locator('.data-table')).toContainText('CN¥ 25.00')
+  await page.goto('/admin/payments')
+  await expect(page.locator('.data-table')).toContainText('CN¥ 50.00')
+  await expect(page.locator('.data-table')).toContainText('USD 50.00')
+  await expect(page.locator('.data-table')).not.toContainText('CN¥ USD')
+
   await page.goto('/home')
   await expect(page.locator('.workspace .site-footer')).toContainText('极速云计算服务')
   await expect(page.locator('.workspace .site-footer')).toContainText('© 2026 星环云站')
   await expect(page.locator('.workspace .site-footer')).toContainText('京ICP备00000000号')
   await expect(page.locator('.workspace .site-footer')).toContainText('help@example.invalid')
   await expect(page.locator('.workspace .site-footer')).toContainText('12345678')
-  await expect(page.locator('.workspace .site-footer')).toContainText('@example_service')
+  await expect(page.locator('.workspace .site-footer')).toContainText('Telegram：@example_service')
   await expect(page.locator('.workspace .site-footer')).toContainText('400-000-0000')
 
   await page.goto('/login')
@@ -224,7 +273,7 @@ test('site settings edits brand, SEO, locale, assets and mail preview with RBAC'
   await expect(page.getByRole('alert')).toContainText('设置已被他人修改')
 
   // Restore all three assets back to defaults; dark falls back to light or built-in logo.
-  for (const label of ['浅色 Logo', '深色 Logo', '网站图标']) {
+  for (const label of ['浅色标志', '深色标志', '网站图标']) {
     const panel = page.locator('.asset-panel').filter({ has: page.getByText(label, { exact: true }) })
     await panel.getByRole('button', { name: '恢复默认' }).click()
     await panel.getByRole('button', { name: '确认恢复' }).click()
