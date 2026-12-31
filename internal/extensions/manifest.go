@@ -42,6 +42,7 @@ var (
 	AllowedSlots = []string{
 		"portal.dashboard.cards", "portal.service.summary",
 		"admin.order.sidebar", "admin.plugin.settings",
+		"home.access.footer",
 	}
 )
 
@@ -70,6 +71,7 @@ type Manifest struct {
 	Core            string            `json:"core"`
 	Kind            string            `json:"kind"`
 	Entry           string            `json:"entry"`
+	Areas           []string          `json:"areas,omitempty"`
 	Publisher       string            `json:"publisher"`
 	License         string            `json:"license"`
 	Settings        *ManifestSettings `json:"settings,omitempty"`
@@ -212,6 +214,15 @@ func ParseManifest(raw []byte) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, fmt.Errorf("invalid entry path: %w", err)
 	}
+	if m.Areas != nil {
+		if m.Kind != "theme" {
+			return Manifest{}, errors.New("areas is only allowed for theme plugins")
+		}
+		if !ValidThemeAreas(m.Areas) {
+			return Manifest{}, errors.New("invalid theme areas")
+		}
+		m.Areas = NormalizeAreas(m.Areas)
+	}
 	if m.Kind == "theme" {
 		if entry != "theme.json" {
 			return Manifest{}, errors.New("theme entry must be theme.json")
@@ -289,6 +300,15 @@ func ParseManifest(raw []byte) (Manifest, error) {
 	}
 	if len(m.Slots) > 12 {
 		return Manifest{}, errors.New("too many slots")
+	}
+	if m.Areas != nil {
+		if m.Kind != "theme" {
+			return Manifest{}, errors.New("areas is only allowed for theme plugins")
+		}
+		if !ValidThemeAreas(m.Areas) {
+			return Manifest{}, errors.New("invalid theme areas")
+		}
+		m.Areas = NormalizeAreas(m.Areas)
 	}
 	if m.Kind == "theme" {
 		if len(m.Events)+len(m.Hooks) > 0 || m.Settings != nil || !safeText(m.Name, 96) || !safeText(m.Publisher, 96) {

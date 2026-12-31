@@ -30,6 +30,9 @@ func main() {
 		panic(err)
 	}
 	t1, t2 := samples.ThemeBundle("1.0.0", priv), samples.ThemeBundle("1.1.0", priv)
+	homeTheme := samples.HomeThemeBundle(priv)
+	portalTheme := samples.PortalThemeBundle(priv)
+	adminTheme := samples.AdminThemeBundle(priv)
 	e1, e2 := samples.Entry(t1), samples.Entry(t2)
 	catalog := samples.SignedCatalog(priv, e1, e2)
 	e1.Revoked = true
@@ -37,6 +40,9 @@ func main() {
 		"themeKey":       base64.StdEncoding.EncodeToString(pub),
 		"themeV1":        pack(t1),
 		"themeV2":        pack(t2),
+		"homeTheme":      pack(homeTheme),
+		"portalTheme":    pack(portalTheme),
+		"adminTheme":     pack(adminTheme),
 		"catalog":        catalog,
 		"revokedCatalog": samples.SignedCatalog(priv, e1, e2),
 		"keyId":          samples.TestOnlyKeyID,

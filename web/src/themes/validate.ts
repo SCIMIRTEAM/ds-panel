@@ -1,4 +1,6 @@
 import contract from '../../theme/contract.json'
+import type { ThemeArea } from '../portal/adminPath'
+import type { IconName } from '../ui/icons'
 
 // Browser-side check for authored styles, SVG paints and declarative color overrides.
 // Let the CSS engine evaluate units, calc(), aliases and color spaces, including HSL.
@@ -86,17 +88,114 @@ export function forbiddenColors(source: string, overrides: ColorMap = {}) {
 // Theme packages have a narrower grammar than authored application CSS.
 // Return canonical paints so a browser never interprets plugin-supplied CSS.
 type Palette = Record<string, string>
+
+export type HomeVariant = 'split' | 'split-reverse' | 'centered' | 'stacked'
+export type HomeSection = 'access' | 'notice' | 'highlights' | 'announcements'
+export type PortalDashboardVariant = 'bento' | 'banner' | 'compact'
+export type PortalNavStyle = 'sidebar' | 'sidebar-right' | 'compact-sidebar'
+export type PortalSection = 'hero' | 'status' | 'slots' | 'announcements' | 'security'
+export type AdminShellVariant = 'default' | 'tinted' | 'compact'
+export type AdminOverviewVariant = 'grid' | 'two-col' | 'list'
+export type AdminSection = 'orders' | 'ledger' | 'jobs' | 'operations' | 'tickets' | 'announcements'
+
+export type ThemeHighlight = {
+  title: string
+  description: string
+  icon?: IconName
+}
+
+export type ThemeQuickLink = {
+  label: string
+  href: string
+  icon?: IconName
+}
+
+export type HomePageTheme = {
+  variant?: HomeVariant
+  headline?: string
+  subtitle?: string
+  formTitle?: string
+  notice?: string
+  showGlobe?: boolean
+  showStatus?: boolean
+  showAnnouncements?: boolean
+  sections?: HomeSection[]
+  highlights?: ThemeHighlight[]
+}
+
+export type PortalPageTheme = {
+  dashboardVariant?: PortalDashboardVariant
+  navStyle?: PortalNavStyle
+  welcomeTitle?: string
+  welcomeSubtitle?: string
+  notice?: string
+  showGlobe?: boolean
+  showStatus?: boolean
+  showAnnouncements?: boolean
+  showSecurity?: boolean
+  sections?: PortalSection[]
+  quickLinks?: ThemeQuickLink[]
+}
+
+export type AdminPageTheme = {
+  shellVariant?: AdminShellVariant
+  overviewVariant?: AdminOverviewVariant
+  headerBadge?: string
+  bannerTitle?: string
+  bannerSubtitle?: string
+  notice?: string
+  showHero?: boolean
+  showBadges?: boolean
+  sections?: AdminSection[]
+}
+
+export type ThemePages = {
+  home?: HomePageTheme
+  portal?: PortalPageTheme
+  admin?: AdminPageTheme
+}
+
 export type Theme = {
+  areas?: ThemeArea[]
   light: Palette
   dark: Palette
   layout: Record<string, number>
   mark?: { path: string; fill: string; stroke: string }
+  pages?: ThemePages
 }
+
+const unsafeText = /[<>{}\\;@]|:\/\/|javascript:|data:|expression *\(|url *\(/i
 
 function invalid(): never { throw new Error('invalid_theme') }
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalid()
   return value as Record<string, unknown>
+}
+function safeText(value: unknown, max: number): string {
+  if (typeof value !== 'string' || !value || value.trim() !== value || [...value].length > max) invalid()
+  if (/[\p{Cc}]/u.test(value) || unsafeText.test(value)) invalid()
+  return value
+}
+function strictBool(value: unknown): boolean {
+  if (typeof value !== 'boolean') invalid()
+  return value
+}
+function enumValue<T extends string>(value: unknown, allowed: readonly string[]): T {
+  if (typeof value !== 'string' || !allowed.includes(value)) invalid()
+  return value as T
+}
+function uniqueEnums<T extends string>(value: unknown, allowed: readonly string[], required?: string): T[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > allowed.length) invalid()
+  const seen = new Set<string>()
+  const out: T[] = []
+  for (const item of value) {
+    const v = enumValue<T>(item, allowed)
+    if (seen.has(v)) invalid()
+    seen.add(v)
+    out.push(v)
+  }
+  if (required && !seen.has(required)) invalid()
+  return out
 }
 
 function paint(value: unknown) {
@@ -175,10 +274,95 @@ function palette(mode: 'light' | 'dark', value: unknown): Palette {
   return Object.fromEntries(contract.tokens.map(k => [k, colors[k].hex]))
 }
 
+function validateHomePage(value: unknown): HomePageTheme {
+  const fields = object(value)
+  const out: HomePageTheme = {}
+  const allowed = ['variant', 'headline', 'subtitle', 'formTitle', 'notice', 'showGlobe', 'showStatus', 'showAnnouncements', 'sections', 'highlights']
+  for (const [k, v] of Object.entries(fields)) {
+    if (!allowed.includes(k)) invalid()
+    if (k === 'variant') out.variant = enumValue<HomeVariant>(v, contract.pages.home.variants)
+    else if (k === 'headline') out.headline = safeText(v, 48)
+    else if (k === 'subtitle') out.subtitle = safeText(v, 96)
+    else if (k === 'formTitle') out.formTitle = safeText(v, 32)
+    else if (k === 'notice') out.notice = safeText(v, 120)
+    else if (k === 'showGlobe') out.showGlobe = strictBool(v)
+    else if (k === 'showStatus') out.showStatus = strictBool(v)
+    else if (k === 'showAnnouncements') out.showAnnouncements = strictBool(v)
+    else if (k === 'sections') out.sections = uniqueEnums<HomeSection>(v, contract.pages.home.sections, 'access')
+    else if (k === 'highlights') {
+      if (!Array.isArray(v) || v.length === 0 || v.length > contract.pages.home.maxHighlights) invalid()
+      out.highlights = v.map(item => {
+        const obj = object(item)
+        if (Object.keys(obj).some(ik => !['title', 'description', 'icon'].includes(ik))) invalid()
+        const h: ThemeHighlight = { title: safeText(obj.title, 32), description: safeText(obj.description, 80) }
+        if ('icon' in obj) h.icon = enumValue<IconName>(obj.icon, contract.pages.icons)
+        return h
+      })
+    }
+  }
+  return out
+}
+
+function validatePortalPage(value: unknown): PortalPageTheme {
+  const fields = object(value)
+  const out: PortalPageTheme = {}
+  const allowed = ['dashboardVariant', 'navStyle', 'welcomeTitle', 'welcomeSubtitle', 'notice', 'showGlobe', 'showStatus', 'showAnnouncements', 'showSecurity', 'sections', 'quickLinks']
+  for (const [k, v] of Object.entries(fields)) {
+    if (!allowed.includes(k)) invalid()
+    if (k === 'dashboardVariant') out.dashboardVariant = enumValue<PortalDashboardVariant>(v, contract.pages.portal.dashboardVariants)
+    else if (k === 'navStyle') out.navStyle = enumValue<PortalNavStyle>(v, contract.pages.portal.navStyles)
+    else if (k === 'welcomeTitle') out.welcomeTitle = safeText(v, 48)
+    else if (k === 'welcomeSubtitle') out.welcomeSubtitle = safeText(v, 96)
+    else if (k === 'notice') out.notice = safeText(v, 120)
+    else if (k === 'showGlobe') out.showGlobe = strictBool(v)
+    else if (k === 'showStatus') out.showStatus = strictBool(v)
+    else if (k === 'showAnnouncements') out.showAnnouncements = strictBool(v)
+    else if (k === 'showSecurity') out.showSecurity = strictBool(v)
+    else if (k === 'sections') out.sections = uniqueEnums<PortalSection>(v, contract.pages.portal.sections)
+    else if (k === 'quickLinks') {
+      if (!Array.isArray(v) || v.length === 0 || v.length > contract.pages.portal.maxQuickLinks) invalid()
+      out.quickLinks = v.map(item => {
+        const obj = object(item)
+        if (Object.keys(obj).some(ik => !['label', 'href', 'icon'].includes(ik))) invalid()
+        const q: ThemeQuickLink = {
+          label: safeText(obj.label, 24),
+          href: enumValue(obj.href, contract.pages.portalHrefs),
+        }
+        if ('icon' in obj) q.icon = enumValue<IconName>(obj.icon, contract.pages.icons)
+        return q
+      })
+    }
+  }
+  return out
+}
+
+function validateAdminPage(value: unknown): AdminPageTheme {
+  const fields = object(value)
+  const out: AdminPageTheme = {}
+  const allowed = ['shellVariant', 'overviewVariant', 'headerBadge', 'bannerTitle', 'bannerSubtitle', 'notice', 'showHero', 'showBadges', 'sections']
+  for (const [k, v] of Object.entries(fields)) {
+    if (!allowed.includes(k)) invalid()
+    if (k === 'shellVariant') out.shellVariant = enumValue<AdminShellVariant>(v, contract.pages.admin.shellVariants)
+    else if (k === 'overviewVariant') out.overviewVariant = enumValue<AdminOverviewVariant>(v, contract.pages.admin.overviewVariants)
+    else if (k === 'headerBadge') out.headerBadge = safeText(v, 20)
+    else if (k === 'bannerTitle') out.bannerTitle = safeText(v, 48)
+    else if (k === 'bannerSubtitle') out.bannerSubtitle = safeText(v, 96)
+    else if (k === 'notice') out.notice = safeText(v, 120)
+    else if (k === 'showHero') out.showHero = strictBool(v)
+    else if (k === 'showBadges') out.showBadges = strictBool(v)
+    else if (k === 'sections') out.sections = uniqueEnums<AdminSection>(v, contract.pages.admin.sections)
+  }
+  return out
+}
+
 export function validateTheme(value: unknown): Theme {
   const input = object(value)
-  if (Object.keys(input).some(k => !['light', 'dark', 'layout', 'mark'].includes(k))) invalid()
+  if (Object.keys(input).some(k => !['areas', 'light', 'dark', 'layout', 'mark', 'pages'].includes(k))) invalid()
   const theme: Theme = { light: palette('light', input.light), dark: palette('dark', input.dark), layout: {} }
+  if ('areas' in input) {
+    const raw = uniqueEnums<ThemeArea>(input.areas, contract.areas)
+    theme.areas = (contract.areas as ThemeArea[]).filter(a => raw.includes(a))
+  }
   if ('layout' in input) {
     for (const [k, n] of Object.entries(object(input.layout))) {
       if (!Object.hasOwn(contract.layout, k)) invalid()
@@ -201,6 +385,19 @@ export function validateTheme(value: unknown): Theme {
       }
     }
     theme.mark = { path: mark.path, fill: paint(mark.fill).hex, stroke: paint(mark.stroke).hex }
+  }
+  if ('pages' in input) {
+    const allowedAreas = theme.areas ?? (contract.areas as ThemeArea[])
+    const pagesObj = object(input.pages)
+    const pages: ThemePages = {}
+    for (const [area, cfg] of Object.entries(pagesObj)) {
+      if (!allowedAreas.includes(area as ThemeArea)) invalid()
+      if (area === 'home') pages.home = validateHomePage(cfg)
+      else if (area === 'portal') pages.portal = validatePortalPage(cfg)
+      else if (area === 'admin') pages.admin = validateAdminPage(cfg)
+      else invalid()
+    }
+    theme.pages = pages
   }
   return theme
 }

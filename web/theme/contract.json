@@ -1,4 +1,30 @@
 {
+  "areas": ["home", "portal", "admin"],
+  "pages": {
+    "icons": [
+      "cloud", "shield", "server", "shop", "wallet", "ticket", "order",
+      "activity", "globe", "layers", "megaphone", "lock", "chart"
+    ],
+    "portalHrefs": [
+      "/home", "/shop", "/orders", "/services", "/tickets", "/wallet", "/account"
+    ],
+    "home": {
+      "variants": ["split", "split-reverse", "centered", "stacked"],
+      "sections": ["access", "notice", "highlights", "announcements"],
+      "maxHighlights": 3
+    },
+    "portal": {
+      "dashboardVariants": ["bento", "banner", "compact"],
+      "navStyles": ["sidebar", "sidebar-right", "compact-sidebar"],
+      "sections": ["hero", "status", "slots", "announcements", "security"],
+      "maxQuickLinks": 4
+    },
+    "admin": {
+      "shellVariants": ["default", "tinted", "compact"],
+      "overviewVariants": ["grid", "two-col", "list"],
+      "sections": ["orders", "ledger", "jobs", "operations", "tickets", "announcements"]
+    }
+  },
   "layout": {
     "radius-card": [18, 30], "radius-control": [12, 22],
     "space-md": [8, 16], "space-lg": [12, 20]

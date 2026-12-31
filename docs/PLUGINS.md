@@ -190,6 +190,8 @@ env.host_call(op_ptr: i32, op_len: i32, req_ptr: i32, req_len: i32, resp_ptr: i3
 
 ## 主题
 
+前端主题按首页、用户中心、管理后台三个区域独立管理并支持声明式页面覆盖，完整规范见[前端主题开发指南](THEMES.md)。
+
 复制 [extensions/samples/theme.json](../extensions/samples/theme.json)，打包时 ZIP 根目录只放 `manifest.json` 和 `theme.json`。将 `kind` 设为 `theme`，`entry` 设为 `theme.json`。主题不能声明钩子、事件或设置，只能请求 `ui.slot`。
 
 - `light` 和 `dark` 必须定义 [web/theme/contract.json](../web/theme/contract.json) 中的全部颜色令牌，名称不带 CSS 的 `--` 前缀。颜色可使用十六进制、RGB(A) 或 HSL(A)。

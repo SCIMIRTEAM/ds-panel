@@ -44,3 +44,6 @@ var Mofang string
 
 //go:embed 014_operation_checkpoint.sql
 var OperationCheckpoint string
+
+//go:embed 016_theme_areas.sql
+var ThemeAreas string

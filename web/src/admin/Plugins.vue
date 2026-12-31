@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import Market from './Market.vue'
+import ThemeManager from './ThemeManager.vue'
 import ThemePreview from './ThemePreview.vue'
 import PluginSlots from '../ui/PluginSlots.vue'
+import type { ThemeArea } from '../portal/adminPath'
 import { announceAppearance } from '../themes/appearance'
+import { areaLabels, formatThemeAreas, themeAreas } from '../themes/defaults'
 import { validateTheme, type Theme } from '../themes/validate'
 import Card from '../ui/Card.vue'
 import Field from '../ui/Field.vue'
@@ -40,9 +43,11 @@ type PluginVersion = {
   revoked?: boolean
   version: string; digest: string; settingsSchema?: SettingsSchema; settingsVersion: number
   keyId?: string; signatureVerified: boolean; packageSize: number; installedAt: string; grants: string[]
+  supportedAreas?: string[]
   manifest: {
     id: string; name: string; version: string; api: string; core: string; kind: string
     entry: string; publisher: string; license: string; capabilities: string[]
+    areas?: string[]
     hooks: { name: string; handler: string; priority: number }[]
     events: { type: string; handler: string }[]
     slots: { slot: string; view: string }[]
@@ -59,6 +64,7 @@ type Invocation = {
 }
 type PluginItem = {
   themeAreas?: string[]
+  supportedAreas?: string[]
   pluginId: string; name: string; kind: string; publisher: string; license: string
   activeVersion?: string; state: string; inFlight: number; consecutiveFailures: number
   circuitOpenUntil?: string; lastError?: string; lastErrorAt?: string; lastDurationMs: number
@@ -117,10 +123,13 @@ function deliveryBadge(state: string) {
   return 'unpaid' as const
 }
 
-const tab = ref<'installed' | 'market' | 'updates' | 'trust' | 'events'>('installed')
+const tab = ref<'installed' | 'themes' | 'market' | 'updates' | 'trust' | 'events'>(
+  location.hash === '#tab=themes' ? 'themes' : 'installed',
+)
 const marketRevision = ref(0)
 const preview = ref<Theme>()
-const area = ref('both')
+const selectedAreas = ref<ThemeArea[]>(['home', 'portal', 'admin'])
+const themeBindings = ref<Record<ThemeArea, string>>({ home: '', portal: '', admin: '' })
 const plugins = ref<PluginItem[]>([])
 const trustKeys = ref<TrustKey[]>([])
 const endpoints = ref<Endpoint[]>([])
@@ -178,6 +187,19 @@ const filteredPlugins = computed(() =>
   plugins.value.filter(p => !kindFilter.value || p.kind === kindFilter.value)
 )
 
+const installedThemes = computed(() => plugins.value.filter(p => p.kind === 'theme'))
+
+function deriveBindings(list: PluginItem[]): Record<ThemeArea, string> {
+  const out: Record<ThemeArea, string> = { home: '', portal: '', admin: '' }
+  for (const p of list) {
+    if (p.kind !== 'theme' || p.state !== 'enabled') continue
+    for (const a of p.themeAreas ?? []) {
+      if (a === 'home' || a === 'portal' || a === 'admin') out[a] = p.pluginId
+    }
+  }
+  return out
+}
+
 const activeOrLatestVersion = computed(() => {
   const p = selected.value
   if (!p) return undefined
@@ -216,12 +238,16 @@ async function fetchAll() {
     const q = new URLSearchParams()
     if (eventStateFilter.value) q.set('state', eventStateFilter.value)
     const [pRes, eRes] = await Promise.all([
-      api<{ plugins: PluginItem[]; trustKeys: TrustKey[]; endpoints: Endpoint[]; demoMode: boolean }>('admin/plugins'),
+      api<{
+        plugins: PluginItem[]; trustKeys: TrustKey[]; endpoints: Endpoint[]
+        themeBindings?: Record<ThemeArea, string>; demoMode: boolean
+      }>('admin/plugins'),
       api<{ deliveries: EventDelivery[] }>('admin/plugins/events?' + q),
     ])
     plugins.value = pRes.plugins
     trustKeys.value = pRes.trustKeys
     endpoints.value = pRes.endpoints
+    themeBindings.value = pRes.themeBindings ?? deriveBindings(pRes.plugins)
     demoMode.value = pRes.demoMode
     deliveries.value = eRes.deliveries
     loaded.value = true
@@ -244,8 +270,9 @@ async function openPlugin(p: PluginItem) {
   try {
     const res = await api<{ plugins: PluginItem[] }>('admin/plugins?id=' + encodeURIComponent(p.pluginId))
     selected.value = res.plugins[0] ?? p
-    const bound = selected.value.themeAreas
-    area.value = bound?.length === 1 ? bound[0] : 'both'
+    const bound = (selected.value.themeAreas ?? []).filter((a): a is ThemeArea => a === 'home' || a === 'portal' || a === 'admin')
+    const supported = (selected.value.supportedAreas ?? ['home', 'portal', 'admin']).filter((a): a is ThemeArea => a === 'home' || a === 'portal' || a === 'admin')
+    selectedAreas.value = bound.length ? [...bound] : (supported.length ? [...supported] : ['home', 'portal', 'admin'])
     targetVersion.value = selected.value.activeVersion || selected.value.versions[0]?.version || ''
     detailView.value = 'overview'
     detailOpen.value = true
@@ -266,6 +293,20 @@ async function previewTheme() {
   finally { busy.value = false }
 }
 
+async function previewThemeById(pluginId: string, version: string) {
+  const p = plugins.value.find(x => x.pluginId === pluginId)
+  if (!p || busy.value) return
+  await openPlugin(p)
+  if (!detailOpen.value || selected.value?.pluginId !== pluginId) return
+  if (version) targetVersion.value = version
+  await previewTheme()
+}
+
+async function managePluginById(pluginId: string) {
+  const p = plugins.value.find(x => x.pluginId === pluginId)
+  if (p) await openPlugin(p)
+}
+
 async function reviewUpgrade(id: string, version: string) {
   const p = plugins.value.find(x => x.pluginId === id)
   if (!p || busy.value) return
@@ -275,6 +316,7 @@ async function reviewUpgrade(id: string, version: string) {
   upgradeTarget.value = version
 }
 
+watch(tab, () => { notice.value = '' })
 watch(upgradeTarget, () => { approveCaps.value = []; requiredNewCaps.value = [] })
 const upgradeDiff = computed(() => {
   const p = selected.value
@@ -500,8 +542,10 @@ async function runLifecycle(action: 'enable' | 'disable' | 'isolate' | 'upgrade'
   try {
     let nextNotice = ''
     if (action === 'enable') {
-      await api('admin/plugins/enable', { pluginId: p.pluginId, version: targetVersion.value, area: area.value })
-      nextNotice = '插件已通过检查并启用。'
+      const body: Record<string, unknown> = { pluginId: p.pluginId, version: targetVersion.value }
+      if (p.kind === 'theme') body.areas = selectedAreas.value
+      await api('admin/plugins/enable', body)
+      nextNotice = p.kind === 'theme' ? '主题已通过检查并生效。' : '插件已通过检查并启用。'
     } else if (action === 'disable') {
       await api('admin/plugins/disable', { pluginId: p.pluginId })
       nextNotice = '插件已停用，授权已撤销。'
@@ -571,13 +615,22 @@ async function quickAction(p: PluginItem, action: 'enable' | 'disable' | 'upgrad
   await runLifecycle(action)
 }
 
-onMounted(load)
+function syncHash() {
+  if (location.hash === '#tab=themes') tab.value = 'themes'
+}
+onMounted(() => {
+  window.addEventListener('hashchange', syncHash)
+  void load()
+})
+onUnmounted(() => {
+  window.removeEventListener('hashchange', syncHash)
+})
 </script>
 
 <template>
   <div class="page stack">
-    <PageHeader :title="tab === 'market' ? '插件市场' : tab === 'updates' ? '插件更新' : '插件宿主管理'"
-      subtitle="管理插件版本、授权与运行状态">
+    <PageHeader :title="tab === 'themes' ? '主题管理' : tab === 'market' ? '插件市场' : tab === 'updates' ? '插件更新' : '插件宿主管理'"
+      :subtitle="tab === 'themes' ? '按首页、用户中心与管理后台独立选择和切换主题' : '管理插件版本、授权与运行状态'">
       <template #actions>
         <PillButton variant="ghost" icon="refresh" :disabled="busy" @click="marketRevision++; load()">刷新</PillButton>
         <PillButton icon="upload" :disabled="busy" @click="error = ''; importOpen = true">离线导入</PillButton>
@@ -585,6 +638,7 @@ onMounted(load)
     </PageHeader>
     <Segments v-model="tab" class="tabs" label="插件管理视图" :options="[
       { value: 'installed', label: '已安装 (' + plugins.length + ')', icon: 'layers' },
+      { value: 'themes', label: '主题管理', icon: 'sliders' },
       { value: 'market', label: '市场', icon: 'shop' },
       { value: 'updates', label: '待处理更新', icon: 'refresh' },
       { value: 'trust', label: '信任根与端点', icon: 'shield' },
@@ -595,6 +649,9 @@ onMounted(load)
       <LoadState :state="failure ? 'error' : 'loading'" :title="failure" @retry="load" />
     </Card>
 
+    <ThemeManager v-else-if="tab === 'themes'" :themes="installedThemes" :bindings="themeBindings" :parent-busy="busy"
+      @changed="load" @preview="previewThemeById" @manage="managePluginById"
+      @import="error = ''; importOpen = true" @market="tab = 'market'" />
     <Market v-else-if="tab === 'market' || tab === 'updates'" :updates="tab === 'updates'" :revision="marketRevision"
       :parent-busy="busy" :keys="trustKeys" :endpoints="endpoints" :kinds="kindLabels" :cap-labels="capLabels" @changed="load" @upgrade="reviewUpgrade" />
     <template v-else-if="tab === 'installed'">
@@ -633,7 +690,8 @@ onMounted(load)
                 </dd>
               </div>
               <div><dt>运行指标</dt><dd class="mono">{{ p.lastDurationMs }} 毫秒 · 连续失败 {{ p.consecutiveFailures }} 次</dd></div>
-              <div v-if="p.kind === 'theme'"><dt>应用范围</dt><dd><strong>{{ p.themeAreas?.map(a => a === 'admin' ? '管理后台' : '用户端').join('、') || '未应用' }}</strong></dd></div>
+              <div v-if="p.kind === 'theme'"><dt>适用区域</dt><dd>{{ formatThemeAreas(p.supportedAreas) }}</dd></div>
+              <div v-if="p.kind === 'theme'"><dt>应用区域</dt><dd><strong>{{ p.themeAreas?.map(a => areaLabels[a as ThemeArea] ?? a).join('、') || '未应用' }}</strong></dd></div>
             </dl>
             <p v-for="v in p.versions.filter(x => x.revoked)" :key="v.version" role="alert" class="alert-note">
               版本 {{ v.version }} 或密钥已撤销，请停用或升级。
@@ -826,6 +884,10 @@ onMounted(load)
             <dt>SHA-256</dt>
             <dd class="mono digest-value">{{ activeOrLatestVersion.digest || '—' }}</dd>
           </div>
+          <div v-if="selected.kind === 'theme'" class="detail-row">
+            <dt>适用区域</dt>
+            <dd>{{ formatThemeAreas(activeOrLatestVersion.supportedAreas ?? selected.supportedAreas) }}</dd>
+          </div>
           <div class="detail-row">
             <dt>声明能力</dt>
             <dd>{{ activeOrLatestVersion.manifest.capabilities.map(c => capLabels[c] || c).join('、') || '无' }}</dd>
@@ -846,13 +908,22 @@ onMounted(load)
 
         <p v-if="activeOrLatestVersion?.revoked" role="alert">此版本已撤销，请选择其他版本。</p>
         <template v-if="selected.kind === 'theme'">
-          <label class="stack">应用范围
-            <select v-model="area"><option value="both">用户端和管理后台</option><option value="portal">仅用户端</option><option value="admin">仅管理后台</option></select>
-          </label>
+          <div class="stack">
+            <div class="row">
+              <span class="small"><strong>应用区域</strong></span>
+              <HintIcon label="应用区域说明" text="勾选此主题生效的区域；如需分别切换各区域主题或恢复默认，可前往「主题管理」标签页。" />
+            </div>
+            <div class="row">
+              <label v-for="a in themeAreas" :key="a.key" class="row">
+                <input v-model="selectedAreas" type="checkbox" :value="a.key" />
+                <span>{{ a.shortLabel }}</span>
+              </label>
+            </div>
+          </div>
           <div class="form-actions">
             <PillButton variant="secondary" :disabled="busy" @click="previewTheme">安全预览</PillButton>
-            <PillButton v-if="selected.state === 'enabled' && targetVersion === selected.activeVersion" :disabled="!session?.account.recent || activeOrLatestVersion?.revoked"
-              :loading="busy" @click="runLifecycle('enable')">应用主题范围</PillButton>
+            <PillButton v-if="selected.state === 'enabled' && targetVersion === selected.activeVersion" :disabled="!session?.account.recent || !selectedAreas.length || activeOrLatestVersion?.revoked"
+              :loading="busy" @click="runLifecycle('enable')">应用主题区域</PillButton>
           </div>
         </template>
         <Reauth v-if="!session?.account.recent" />
@@ -866,7 +937,9 @@ onMounted(load)
           <PillButton v-if="selected.state !== 'enabled' && selected.state !== 'draining'" variant="outline" icon="close" :disabled="busy" @click="purgeData = false; error = ''; detailView = 'uninstall'">卸载</PillButton>
           <PillButton v-if="selected.state === 'enabled'" variant="secondary" icon="pause" :loading="busy" :disabled="!session?.account.recent" @click="runLifecycle('disable')">排空并停用</PillButton>
           <PillButton v-if="selected.state === 'enabled' && selected.versions.length > 1" icon="refresh" :disabled="busy" @click="openUpgrade">升级版本</PillButton>
-          <PillButton v-if="selected.state !== 'enabled' && selected.state !== 'draining'" icon="power" :loading="busy" :disabled="!session?.account.recent || activeOrLatestVersion?.revoked" @click="runLifecycle('enable')">启用插件</PillButton>
+          <PillButton v-if="selected.state !== 'enabled' && selected.state !== 'draining'" icon="power" :loading="busy"
+            :disabled="!session?.account.recent || activeOrLatestVersion?.revoked || (selected.kind === 'theme' && !selectedAreas.length)"
+            @click="runLifecycle('enable')">启用插件</PillButton>
         </div>
 
         <details v-if="selected.invocations?.length" class="detail">
@@ -1030,10 +1103,11 @@ onMounted(load)
 .notice { color: var(--success) }
 .tabs { border-radius: var(--radius-card) }
 .tabs :deep(label) { border-radius: var(--radius-pill) }
-@container (width < 46rem) {
-  .tabs { grid-auto-flow: row; grid-template-columns: repeat(6, minmax(0, 1fr)) }
-  .tabs :deep(label) { grid-column: span 2 }
-  .tabs :deep(label:nth-last-child(-n+2)) { grid-column: span 3 }
+@container (width < 52rem) {
+  .tabs { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)) }
+}
+@container (width < 26rem) {
+  .tabs { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
 .filter-bar > :only-child { grid-column: 1 / -1 }
 .plugin-card, .event-card:has(> footer) { grid-template-rows: auto 1fr auto }

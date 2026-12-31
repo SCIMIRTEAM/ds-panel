@@ -191,3 +191,91 @@ func TestDisconnectedMarketCommerce(t *testing.T) {
 		}
 	}
 }
+
+func TestThreeAreaThemesAndOverrides(t *testing.T) {
+	owner, db := installed(t)
+	user := owner.member("portal-viewer")
+	priv := registerThemeKey(owner)
+
+	homePkg := samples.HomeThemeBundle(priv)
+	portalPkg := samples.PortalThemeBundle(priv)
+	adminPkg := samples.AdminThemeBundle(priv)
+	importPkg := func(b samples.Bundle) {
+		owner.do("admin/plugins/import", data{"packageBase64": b64(b.ZipBytes), "envelope": b.Envelope}, 200)
+		owner.do("admin/plugins/grants", data{"pluginId": b.Manifest.ID, "version": b.Manifest.Version, "capabilities": []string{"ui.slot"}}, 200)
+	}
+	importPkg(homePkg)
+	importPkg(portalPkg)
+	importPkg(adminPkg)
+
+	// Anonymous visitor can read home/appearance before any theme is bound.
+	anon := &browser{t: t, h: owner.h}
+	initialHome := anon.do("home/appearance", nil, 200)
+	if initialHome["area"] != "home" || initialHome["theme"] != nil {
+		t.Fatalf("unexpected default home appearance: %v", initialHome)
+	}
+
+	// Applying a theme to an unsupported area must fail with 422 theme_area_unsupported.
+	badBind := owner.do("admin/themes/bind", data{"area": "admin", "pluginId": homePkg.Manifest.ID}, 422)
+	if badBind["error"] != "theme_area_unsupported" {
+		t.Fatalf("expected theme_area_unsupported, got %v", badBind)
+	}
+	badEnable := owner.do("admin/plugins/enable", data{"pluginId": portalPkg.Manifest.ID, "version": "1.0.0", "areas": []string{"home", "portal"}}, 422)
+	if badEnable["error"] != "theme_area_unsupported" {
+		t.Fatalf("expected theme_area_unsupported on enable, got %v", badEnable)
+	}
+
+	// Bind each of the three areas independently.
+	owner.do("admin/themes/bind", data{"area": "home", "pluginId": homePkg.Manifest.ID}, 200)
+	owner.do("admin/themes/bind", data{"area": "portal", "pluginId": portalPkg.Manifest.ID}, 200)
+	res := owner.do("admin/themes/bind", data{"area": "admin", "pluginId": adminPkg.Manifest.ID}, 200)
+	bindings := res["bindings"].(data)
+	if bindings["home"] != homePkg.Manifest.ID || bindings["portal"] != portalPkg.Manifest.ID || bindings["admin"] != adminPkg.Manifest.ID {
+		t.Fatalf("unexpected bindings: %v", bindings)
+	}
+
+	// Verify GET admin/themes exposes all three bindings and supportedAreas.
+	themesResp := owner.do("admin/themes", nil, 200)
+	if len(themesResp["themes"].([]any)) != 3 {
+		t.Fatalf("expected 3 installed themes, got %v", themesResp["themes"])
+	}
+
+	// Verify each area endpoint returns only its own theme, declarative pages, and slots.
+	homeApp := anon.do("home/appearance", nil, 200)
+	homePages := homeApp["theme"].(data)["pages"].(data)["home"].(data)
+	if homePages["variant"] != "stacked" || len(homeApp["slots"].([]any)) != 1 {
+		t.Fatalf("home appearance mismatch: %v", homeApp)
+	}
+
+	portalApp := user.do("appearance", nil, 200)
+	portalPages := portalApp["theme"].(data)["pages"].(data)["portal"].(data)
+	if portalPages["dashboardVariant"] != "banner" || portalPages["navStyle"] != "compact-sidebar" || len(portalApp["slots"].([]any)) != 1 {
+		t.Fatalf("portal appearance mismatch: %v", portalApp)
+	}
+	user.do("admin/appearance", nil, 403)
+
+	adminApp := owner.do("admin/appearance", nil, 200)
+	adminPages := adminApp["theme"].(data)["pages"].(data)["admin"].(data)
+	if adminPages["shellVariant"] != "tinted" || adminPages["overviewVariant"] != "two-col" || len(adminApp["slots"].([]any)) != 1 {
+		t.Fatalf("admin appearance mismatch: %v", adminApp)
+	}
+
+	// Restoring portal to builtin default must keep home and admin themes intact.
+	owner.do("admin/themes/bind", data{"area": "portal", "pluginId": ""}, 200)
+	if user.do("appearance", nil, 200)["theme"] != nil {
+		t.Fatal("portal did not restore builtin default")
+	}
+	if anon.do("home/appearance", nil, 200)["theme"] == nil || owner.do("admin/appearance", nil, 200)["theme"] == nil {
+		t.Fatal("restoring portal affected other areas")
+	}
+
+	// Disabling home theme clears only home binding; admin stays bound.
+	owner.do("admin/plugins/disable", data{"pluginId": homePkg.Manifest.ID}, 200)
+	if anon.do("home/appearance", nil, 200)["theme"] != nil {
+		t.Fatal("disabled home theme still active")
+	}
+	if owner.do("admin/appearance", nil, 200)["theme"] == nil {
+		t.Fatal("disabling home theme cleared admin theme")
+	}
+	requireSQL(t, db, "SELECT count(*)=1 FROM ds_panel.theme_bindings WHERE audience='admin' AND plugin_id='"+adminPkg.Manifest.ID+"'")
+}

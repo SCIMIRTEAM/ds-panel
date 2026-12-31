@@ -85,6 +85,14 @@ func testUpgrade(t *testing.T, version int) {
 			if err := applyThemesMarket(ctx, tx, c.Connection.User); err != nil {
 				return err
 			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO plugins(plugin_id,name,kind,publisher,license,state)
+ VALUES('org.example.legacy-theme','旧主题','theme','Example','Apache-2.0','installed');
+ INSERT INTO plugin_versions(plugin_id,version,digest,manifest,package_size,storage_path,entry_path)
+ VALUES('org.example.legacy-theme','1.0.0',repeat('a',64),'{}'::jsonb,64,'plugins/legacy/1.0.0/package.zip','theme.json');
+ UPDATE plugins SET state='enabled',active_version='1.0.0' WHERE plugin_id='org.example.legacy-theme';
+ UPDATE theme_bindings SET plugin_id='org.example.legacy-theme' WHERE audience='portal'`); err != nil {
+				return err
+			}
 		}
 		if version >= 11 {
 			if err := applyDomains(ctx, tx, c.Connection.User); err != nil {
@@ -133,6 +141,15 @@ func testUpgrade(t *testing.T, version int) {
 		var ok bool
 		if run.DB.QueryRow("SELECT (SELECT count(*) FROM accounts)=4 AND EXISTS(SELECT FROM products WHERE sku='LEGACY')").Scan(&ok) != nil || !ok {
 			t.Fatal("legacy catalog or wallets lost")
+		}
+	}
+	if version >= 10 {
+		var ok bool
+		if run.DB.QueryRow(`SELECT
+ (SELECT count(*) FROM theme_bindings)=3
+ AND EXISTS(SELECT FROM theme_bindings WHERE audience='portal' AND plugin_id='org.example.legacy-theme')
+ AND EXISTS(SELECT FROM theme_bindings WHERE audience='home' AND plugin_id IS NULL)`).Scan(&ok) != nil || !ok {
+			t.Fatal("theme bindings upgrade failed to preserve portal or default home")
 		}
 	}
 	if _, err := pg.DB.Exec("UPDATE panel.schema_migrations SET checksum='' WHERE version=$1", version+1); err != nil {
