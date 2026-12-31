@@ -1,0 +1,78 @@
+{
+  "status": 200,
+  "data": {
+    "products": {
+      "id": 88,
+      "name": "香港CN2 入门",
+      "description": "2核 2G",
+      "cycle": [
+        {"billingcycle": "monthly", "product_price": "29.00", "setup_fee": "0"}
+      ]
+    },
+    "config_groups": [
+      {
+        "id": 1,
+        "name": "配置",
+        "options": [
+          {
+            "id": 101,
+            "option_name": "os|操作系统",
+            "option_type": 5,
+            "sub": [
+              {"id": 1001, "option_name": "Ubuntu-22.04-x64"},
+              {"id": 1002, "option_name": "Debian-12-x64"}
+            ]
+          },
+          {
+            "id": 102,
+            "option_name": "area|区域",
+            "option_type": 12,
+            "sub": [
+              {"id": 2001, "option_name": "香港"},
+              {"id": 2002, "option_name": "东京"}
+            ]
+          },
+          {
+            "id": 103,
+            "option_name": "cpu|CPU",
+            "option_type": 6,
+            "sub": [
+              {"id": 3002, "option_name": "4核"},
+              {"id": 3001, "option_name": "2核"}
+            ]
+          },
+          {
+            "id": 104,
+            "option_name": "memory|内存",
+            "option_type": 6,
+            "sub": [
+              {"id": 4001, "option_name": "2G", "is_default": 1},
+              {"id": 4002, "option_name": "4G"}
+            ]
+          },
+          {
+            "id": 105,
+            "option_name": "bandwidth|带宽",
+            "option_type": 6,
+            "sub": [{"id": 5001, "option_name": "5Mbps"}]
+          },
+          {
+            "id": 106,
+            "option_name": "ip_num|IP数量",
+            "option_type": 6,
+            "sub": [{"id": 6001, "option_name": "1个"}]
+          },
+          {
+            "id": 107,
+            "option_name": "data_disk|数据盘",
+            "option_type": 6,
+            "sub": [
+              {"id": 7002, "option_name": "10GB"},
+              {"id": 7001, "option_name": "0GB"}
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
