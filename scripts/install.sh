@@ -70,6 +70,7 @@ DB_ADMIN_PASSWORD="${DS_INSTALL_DB_ADMIN_PASSWORD:-}"
 APP_PORT="${DS_INSTALL_PORT:-}"
 LISTEN_ADDR="${DS_INSTALL_LISTEN_ADDR:-}"
 DOMAIN="${DS_INSTALL_DOMAIN:-}"
+ADMIN_PATH="${DS_INSTALL_ADMIN_PATH:-${DS_ADMIN_PATH:-}}"
 TLS_MODE="${DS_INSTALL_TLS:-${DS_TLS_MODE:-}}"
 ACME_EMAIL="${DS_INSTALL_ACME_EMAIL:-${DS_ACME_EMAIL:-}}"
 HTTP_LISTEN="${DS_INSTALL_HTTP_LISTEN:-${DS_HTTP_LISTEN:-}}"
@@ -96,6 +97,7 @@ PURGE_MODE="${DS_INSTALL_PURGE:-unset}"
 # 标记哪些关键选项已由命令行或环境变量显式指定（交互模式下跳过重复询问）
 METHOD_EXPLICIT="false"
 DB_MODE_EXPLICIT="false"
+ADMIN_PATH_EXPLICIT="false"
 FIREWALL_EXPLICIT="false"
 VERSION_EXPLICIT="false"
 SOURCE_FALLBACK_CONFIRMED="false"
@@ -535,6 +537,7 @@ usage() {
   --port, --app-port PORT  旧版参数，不改变自动 HTTPS 端口
   --listen-addr ADDR       旧版参数，不改变自动 HTTPS 监听地址
   --domain DOMAIN          必填，先将域名解析到本机公网 IP
+  --admin-path PATH        管理后台路径前缀（默认 /admin，写入配置供向导预填）
   --tls, --tls-mode MODE   新安装仅允许 auto（自动 HTTPS，监听 80/443）
   --acme-email EMAIL       ACME 联系邮箱（自动 HTTPS 模式建议填写）
   --http-listen ADDR       自动 HTTPS 的 HTTP 监听地址（默认 :80）
@@ -567,7 +570,7 @@ Docker 模式兼容选项：
   DS_INSTALL_YES, DS_INSTALL_METHOD, DS_INSTALL_DB, DS_INSTALL_DB_URL,
   DS_INSTALL_DB_HOST, DS_INSTALL_DB_PORT, DS_INSTALL_DB_NAME, DS_INSTALL_DB_SCHEMA,
   DS_INSTALL_DB_ADMIN_USER, DS_INSTALL_DB_ADMIN_PASSWORD, DS_INSTALL_PORT,
-  DS_INSTALL_LISTEN_ADDR, DS_INSTALL_DOMAIN, DS_INSTALL_TLS, DS_INSTALL_ACME_EMAIL,
+  DS_INSTALL_LISTEN_ADDR, DS_INSTALL_DOMAIN, DS_INSTALL_ADMIN_PATH, DS_INSTALL_TLS, DS_INSTALL_ACME_EMAIL,
   DS_INSTALL_VERSION, DS_INSTALL_FROM_SOURCE, DS_INSTALL_NO_SOURCE_FALLBACK,
   DS_INSTALL_CLEANUP_TOOLCHAIN, DS_INSTALL_TOOLCHAIN_DIR, DS_INSTALL_REBUILD_FRONTEND,
   DS_INSTALL_SOURCE_DIR,
@@ -661,6 +664,7 @@ parse_args() {
   # 检查环境变量是否已显式设置
   [ -n "$METHOD" ] && METHOD_EXPLICIT="true"
   [ -n "$DB_MODE" ] && DB_MODE_EXPLICIT="true"
+  [ -n "$ADMIN_PATH" ] && ADMIN_PATH_EXPLICIT="true"
   [ "$OPEN_FIREWALL" != "auto" ] && FIREWALL_EXPLICIT="true"
   if [ -n "${DS_INSTALL_VERSION:-}" ]; then VERSION_EXPLICIT="true"; fi
 
@@ -766,6 +770,12 @@ parse_args() {
       --domain)
         [ "$#" -ge 2 ] || die "--domain 需要一个域名"
         DOMAIN="$2"
+        shift 2
+        ;;
+      --admin-path)
+        [ "$#" -ge 2 ] || die "--admin-path 需要一个路径（如 /admin 或 /xyz-manage）"
+        ADMIN_PATH="$2"
+        ADMIN_PATH_EXPLICIT="true"
         shift 2
         ;;
       --tls | --tls-mode)
@@ -920,6 +930,9 @@ parse_args() {
   if [ -n "$DOMAIN" ] && ! no_ctrl_or_space "$DOMAIN"; then
     die "--domain 不能包含空白字符。"
   fi
+  if [ -n "$ADMIN_PATH" ] && ! valid_admin_path "$ADMIN_PATH"; then
+    die "--admin-path 无效：须以 / 开头，长度 2-32 位（不含 /），仅允许字母、数字、- 和 _，且不能与保留路径冲突。"
+  fi
   if [ -n "$ACME_EMAIL" ] && ! no_ctrl_or_space "$ACME_EMAIL"; then
     die "--acme-email 不能包含空白字符。"
   fi
@@ -943,6 +956,19 @@ valid_install_domain() {
     [[ "$name" != *.local && "$name" != *.localhost ]]
 }
 
+valid_admin_path() {
+  local p="$1"
+  local lower
+  [[ "$p" =~ ^/[A-Za-z0-9_-]{2,32}$ ]] || return 1
+  lower="$(to_lower "$p")"
+  case "$lower" in
+    /api|/install|/login|/register|/recover|/home|/account|/shop|/orders|/services|/tickets|/wallet|/assets|/healthz|/readyz|/metrics|/checkout|/mark.svg|/mode.js|/.well-known)
+      return 1
+      ;;
+  esac
+  return 0
+}
+
 apply_defaults() {
   METHOD="${METHOD:-native}"
   DB_MODE="${DB_MODE:-local}"
@@ -960,6 +986,8 @@ apply_defaults() {
   fi
   valid_install_domain "$DOMAIN" || die "首次安装必须提供有效域名。用法：bash scripts/install.sh --yes --domain panel.example.com"
   DOMAIN="$(to_lower "${DOMAIN%.}")"
+  ADMIN_PATH="${ADMIN_PATH:-/admin}"
+  valid_admin_path "$ADMIN_PATH" || die "后台路径无效：须以 / 开头，长度 2-32 位（不含 /），仅允许字母、数字、- 和 _，且不能与保留路径冲突。"
   TLS_MODE="${TLS_MODE:-auto}"
   HTTP_LISTEN="${HTTP_LISTEN:-:80}"
   HTTPS_LISTEN="${HTTPS_LISTEN:-:443}"
@@ -3070,6 +3098,7 @@ write_native_env_file() {
       printf 'DS_SYSTEMD_SERVICE=ds-panel.service\n'
       printf 'DS_LISTEN=%s\n' "$listen_val"
       printf 'DS_ORIGIN=https://%s\n' "$DOMAIN"
+      printf 'DS_ADMIN_PATH=%s\n' "${ADMIN_PATH:-/admin}"
       printf 'DS_TLS_MODE=%s\n' "$TLS_MODE"
       if [ "$TLS_MODE" = "auto" ]; then
         printf 'DS_HTTP_LISTEN=%s\n' "$HTTP_LISTEN"
@@ -3475,6 +3504,7 @@ check_native_ports() {
 
 print_wizard_access() {
   printf '  安装向导：http://<公网IP>/install（请使用可信网络或 SSH 隧道）\n'
+  printf '  后台路径预设：%s（将在安装向导中预填，可在向导中修改）\n' "${ADMIN_PATH:-/admin}"
   printf '  请放行防火墙和云安全组 TCP 80/443。域名解析到本机后，在向导中签发 HTTPS 证书。\n'
   printf '  请以 root 在本机终端获取安装码（%s 分钟有效，旧码与会话失效）：ds-panel reissue-code\n' "$CODE_TTL_MINUTES"
 }
@@ -3780,6 +3810,7 @@ install_docker_mode() {
     printf 'DS_HTTPS_LISTEN=%s\n' "$HTTPS_LISTEN"
     printf 'DS_ACME_EMAIL=%s\n' "$ACME_EMAIL"
     printf 'DS_ORIGIN=https://%s\n' "$DOMAIN"
+    printf 'DS_ADMIN_PATH=%s\n' "${ADMIN_PATH:-/admin}"
   } >"$tmp_dotenv"
   run_root install -m 0600 -o root -g root "$tmp_dotenv" "${DEPLOY_DIR}/.env"
   rm -f "$tmp_dotenv"
@@ -4470,6 +4501,16 @@ run_interactive_wizard() {
   if [ -z "$ACME_EMAIL" ]; then
     ACME_EMAIL="$(prompt_read "ACME 联系邮箱（可选）" "")"
   fi
+  if [ "$ADMIN_PATH_EXPLICIT" != "true" ]; then
+    while true; do
+      ADMIN_PATH="$(prompt_read "后台访问路径（默认 /admin，如 /xyz-manage）" "/admin")"
+      ADMIN_PATH="${ADMIN_PATH:-/admin}"
+      if valid_admin_path "$ADMIN_PATH"; then
+        break
+      fi
+      printf '后台路径须以 / 开头，长度 2-32 位（不含 /），仅允许字母、数字、- 和 _，且不能与系统保留路径冲突。\n' >/dev/tty
+    done
+  fi
 
   # 应用剩余默认值以供摘要显示
   apply_defaults
@@ -4544,6 +4585,7 @@ run_interactive_wizard() {
   else
     printf '  网络/TLS：HTTP %s:%s（TLS=off，域名：%s）\n' "$LISTEN_ADDR" "$APP_PORT" "${DOMAIN:-未指定}" >/dev/tty
   fi
+  printf '  后台路径：%s（供网页向导预填）\n' "$ADMIN_PATH" >/dev/tty
   if [ "$fw" != "none" ]; then
     printf '  防火墙：  %s（自动放行：%s）\n' "$fw" "$OPEN_FIREWALL" >/dev/tty
   fi

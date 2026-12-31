@@ -1,4 +1,4 @@
-import { bindDomain, fixtureBuild, fixtureServe, secureLogin } from './install-domain'
+import { bindDomain, finishInstallToLogin, fixtureBuild, fixtureServe } from './install-domain'
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -92,7 +92,7 @@ async function bootSite(mode: 'demo' | 'production', extraEnv: Record<string, st
       await field('确认密码').fill(password)
       await button('核对安装信息').click()
       await button('确认并安装').click()
-      await expect(page).toHaveURL(secureLogin)
+      await finishInstallToLogin(page)
       await page.goto(origin + '/login')
       await field('邮箱').fill(email)
       await field('密码').fill(password)
@@ -143,7 +143,7 @@ test('production · blocks local endpoints and SSRF targets across light and dar
   try {
     await page.emulateMedia({ colorScheme: 'light' })
     const { password } = await app.install(page)
-    await page.getByRole('link', { name: '上游账号' }).click()
+    await page.goto(app.origin + '/admin/upstreams')
     await expect(page.getByText('正式环境')).toBeVisible()
     await expect(page.getByRole('alert')).toContainText('公网加密端点')
     await checkLayout(page)
@@ -193,7 +193,7 @@ test('demo · generic-rest config with masked secret, real local REST delivery a
     const dlg = page.getByRole('dialog')
 
     // 1. Owner registers controlled local REST endpoint & generic-rest upstream account with encrypted credential.
-    await page.getByRole('link', { name: '上游账号' }).click()
+    await page.goto(app.origin + '/admin/upstreams')
     await btn('新增端点').click()
     await dlg.getByLabel('端点标识', { exact: true }).fill('rest-local')
     await dlg.getByLabel('端点名称', { exact: true }).fill('本地 REST 契约服务')
@@ -248,7 +248,7 @@ test('demo · generic-rest config with masked secret, real local REST delivery a
     })
     expect(setupRes.pay.status, JSON.stringify(setupRes)).toBe(200)
 
-    await page.getByRole('link', { name: '我的服务器' }).click()
+    await page.goto(app.origin + '/services')
     await expect.poll(async () => {
       await btn('刷新列表').click()
       return await page.getByText(/rest-vm-/).count()
@@ -276,7 +276,7 @@ test('demo · generic-rest config with masked secret, real local REST delivery a
       await post('orders/balance', { id: ord.order.id, version: 1 }, 'e2e-rest-pay2')
     })
 
-    await page.getByRole('link', { name: '实例与处置' }).click()
+    await page.goto(app.origin + '/admin/services')
     await expect.poll(async () => {
       await btn('刷新').click()
       return await page.getByRole('radio', { name: '人工处置 (1)' }).count()

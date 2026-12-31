@@ -151,6 +151,10 @@ func testUpgrade(t *testing.T, version int) {
 	if err != nil || run == nil || schemaVersion(ctx, run.DB) != latestSchema {
 		t.Fatal("upgrade unavailable")
 	}
+	var adminPathVal string
+	if err := run.DB.QueryRowContext(ctx, "SELECT value FROM admin_path_setting").Scan(&adminPathVal); err != nil || adminPathVal != "/admin" {
+		t.Fatalf("upgraded admin_path = %q (err=%v), want /admin", adminPathVal, err)
+	}
 	var count int
 	if pg.DB.QueryRow("SELECT count(*) FROM panel.users").Scan(&count) != nil || count != 1 {
 		t.Fatal("existing account changed")

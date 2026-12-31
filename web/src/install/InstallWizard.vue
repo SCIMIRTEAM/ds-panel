@@ -24,7 +24,8 @@ let csrf = ''
 const step = ref(1)
 const external = ref(false)
 const origin = ref('')
-const labels = ['验证安装码', '环境检测', '数据库', '域名与 HTTPS', '站点设置', '确认安装']
+const defaultAdminPath = ref('/admin')
+const labels = ['验证安装码', '环境检测', '数据库', '域名与 HTTPS', '后台路径', '站点设置', '确认安装']
 
 const unavailable = {
   closed: ['安装入口未开启', '确认数据目录为空后，在本机执行初始化命令。'],
@@ -42,6 +43,7 @@ async function runChecks() {
     checks.value = result.checks
     external.value = result.external
     origin.value = result.origin
+    if (result.defaultAdminPath) defaultAdminPath.value = result.defaultAdminPath
   } catch (err) {
     if (err instanceof api.InstallError && err.message === 'session_required') {
       csrf = ''
@@ -100,7 +102,7 @@ onMounted(() => {
 <template>
   <main class="page stack wizard">
     <PageHeader ref="title" title="安装向导" tabindex="-1" aria-label="安装向导">
-      <template #meta><span class="step">第 {{ step }} / {{ labels.length }} 步</span></template>
+      <template #meta><span class="step">{{ step > labels.length ? '安装完成' : `第 ${step} / ${labels.length} 步` }}</span></template>
       <template v-if="phase === 'ready' || (phase === 'checking' && step === 2)" #actions>
         <PillButton v-if="phase === 'ready'" variant="ghost" size="small" icon="refresh" :disabled="busy" @click="update()">刷新状态</PillButton>
         <PillButton v-else variant="ghost" size="small" icon="refresh" :loading="busy" @click="runChecks">重新检测</PillButton>
@@ -152,7 +154,7 @@ onMounted(() => {
       </Card>
     </template>
     <template v-else-if="phase === 'checking'">
-      <SetupSteps v-if="step >= 3" v-model:step="step" :external="external" :origin="origin" :csrf="csrf" />
+      <SetupSteps v-if="step >= 3" v-model:step="step" :external="external" :origin="origin" :csrf="csrf" :default-admin-path="defaultAdminPath" />
       <template v-else>
         <p v-if="message" class="error" role="alert">{{ message }}</p>
         <Card v-if="busy && !checks.length"><LoadState state="loading" /></Card>
@@ -185,7 +187,7 @@ onMounted(() => {
 .step { font: var(--code) }
 .stepper {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: var(--space-sm);
   list-style: none;
   margin: 0;

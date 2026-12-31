@@ -1,4 +1,4 @@
-import { bindDomain, fixtureBuild, fixtureServe, secureLogin } from './install-domain'
+import { bindDomain, finishInstallToLogin, fixtureBuild, fixtureServe } from './install-domain'
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -114,7 +114,7 @@ async function bootSite(mode: 'demo' | 'production') {
       await field('确认密码').fill(password)
       await button('核对安装信息').click()
       await button('确认并安装').click()
-      await expect(page).toHaveURL(secureLogin)
+      await finishInstallToLogin(page)
       await page.goto(origin + '/login')
       await field('邮箱').fill(email)
       await field('密码').fill(password)
@@ -141,7 +141,7 @@ test('production · blocks test trust keys and unsigned plugins across light and
   try {
     await page.emulateMedia({ colorScheme: 'light' })
     const { password } = await app.install(page)
-    await page.getByRole('link', { name: '插件宿主' }).click()
+    await page.goto(app.origin + '/admin/plugins')
     await expect(page.getByRole('heading', { name: '插件宿主管理' })).toBeVisible()
     await page.getByRole('radio', { name: '信任根与端点' }).check()
     await expect(page.getByText('正式站禁用测试密钥和未签名的插件包')).toBeVisible()
@@ -191,7 +191,7 @@ test('demo · offline import, bad signature rejection, dynamic settings, upgrade
     const btn = (name: string) => page.getByRole('button', { name, exact: true })
 
     diag.phase('trust-and-endpoint')
-    await page.getByRole('link', { name: '插件宿主' }).click()
+    await page.goto(app.origin + '/admin/plugins')
     await page.getByRole('radio', { name: '信任根与端点' }).check()
 
     // 1. Register TEST-ONLY signing key + authorized endpoint.
@@ -350,7 +350,7 @@ test('stage 12 · offline market review, theme preview, preferences, approval, s
   try {
     await page.emulateMedia({ colorScheme: 'light' })
     const { password } = await app.install(page)
-    await page.getByRole('link', { name: '插件宿主' }).click()
+    await page.goto(app.origin + '/admin/plugins')
     await view('信任根与端点')
     await btn('登记信任根').click()
     await dlg.getByLabel('密钥编号').fill('tide')

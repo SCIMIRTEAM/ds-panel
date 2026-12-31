@@ -11,6 +11,7 @@ import PillButton from '../ui/PillButton.vue'
 import Sheet from '../ui/Sheet.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
 import { api, message, session } from '../portal/api'
+import { adminHref } from '../shared/adminPath'
 import { adapterNames, amountText, currencyUnit, cycles, inventory, specs, localDate, money, publications, type Catalog, type Product, type Upstream } from '../portal/commerce'
 
 const catalog = ref<Catalog>()
@@ -125,7 +126,7 @@ onMounted(load)
 <template>
   <PageHeader title="商品管理" subtitle="管理商品、价格与上游映射">
     <template #actions>
-      <a v-if="session?.account.permissions.includes('order.summary')" class="pill-link" href="/admin/orders">
+      <a v-if="session?.account.permissions.includes('order.summary')" class="pill-link" :href="adminHref('/orders')">
         <Icon name="order" :size="16" />订单管理
       </a>
       <PillButton variant="ghost" icon="refresh" :disabled="busy" @click="load">刷新</PillButton>
@@ -148,7 +149,7 @@ onMounted(load)
       </template>
       <template #action>
         <div class="action-row">
-          <a class="pill-link" href="/admin/upstreams">上游管理</a>
+          <a class="pill-link" :href="adminHref('/upstreams')">上游管理</a>
           <PillButton variant="secondary" icon="plus" :disabled="busy" @click="edit('account')">新增账号</PillButton>
         </div>
       </template>
@@ -161,7 +162,7 @@ onMounted(load)
           <div class="row">
             <StatusBadge :status="a.status === 'enabled' ? 'normal' : 'suspended'" :label="a.status === 'enabled' ? '已启用' : '已停用'" />
             <PillButton v-if="a.status === 'enabled'" variant="secondary" size="small" :disabled="busy" @click="importer?.show(a.id)">拉取商品</PillButton>
-            <a v-if="a.pluginId && a.pluginId !== 'placeholder'" href="/admin/upstreams">编辑账号</a>
+            <a v-if="a.pluginId && a.pluginId !== 'placeholder'" :href="adminHref('/upstreams')">编辑账号</a>
             <PillButton v-else variant="ghost" size="small" icon="edit" :disabled="busy" @click="edit('account', undefined, a)">编辑账号</PillButton>
           </div>
         </div>

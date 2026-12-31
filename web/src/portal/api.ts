@@ -1,3 +1,4 @@
+import { adminPathErrors, getAdminPath, isAdminEntry } from '../shared/adminPath'
 import { passwordErrors } from '../ui/password'
 import { ref } from 'vue'
 import { formatDateTime } from '../site/settings'
@@ -158,6 +159,7 @@ const messages: Record<string, string> = {
   schema_incompatible_rollback: '当前数据库结构高于旧版本要求，禁止仅回退程序，请先使用加密备份恢复数据库。',
   invalid_upgrade_settings: '请核对更新源 URL、渠道与公钥格式。',
   upgrade_failed: '升级启动或执行失败，请查看进度日志。',
+  ...adminPathErrors,
 }
 export class ApiError extends Error {
   data: Record<string, unknown>
@@ -191,7 +193,7 @@ export async function api<T = void>(path: string, body?: object, key?: string, m
   const value = await response.json()
   if (!response.ok) {
     if (value.error === 'reauth_required' && session.value) session.value.account.recent = false
-    if (value.error === 'session_required') location.replace('/login')
+    if (value.error === 'session_required') location.replace(isAdminEntry() ? getAdminPath() : '/login')
     throw new ApiError(value.error, value)
   }
   if (value.csrf && session.value) session.value.csrf = value.csrf
@@ -210,7 +212,7 @@ export async function uploadAttachment<T = void>(path: string, ticketId: string,
   })
   const value = await response.json().catch(() => ({}))
   if (!response.ok) {
-    if (value.error === 'session_required') location.replace('/login')
+    if (value.error === 'session_required') location.replace(isAdminEntry() ? getAdminPath() : '/login')
     throw new ApiError(value.error || 'request_failed', value)
   }
   if (value.csrf && session.value) session.value.csrf = value.csrf

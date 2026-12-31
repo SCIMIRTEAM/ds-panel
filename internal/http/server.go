@@ -87,6 +87,12 @@ func New(c Config) http.Handler {
 	if err != nil {
 		panic("missing built web/index.html")
 	}
+	adminIndex, err := fs.ReadFile(files, "admin.html")
+	if err != nil {
+		panic("missing built web/admin.html")
+	}
+	accounts.adminIndex = adminIndex
+	accounts.assetsFS = files
 	serveIndex := func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/install" || r.URL.Path == "/install/" {
 			// Only the wizard probes the issued site's TLS listener, without credentials.
@@ -104,18 +110,10 @@ func New(c Config) http.Handler {
 	})
 	mux.HandleFunc("GET /install", serveIndex)
 	mux.HandleFunc("GET /install/{$}", serveIndex)
-	// Resolve the Vite entry bundle and brand mark once. Other embedded
-	// files must not become public just because they live under /assets/.
-	wizardAssets := map[string]bool{"/mode.js": true, "/mark.svg": true}
-	for _, pattern := range []string{"assets/index-*.js", "assets/index-*.css", "assets/logo-*.svg"} {
-		names, err := fs.Glob(files, pattern)
-		if err != nil {
-			panic(err)
-		}
-		for _, name := range names {
-			wizardAssets["/"+name] = true
-		}
-	}
+	// Resolve the portal/wizard entry assets and brand mark once. Admin-only
+	// chunks are served exclusively under the configured admin prefix.
+	portalAssets := extractIndexAssets(files, index)
+	wizardAssets := portalAssets
 	static := http.FileServerFS(files)
 	for _, pattern := range []string{"GET /assets/{file}", "GET /mark.svg", "GET /mode.js"} {
 		mux.Handle(pattern, static)
@@ -212,7 +210,15 @@ func New(c Config) http.Handler {
 			}
 		}
 		path := r.URL.Path
-		if path == "/healthz" || strings.HasPrefix(path, "/assets/") || path == "/mark.svg" || path == "/mode.js" {
+		if path == "/healthz" || path == "/mark.svg" || path == "/mode.js" {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		if strings.HasPrefix(path, "/assets/") {
+			if !portalAssets[path] {
+				reject(w, 404, "not_found")
+				return
+			}
 			mux.ServeHTTP(w, r)
 			return
 		}
@@ -253,7 +259,7 @@ func wizardRequest(r *http.Request, assets map[string]bool) bool {
 			r.URL.Path == prefix+"status" || r.URL.Path == publicSitePath || assets[r.URL.Path]
 	case http.MethodPost:
 		switch r.URL.Path {
-		case prefix + "claim", prefix + "checks", prefix + "database", prefix + "domain", prefix + "site", prefix + "submit":
+		case prefix + "claim", prefix + "checks", prefix + "database", prefix + "domain", prefix + "admin-path", prefix + "site", prefix + "submit":
 			return true
 		}
 	}

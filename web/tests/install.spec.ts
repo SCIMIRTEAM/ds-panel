@@ -1,4 +1,4 @@
-import { bindDomain, fixtureBuild, fixtureServe, secureLogin } from './install-domain'
+import { bindDomain, finishInstallToLogin, fixtureBuild, fixtureServe, secureLogin } from './install-domain'
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHmac, randomBytes } from 'node:crypto'
@@ -308,7 +308,7 @@ for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger', '
 
         if (source === 'remote') {
           await button('确认并安装').click()
-          await expect(page).toHaveURL(secureLogin, { timeout: 20_000 })
+          await finishInstallToLogin(page)
           await field('邮箱').fill(email)
           await field('密码').fill(password)
           await button('登录').click()
@@ -347,8 +347,10 @@ for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger', '
           if (statuses[0] === 409) {
             await expect(page.getByRole('alert')).toContainText('确认信息已失效')
             await page.getByRole('link', { name: '前往登录' }).click()
+            await expect(page).toHaveURL(secureLogin)
+          } else {
+            await finishInstallToLogin(page)
           }
-          await expect(page).toHaveURL(secureLogin)
           await page.goto(app.origin + '/login')
           expect((await other.goto(app.origin + '/install'))?.status()).toBe(404)
         } finally {
@@ -407,6 +409,9 @@ for (const source of ['bundled', 'external', 'security', 'commerce', 'ledger', '
           }
         }
         diag.phase('logout-and-maintenance')
+        if (source === 'security' || source === 'commerce' || source === 'ledger') {
+          await page.goto(app.origin + '/home')
+        }
         expect(await page.evaluate(async () => (await fetch('/api/v1/auth/logout', { method: 'POST' })).status)).toBe(403)
         await button('退出登录').click()
         await expect(page).toHaveURL(app.origin + '/login')
@@ -473,7 +478,8 @@ async function registerMember(admin: Page, visitor: Page, origin: string, ownerP
     await field('密码').fill(password)
     await click('登录')
   }
-  await admin.getByRole('link', { name: '管理后台' }).click()
+  await expect(admin.getByRole('link', { name: '管理后台' })).toHaveCount(0)
+  await admin.goto(origin + '/admin')
   await expect(admin.getByRole('button', { name: '开启注册' })).toBeDisabled()
   await admin.getByLabel('当前账号密码', { exact: true }).fill(ownerPassword)
   await manage('验证身份')

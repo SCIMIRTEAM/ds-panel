@@ -55,6 +55,7 @@ services:
       DS_DEMO_TOPUP: "${DS_DEMO_TOPUP:-false}"
       DS_LISTEN: ${DS_LISTEN:-127.0.0.1:8080}
       DS_ORIGIN: ${DS_ORIGIN:-}
+      DS_ADMIN_PATH: "${DS_ADMIN_PATH:-/admin}"
       DS_TRUSTED_PROXY: ${DS_TRUSTED_PROXY:-}
       # Auto HTTPS listens on DS_HTTP_LISTEN / DS_HTTPS_LISTEN (default :80 / :443).
       DS_TLS_MODE: "${DS_TLS_MODE:-off}"

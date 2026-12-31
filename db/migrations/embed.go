@@ -56,3 +56,6 @@ var SiteSettings string
 
 //go:embed 018_theme_areas.sql
 var ThemeAreas string
+
+//go:embed 019_admin_path.sql
+var AdminPath string

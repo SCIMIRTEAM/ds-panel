@@ -1,17 +1,20 @@
-export const ADMIN_PREFIX = '/admin'
+import { adminHref, adminSubpath, getAdminPath, isAdminEntry } from '../shared/adminPath'
 
 export type ThemeArea = 'home' | 'portal' | 'admin'
 
-export function isAdminPath(pathname: string): boolean {
-  return pathname === ADMIN_PREFIX || pathname.startsWith(ADMIN_PREFIX + '/')
+export function adminPrefix(): string {
+  return getAdminPath()
 }
 
 export function adminPath(sub = ''): string {
-  if (!sub) return ADMIN_PREFIX
-  return ADMIN_PREFIX + (sub.startsWith('/') ? sub : '/' + sub)
+  return adminHref(sub)
 }
 
-export function isHomePath(pathname: string): boolean {
+export function isAdminPath(pathname = location.pathname): boolean {
+  return isAdminEntry() || adminSubpath(pathname) !== null
+}
+
+export function isHomePath(pathname = location.pathname): boolean {
   return pathname === '/login' || pathname === '/register' || pathname === '/recover'
 }
 

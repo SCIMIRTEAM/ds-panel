@@ -17,7 +17,7 @@ import AnnouncementList from './AnnouncementList.vue'
 import { api, message, type State } from './api'
 import type { Announcement } from './support'
 
-const props = defineProps<{ state: State }>()
+const props = defineProps<{ state: State; admin?: boolean }>()
 const announcements = ref<Announcement[]>([])
 onMounted(async () => {
   try {
@@ -25,8 +25,8 @@ onMounted(async () => {
   } catch { /* non-blocking public announcements */ }
 })
 const home = computed(() => resolveHomeTheme(siteTheme.value))
-const register = location.pathname === '/register'
-const recover = location.pathname === '/recover'
+const register = !props.admin && location.pathname === '/register'
+const recover = !props.admin && location.pathname === '/recover'
 const challenge = ref(!register && !recover && props.state.challenge)
 const email = ref('')
 const password = ref('')
@@ -37,7 +37,7 @@ const error = ref('')
 const result = ref('')
 const brandName = computed(() => displaySiteName(props.state.site))
 const isLoginView = computed(() => !register && !recover && !challenge.value)
-const title = computed(() => register ? '创建账号' : recover ? '重设密码' : challenge.value ? '二步验证' : (home.value.formTitle || '登录'))
+const title = computed(() => register ? '创建账号' : recover ? '重设密码' : challenge.value ? '二步验证' : props.admin ? '管理后台登录' : (home.value.formTitle || '登录'))
 
 async function submit() {
   if (busy.value) return
@@ -135,8 +135,8 @@ async function submit() {
           <a v-if="register || recover" href="/login">返回登录</a>
           <PillButton v-else-if="challenge" variant="ghost" @click="challenge = false; error = ''">重新输入密码</PillButton>
           <template v-else>
-            <a v-if="state.registration" href="/register">注册账号</a>
-            <a href="/recover">找回密码</a>
+            <a v-if="!admin && state.registration" href="/register">注册账号</a>
+            <a v-if="!admin" href="/recover">找回密码</a>
           </template>
         </div>
       </div>
@@ -156,7 +156,7 @@ async function submit() {
   </template>
 
   <PluginSlots class="public-slots" :class="'variant-' + home.variant" name="home.access.footer" />
-  <SiteFooter />
+  <SiteFooter v-if="!admin" />
 </template>
 
 <style scoped>

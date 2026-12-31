@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import Activity from '../portal/Activity.vue'
 import Reauth from '../portal/Reauth.vue'
 import { api, date, message, refresh, roles, session, type User } from '../portal/api'
+import { getAdminPath } from '../shared/adminPath'
 import Card from '../ui/Card.vue'
 import Field from '../ui/Field.vue'
 import HintIcon from '../ui/HintIcon.vue'
@@ -73,7 +74,7 @@ function apply() {
       const response = await api<{ recoveryToken?: string }>('admin/users/' + action, {
         id: target.id, reason: reason.value, roles: assigned.value, enabled: target.status !== 'active',
       })
-      if (self.value) { location.replace('/login'); return }
+      if (self.value) { location.replace(getAdminPath()); return }
       if (response.recoveryToken) token.value = response.recoveryToken
       await detail(target.id)
       await find(offset.value)

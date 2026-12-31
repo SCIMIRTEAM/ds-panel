@@ -207,7 +207,7 @@ func TestInstallBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := New(c)
-	for _, endpoint := range []string{"database", "domain", "site", "submit"} {
+	for _, endpoint := range []string{"database", "domain", "admin-path", "site", "submit"} {
 		r := local("POST", prefix+endpoint, "{}")
 		r.Header.Set("Content-Type", "application/json")
 		r.AddCookie(&http.Cookie{Name: cookieName, Value: cookie})
@@ -250,16 +250,32 @@ func TestRemoteHTTPWizardScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	paths := []string{"/install", "/install/", "/mark.svg", "/mode.js", prefix + "status"}
+	indexHTML, err := fs.ReadFile(web.Dist(), "index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	portalAssets := extractIndexAssets(web.Dist(), indexHTML)
 	assets, err := fs.ReadDir(web.Dist(), "assets")
 	if err != nil {
 		t.Fatal(err)
 	}
+	var adminOnlyAssets []string
 	for _, asset := range assets {
-		paths = append(paths, "/assets/"+asset.Name())
+		webPath := "/assets/" + asset.Name()
+		if portalAssets[webPath] {
+			paths = append(paths, webPath)
+		} else {
+			adminOnlyAssets = append(adminOnlyAssets, webPath)
+		}
 	}
 	for _, path := range paths {
 		if w := call(h, remoteInstallRequest("GET", path, "")); w.Code != 200 || w.Body.Len() == 0 {
 			t.Errorf("GET %s: %d", path, w.Code)
+		}
+	}
+	for _, path := range adminOnlyAssets {
+		if w := call(h, remoteInstallRequest("GET", path, "")); w.Code != 403 {
+			t.Errorf("admin asset GET %s during remote install: got %d, want 403", path, w.Code)
 		}
 	}
 	ipv6 := remoteInstallRequest("GET", "/install", "")
@@ -358,7 +374,7 @@ func TestRemoteHTTPWizardClaim(t *testing.T) {
 	if call(h, claim(code)).Code != 401 {
 		t.Fatal("accepted replay")
 	}
-	for _, endpoint := range []string{"checks", "database", "domain", "site", "submit"} {
+	for _, endpoint := range []string{"checks", "database", "domain", "admin-path", "site", "submit"} {
 		r := remoteInstallRequest("POST", prefix+endpoint, "")
 		r.AddCookie(cookie)
 		if w := call(h, r); w.Code != 403 || !strings.Contains(w.Body.String(), "session_required") {

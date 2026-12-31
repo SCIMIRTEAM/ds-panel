@@ -75,7 +75,7 @@ test('console navigation adapts to permissions and viewport, including an open d
   await expect(page.getByRole('button', { name: '前往商城' })).toHaveCSS('height', '44px')
   await menu.press('Enter')
   await expect(drawer.locator('.brand-mark')).toBeVisible()
-  await expect(drawer.getByRole('link', { name: '客服工单' })).toHaveAttribute('href', '/admin/tickets')
+  await expect(drawer.getByRole('link', { name: '客服工单' })).toHaveCount(0)
   await expect(drawer.getByRole('button', { name: '关闭菜单' })).toBeFocused()
   await page.keyboard.press('Shift+Tab')
   await expect(drawer.getByRole('button', { name: '退出登录' })).toBeFocused()
@@ -93,10 +93,33 @@ test('console navigation adapts to permissions and viewport, including an open d
     await expect(page.getByRole('button', { name: '前往商城' })).toHaveCSS('height', '40px')
     const nav = page.getByRole('navigation', { name: '账号导航' })
     await expect(nav.getByRole('link', { name: '概览', exact: true })).toHaveAttribute('aria-current', 'page')
-    await expect(nav.getByRole('link', { name: '实例与处置' })).toHaveAttribute('href', '/admin/services')
-    await expect(nav.getByRole('link', { name: '插件宿主' })).toHaveCount(0)
-    await expect(nav.locator('a svg[width="16"][stroke-width="1.75"]')).toHaveCount(11)
+    await expect(nav.getByRole('link', { name: '实例与处置' })).toHaveCount(0)
+    await expect(nav.locator('a svg[width="16"][stroke-width="1.75"]')).toHaveCount(7)
   }
+
+  // Separated admin entry renders only permitted admin navigation items.
+  await page.route('**/api/v1/auth/session', route => route.fulfill({ json: {
+    site: '测试站点', mode: 'demo', registration: true, timezone: 'Asia/Shanghai', currency: 'CNY',
+    account: { id: '1', name: '测试管理员', email: 'admin@example.invalid', roles: ['admin'], permissions: ['overview.read', 'ticket.manage', 'refund.review'] },
+  } }))
+  await page.route('**/api/v1/admin/appearance', route => route.fulfill({ json: { slots: [] } }))
+  await page.route('**/api/v1/admin/overview', route => route.fulfill({ json: { overview: {
+    mode: 'demo', currency: 'CNY', unpaidOrders: 0, pendingDeliveries: 0, suspenseBalanceMinor: '0',
+    anomalyPayments: 0, manualRefunds: 0, backlogJobs: 0, reviewOutbox: 0, pendingOperations: 0,
+    manualOperations: 0, activeServices: 0, unknownServices: 0, openTickets: 0, unassignedTickets: 0,
+    totalOpenTickets: 0, activeAnnouncements: 0, publicAnnouncements: 0, scheduledAnnouncements: 0,
+  } } }))
+  await page.setViewportSize({ width: 390, height: 800 })
+  await page.goto('/admin/overview')
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+  await page.getByRole('button', { name: '打开菜单' }).press('Enter')
+  await expect(drawer.getByRole('link', { name: '客服工单' })).toHaveAttribute('href', '/admin/tickets')
+  await expect(drawer.getByRole('link', { name: '我的服务器' })).toHaveCount(0)
+  await page.setViewportSize({ width: 1280, height: 800 })
+  const adminNav = page.getByRole('navigation', { name: '账号导航' })
+  await expect(adminNav.getByRole('link', { name: '实例与处置' })).toHaveAttribute('href', '/admin/services')
+  await expect(adminNav.getByRole('link', { name: '插件宿主' })).toHaveCount(0)
+  await expect(adminNav.locator('a svg[width="16"][stroke-width="1.75"]')).toHaveCount(4)
 })
 
 test('sign-in, registration and recovery share a single responsive form without console navigation', async ({ page }) => {

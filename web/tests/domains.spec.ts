@@ -288,6 +288,10 @@ test('install wizard requires domain and retries ACME before review', async ({ p
       if (!attempts++) return route.fulfill({ status: 422, json: { error: 'acme_challenge' } })
       return route.fulfill({ json: { origin: 'https://panel.example.test' } })
     }
+    if (path === 'admin-path') {
+      const body = route.request().postDataJSON()
+      return route.fulfill({ json: { adminPath: body.adminPath } })
+    }
     if (path === 'site') {
       const body = route.request().postDataJSON()
       return route.fulfill({ json: { requestId: 'req-1', settings: { ...body, domain: body.domain || undefined } } })
@@ -305,6 +309,7 @@ test('install wizard requires domain and retries ACME before review', async ({ p
   await page.getByRole('button', { name: '检测并开启 HTTPS' }).click()
   await expect(page.getByRole('alert')).toContainText('防火墙和云安全组')
   await page.getByRole('button', { name: '重新检测并签发' }).click()
+  await page.getByRole('button', { name: '保存后台路径' }).click()
   await page.getByLabel('站点名称', { exact: true }).fill('域名安装站')
   await page.getByLabel('管理员邮箱', { exact: true }).fill('owner@example.com')
   await page.getByLabel('管理员密码', { exact: true }).fill('Password123!x')
