@@ -20,6 +20,7 @@ import (
 	"ds-panel/internal/orders"
 	"ds-panel/internal/upstream"
 	"ds-panel/internal/upstream/mock"
+	"ds-panel/internal/upstream/mofang"
 	"ds-panel/internal/upstream/rest"
 	"github.com/lib/pq"
 )
@@ -349,6 +350,15 @@ func (s Store) ListUpstreams(ctx context.Context) ([]UpstreamSummary, error) {
 			&epID, &hasSecret, &rotAt, &cfgRaw, &epName, &epURL, &epLocal); err != nil {
 			return nil, err
 		}
+		if mofang.Builtin(u.PluginID) {
+			summary := &mofang.Summary{EndpointID: epID.String, EndpointName: epName, SecretConfigured: hasSecret}
+			if err := json.Unmarshal(cfgRaw, &summary.Config); err != nil {
+				return nil, err
+			}
+			u.Mofang = summary
+			caps := mofang.Capabilities(u.PluginID)
+			u.Capabilities = &caps
+		}
 		if u.PluginID == rest.PluginID {
 			cfg := rest.ParseStoredConfig(cfgRaw)
 			summary := &rest.ConfigSummary{
@@ -675,6 +685,9 @@ func (s Store) RequestSuspend(ctx context.Context, in SuspendInput, key string, 
 	if err != nil {
 		return OperationSummary{}, err
 	}
+	if mofang.Builtin(svc.pluginID) {
+		return OperationSummary{}, ErrOperationUnsupported
+	}
 	if svc.version != in.Version || svc.status != upstream.StatusActive || !svc.remoteID.Valid {
 		return OperationSummary{}, ErrConflict
 	}
@@ -719,6 +732,9 @@ func (s Store) RequestResume(ctx context.Context, in ResumeInput, key string, ad
 	}
 	if err != nil {
 		return OperationSummary{}, err
+	}
+	if mofang.Builtin(svc.pluginID) {
+		return OperationSummary{}, ErrOperationUnsupported
 	}
 	if svc.version != in.Version || svc.status != upstream.StatusSuspended || !svc.remoteID.Valid {
 		return OperationSummary{}, ErrConflict
@@ -800,15 +816,18 @@ func (s Store) RequestTerminateUser(ctx context.Context, in TerminateInput) (str
 	default:
 		return "", ErrInvalid
 	}
-	var serviceNo, status string
+	var serviceNo, status, plugin string
 	var version int64
-	err := s.Tx.QueryRowContext(ctx, `SELECT service_no,status,version FROM services WHERE id=$1 AND user_id=$2 FOR UPDATE`,
-		in.ServiceID, s.User).Scan(&serviceNo, &status, &version)
+	err := s.Tx.QueryRowContext(ctx, `SELECT s.service_no,s.status,s.version,a.plugin_id FROM services s JOIN upstream_accounts a ON a.id=s.account_id WHERE s.id=$1 AND s.user_id=$2 FOR UPDATE OF s`,
+		in.ServiceID, s.User).Scan(&serviceNo, &status, &version, &plugin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrMissing
 	}
 	if err != nil {
 		return "", err
+	}
+	if mofang.Builtin(plugin) {
+		return "", ErrOperationUnsupported
 	}
 	if version != in.Version {
 		return "", ErrConflict
@@ -862,6 +881,9 @@ func (s Store) ExecuteTerminateAdmin(ctx context.Context, in TerminateInput, key
 	}
 	if err != nil {
 		return OperationSummary{}, err
+	}
+	if mofang.Builtin(svc.pluginID) {
+		return OperationSummary{}, ErrOperationUnsupported
 	}
 	if svc.version != in.Version || svc.status == upstream.StatusTerminated || !svc.remoteID.Valid {
 		return OperationSummary{}, ErrConflict

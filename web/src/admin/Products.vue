@@ -11,7 +11,7 @@ import PillButton from '../ui/PillButton.vue'
 import Sheet from '../ui/Sheet.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
 import { api, message, session } from '../portal/api'
-import { amountText, currencyUnit, cycles, inventory, specs, localDate, money, publications, type Catalog, type Product, type Upstream } from '../portal/commerce'
+import { adapterNames, amountText, currencyUnit, cycles, inventory, specs, localDate, money, publications, type Catalog, type Product, type Upstream } from '../portal/commerce'
 
 const catalog = ref<Catalog>()
 const accounts = computed(() => catalog.value?.accounts ?? [])
@@ -156,7 +156,7 @@ onMounted(load)
         <div v-for="a in accounts" :key="a.id" class="account-item">
           <div class="row">
             <strong>{{ a.name }}</strong>
-            <StatusBadge status="checking" icon="layers" :label="a.pluginId === 'mock' ? '模拟交付' : a.pluginId === 'generic-rest' ? '通用接口' : a.pluginId === 'placeholder' ? '占位' : '上游插件'" />
+            <StatusBadge status="checking" icon="layers" :label="adapterNames[a.pluginId ?? ''] || '上游插件'" />
           </div>
           <div class="row">
             <StatusBadge :status="a.status === 'enabled' ? 'normal' : 'suspended'" :label="a.status === 'enabled' ? '已启用' : '已停用'" />

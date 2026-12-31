@@ -29,7 +29,7 @@ func validSnapshot(items []upstream.CatalogItem) bool {
 	seen := map[string]bool{}
 	for _, i := range items {
 		if !text(i.RemoteSKU, 96) || seen[i.RemoteSKU] || !text(i.Name, 96) || i.Group != "" && !text(i.Group, 64) || i.Region != "" && !text(i.Region, 96) ||
-			utf8.RuneCountInString(i.Description) > 2048 || strings.ContainsRune(i.Description, 0) || len(i.Systems) > 100 || i.Stock < -1 || i.Stock > 2147483647 || len(i.Costs) == 0 {
+			utf8.RuneCountInString(i.Description) > 2048 || strings.ContainsRune(i.Description, 0) || len(i.Systems) > 100 || i.Stock < -1 || i.Stock > 2147483647 || i.Costs == nil || i.Available && len(i.Costs) == 0 {
 			return false
 		}
 		seen[i.RemoteSKU] = true
@@ -74,7 +74,7 @@ func (s Store) directory(ctx context.Context, account string, write bool) (Direc
 	}
 	var version int64
 	var supported bool
-	err := s.Tx.QueryRowContext(ctx, `SELECT version,plugin_id IN ('mock','generic-rest') OR EXISTS(
+	err := s.Tx.QueryRowContext(ctx, `SELECT version,plugin_id IN ('mock','generic-rest','mofang-finance','mofang-v10') OR EXISTS(
  SELECT FROM plugins p JOIN plugin_grants g ON g.plugin_id=p.plugin_id AND g.version=p.active_version
  WHERE p.plugin_id=a.plugin_id AND p.state='enabled' AND p.kind='upstream' AND g.capability='upstream.catalog' AND g.scope='site' AND g.revoked_at IS NULL)
  FROM upstream_accounts a WHERE id=$1 AND status='enabled' FOR SHARE`, account).Scan(&version, &supported)
@@ -224,7 +224,7 @@ func (s Store) createImported(ctx context.Context, in ImportInput, choice Import
 	if group == "" {
 		group = "未分组"
 	}
-	if !text(group, 64) || len(choice.Prices) != len(item.Costs) {
+	if !text(group, 64) || len(item.Costs) == 0 || len(choice.Prices) != len(item.Costs) {
 		return "", invalid
 	}
 	_, err := s.Tx.ExecContext(ctx, "INSERT INTO product_groups(name) VALUES($1) ON CONFLICT DO NOTHING", group)

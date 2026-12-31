@@ -75,7 +75,8 @@ func TestCatalogImport(t *testing.T) {
 	db.SetMaxOpenConns(1)
 	execTest(t, db, "SET search_path TO ds_panel,pg_catalog")
 	execTest(t, db, "UPDATE upstream_catalogs SET fetched_at=now()-interval '20 minutes' WHERE account_id=$1", id)
-	f := catalogFetcher(&install.Runtime{DB: db, Settings: install.Settings{Mode: "demo"}}, nil)
+	run := &install.Runtime{DB: db, Settings: install.Settings{Mode: "demo"}}
+	f := catalogFetcher(run, nil, upstreamRegistry(run))
 	if err := f.Due(t.Context()); err != nil {
 		t.Fatal(err)
 	}

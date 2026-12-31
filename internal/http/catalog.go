@@ -10,10 +10,11 @@ import (
 	"ds-panel/internal/extensions"
 	"ds-panel/internal/identity"
 	"ds-panel/internal/install"
+	"ds-panel/internal/upstream"
 )
 
-func catalogFetcher(run *install.Runtime, h *extensions.Host) catalog.Fetcher {
-	return catalog.Fetcher{DB: run.DB, Registry: upstreamRegistry(run), Plugins: h, SiteID: run.SiteID, Environment: run.Settings.Mode}
+func catalogFetcher(run *install.Runtime, h *extensions.Host, reg *upstream.Registry) catalog.Fetcher {
+	return catalog.Fetcher{DB: run.DB, Registry: reg, Plugins: h, SiteID: run.SiteID, Environment: run.Settings.Mode}
 }
 
 func (a *auth) catalogRoute(w http.ResponseWriter, r *http.Request, run *install.Runtime, token, route string) bool {
@@ -72,11 +73,15 @@ func (a *auth) catalogRoute(w http.ResponseWriter, r *http.Request, run *install
 		return payload{}, req.AccountID, nil
 	})
 	if err == nil && res.Status == 200 && (op == "pull" || op == "sync") {
-		err = catalogFetcher(run, a.pluginHost(run)).Fetch(ctx, req.AccountID, op == "sync", false)
+		err = catalogFetcher(run, a.pluginHost(run), a.registry(run)).Fetch(ctx, req.AccountID, op == "sync", false)
 	}
 	var problem access.Problem
 	if errors.As(err, &problem) {
-		reject(w, problem.Status, problem.Code)
+		if problem.Code == catalog.Unsupported.Code {
+			respond(w, problem.Status, payload{"error": problem.Code, "message": "该上游未提供商品目录接口"})
+		} else {
+			reject(w, problem.Status, problem.Code)
+		}
 	} else if err != nil {
 		reject(w, 503, "unavailable")
 	} else {

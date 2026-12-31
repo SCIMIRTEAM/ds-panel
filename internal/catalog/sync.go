@@ -9,6 +9,7 @@ import (
 
 	"ds-panel/internal/access"
 	"ds-panel/internal/upstream"
+	"ds-panel/internal/upstream/mofang"
 )
 
 type SyncRecord struct {
@@ -68,7 +69,11 @@ func (f Fetcher) Fetch(ctx context.Context, id string, sync, scheduled bool) err
 		return err
 	}
 	ref := upstream.AccountRef{AccountID: id, PluginID: plugin, Environment: f.Environment, SiteID: f.SiteID}
-	call, cancel := context.WithTimeout(ctx, 18*time.Second)
+	budget := 18 * time.Second
+	if mofang.Builtin(plugin) {
+		budget = 50 * time.Second
+	}
+	call, cancel := context.WithTimeout(ctx, budget)
 	items, callErr := f.list(call, ref)
 	cancel()
 	if callErr == nil && !validSnapshot(items) {

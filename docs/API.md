@@ -112,6 +112,8 @@
 | GET | `admin/operations` | 上游操作；筛选参数 `id`、`service`、`state`、`manual` 和 `offset` |
 | POST | `admin/operations/lookup`、`admin/operations/link`、`admin/operations/retry`、`admin/operations/refund`、`admin/operations/close` | 处理结果不确定的操作 |
 
+`POST admin/upstreams` 支持 `pluginId` 为 `mofang-finance` 或 `mofang-v10`。提交 `name`、`status`、`endpointId`、`username`、`apiSecret` 和可选的 `timeoutSeconds`（3 至 60）。财务支持 `apiMode`（默认 `auto`，可选 `legacy`、`v1`），云端支持 `operatePassword`。编辑时带上 `id` 和 `version`，凭据留空保留原值。读取时 `mofang` 只包含非敏感配置和凭据是否已配置。目录接口缺失时拉取返回 422 和 `catalog_unsupported`。
+
 ## 插件与市场
 
 | 方法 | 路径 | 说明 |

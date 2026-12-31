@@ -17,7 +17,7 @@ import {
   suspendReasons, type Operation, type Service,
 } from '../portal/commerce'
 
-const adapters: Record<string, string> = { mock: '模拟', 'generic-rest': '通用 REST', placeholder: '占位' }
+const adapters: Record<string, string> = { mock: '模拟', 'generic-rest': '通用接口', 'mofang-finance': '魔方财务', 'mofang-v10': '魔方云 V10', placeholder: '占位' }
 const results: Record<string, string> = { ...opStates, unknown: '结果不明' }
 const eventKinds = opEventKinds
 const interventions: Record<string, string> = {
@@ -35,6 +35,7 @@ function payState(value?: string) {
 
 const has = (perm: string) => session.value?.account.permissions.includes(perm)
 const canManage = computed(() => has('service.manage'))
+const memberAPI = computed(() => ['mofang-finance', 'mofang-v10'].includes(selectedSvc.value?.pluginId ?? ''))
 const canTerminate = computed(() => has('service.terminate'))
 const canRefund = computed(() => has('refund.review'))
 
@@ -484,10 +485,10 @@ onMounted(() => {
       </template>
 
       <div v-else class="form-actions">
-        <PillButton v-if="canManage && selectedSvc.status === 'active' && selectedSvc.remoteId" variant="secondary" icon="pause" @click="startSvcAction('suspend')">暂停实例</PillButton>
-        <PillButton v-if="canManage && selectedSvc.status === 'suspended' && selectedSvc.remoteId" variant="secondary" icon="check" @click="startSvcAction('resume')">恢复实例</PillButton>
+        <PillButton v-if="!memberAPI && canManage && selectedSvc.status === 'active' && selectedSvc.remoteId" variant="secondary" icon="pause" @click="startSvcAction('suspend')">暂停实例</PillButton>
+        <PillButton v-if="!memberAPI && canManage && selectedSvc.status === 'suspended' && selectedSvc.remoteId" variant="secondary" icon="check" @click="startSvcAction('resume')">恢复实例</PillButton>
         <PillButton v-if="canManage && selectedSvc.remoteId && selectedSvc.status !== 'terminated'" variant="secondary" icon="refresh" :disabled="busy" @click="syncService(selectedSvc)">手动同步</PillButton>
-        <PillButton v-if="canTerminate && selectedSvc.remoteId && selectedSvc.status !== 'terminated'" variant="outline" icon="power" @click="startSvcAction('terminate')">执行终止</PillButton>
+        <PillButton v-if="!memberAPI && canTerminate && selectedSvc.remoteId && selectedSvc.status !== 'terminated'" variant="outline" icon="power" @click="startSvcAction('terminate')">执行终止</PillButton>
       </div>
     </div>
   </Sheet>

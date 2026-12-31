@@ -81,7 +81,7 @@ func (a *auth) commerce(w http.ResponseWriter, r *http.Request, run *install.Run
 	}
 	recent := false
 	if route == "POST admin/upstreams" {
-		if acc, ok := op.input.(*catalog.Account); ok && strings.TrimSpace(acc.APISecret) != "" {
+		if acc, ok := op.input.(*catalog.Account); ok && (strings.TrimSpace(acc.APISecret) != "" || strings.TrimSpace(acc.OperatePassword) != "") {
 			recent = true
 		}
 	}

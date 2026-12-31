@@ -13,7 +13,7 @@ import StatusBadge from '../ui/StatusBadge.vue'
 import Reauth from '../portal/Reauth.vue'
 import { api, message, session } from '../portal/api'
 import {
-  localDate, mockModes,
+  adapterNames, localDate, mockModes,
   type AuthorizedEndpoint, type RestConfig, type UpstreamSummary,
 } from '../portal/commerce'
 
@@ -45,6 +45,17 @@ const syncMinutes = ref('15')
 // Generic REST account fields (strict whitelist only, no script/template execution).
 const restEndpointID = ref('')
 const restSecret = ref('')
+const mofang = computed(() => ['mofang-finance', 'mofang-v10'].includes(pluginId.value))
+const finance = computed(() => pluginId.value === 'mofang-finance')
+const username = ref('')
+const apiMode = ref('auto')
+const mofangTimeout = ref('15')
+const operatePassword = ref('')
+const hasSecret = ref(false)
+function clearCredentials() {
+  restSecret.value = ''
+  operatePassword.value = ''
+}
 const restAuthScheme = ref<'bearer' | 'header'>('bearer')
 const restAuthHeader = ref('X-API-Key')
 const restTimeout = ref('8')
@@ -74,12 +85,10 @@ const supportsLookup = ref(true)
 const unknownStatus = ref(false)
 const advanceSeconds = ref('0')
 
-const needsReauth = computed(() =>
-  sheetMode.value === 'endpoint' || (sheetMode.value === 'account' && pluginId.value === 'generic-rest' && restSecret.value.trim().length > 0)
-)
+const needsReauth = computed(() => sheetMode.value === 'endpoint' ||
+  (sheetMode.value === 'account' && !!(restSecret.value.trim() || operatePassword.value.trim())))
 
-const pluginLabel = (id: string) =>
-  id === 'mock' ? '模拟适配器' : id === 'generic-rest' ? '通用 REST 适配器' : id === 'placeholder' ? '占位账号' : plugins.value.find(p => p.id === id)?.name || '上游插件'
+const pluginLabel = (id: string) => adapterNames[id] || plugins.value.find(p => p.id === id)?.name || '上游插件'
 
 function formatStatusMap(m?: Record<string, string>) {
   if (!m || !Object.keys(m).length) return 'running=active\npaused=suspended\ndestroyed=terminated'
@@ -138,8 +147,12 @@ function openAccount(item?: UpstreamSummary) {
   syncMinutes.value = String(item?.syncMinutes ?? 15)
 
   const rc = item?.rest?.config
-  restEndpointID.value = item?.rest?.endpointId ?? endpoints.value.find(e => e.status === 'enabled')?.id ?? ''
-  restSecret.value = ''
+  username.value = item?.mofang?.username ?? ''
+  apiMode.value = item?.mofang?.apiMode ?? 'auto'
+  mofangTimeout.value = String(item?.mofang?.timeoutSeconds ?? 15)
+  hasSecret.value = !!(item?.rest?.secretConfigured || item?.mofang?.secretConfigured)
+  restEndpointID.value = item?.mofang?.endpointId ?? item?.rest?.endpointId ?? endpoints.value.find(e => e.status === 'enabled')?.id ?? ''
+  clearCredentials()
   restAuthScheme.value = rc?.authScheme === 'header' ? 'header' : 'bearer'
   restAuthHeader.value = rc?.authHeader || 'X-API-Key'
   restTimeout.value = String(rc?.timeoutSeconds ?? 8)
@@ -194,7 +207,14 @@ async function save() {
         status: status.value,
         syncMinutes: parseInt(syncMinutes.value, 10) || 15,
       }
-      if (pluginId.value === 'generic-rest') {
+      if (mofang.value) {
+        body.endpointId = restEndpointID.value
+        body.username = username.value.trim()
+        body.timeoutSeconds = Number(mofangTimeout.value)
+        if (finance.value) body.apiMode = apiMode.value
+        else if (operatePassword.value.trim()) body.operatePassword = operatePassword.value
+        if (restSecret.value.trim()) body.apiSecret = restSecret.value
+      } else if (pluginId.value === 'generic-rest') {
         const allowedOptionFields = restAllowedFields.value
           .split(/[\s,]+/)
           .map(s => s.trim())
@@ -220,7 +240,7 @@ async function save() {
         if (restSecret.value.trim()) body.apiSecret = restSecret.value.trim()
       }
       await api('admin/upstreams', body)
-      restSecret.value = ''
+      clearCredentials()
       notice.value = '上游账号已保存。'
     } else if (mockTarget.value) {
       await api('admin/upstreams/mock', {
@@ -269,13 +289,13 @@ onMounted(load)
     <template #title>
       <Icon name="monitor" module />出站限制
       <HintIcon label="出站限制说明" :text="mockAllowed
-        ? '模拟交付无需联网，REST 可使用授权的本地回环端点，禁止访问内网和云元数据。'
-        : '连接时会校验目标 IP，禁止重定向及访问内网和云元数据。'" />
+        ? '模拟交付无需联网，其他适配器可使用授权的本地回环端点，禁止访问内网和云元数据。'
+        : '连接时会校验目标地址，禁止重定向及访问内网和云元数据。'" />
     </template>
     <template #action>
       <StatusBadge :status="mockAllowed ? 'checking' : 'suspended'" :label="mockAllowed ? '演示环境' : '正式环境'" />
     </template>
-    <p v-if="!mockAllowed" role="alert" class="alert-banner">正式站禁用模拟适配器，仅允许访问已授权的公网 HTTPS 端点。</p>
+    <p v-if="!mockAllowed" role="alert" class="alert-banner">正式站禁用模拟适配器，仅允许访问已授权的公网加密端点。</p>
   </Card>
 
   <Card v-if="endpoints.length" :entrance="1">
@@ -323,12 +343,18 @@ onMounted(load)
 
         <template v-if="u.capabilities">
           <div class="row small">
-            <StatusBadge status="normal" label="开通/续费/终止" />
-            <StatusBadge :status="u.capabilities.resume ? 'normal' : 'unpaid'" :label="u.capabilities.resume ? '支持恢复' : '不支持恢复'" />
-            <StatusBadge :status="u.capabilities.asyncQuery ? 'normal' : 'unpaid'" :label="u.capabilities.asyncQuery ? '支持对查' : '不支持对查'" />
+            <StatusBadge status="normal" :label="u.capabilities.terminate ? '开通/续费/终止' : '开通/续费'" />
+            <StatusBadge v-if="u.capabilities.power" status="normal" label="电源控制" />
+            <StatusBadge v-if="u.capabilities.reinstall" status="normal" label="重装系统" />
+            <StatusBadge v-if="!u.mofang" :status="u.capabilities.resume ? 'normal' : 'unpaid'" :label="u.capabilities.resume ? '支持恢复' : '不支持恢复'" />
+            <StatusBadge v-if="!u.mofang" :status="u.capabilities.asyncQuery ? 'normal' : 'unpaid'" :label="u.capabilities.asyncQuery ? '支持对查' : '不支持对查'" />
           </div>
         </template>
 
+        <div v-if="u.mofang" class="info-panel stack">
+          <div class="kv-row small"><span class="secondary">授权端点</span>{{ u.mofang.endpointName }}</div>
+          <div class="kv-row small"><span class="secondary">加密凭据</span>{{ u.mofang.secretConfigured ? '已加密保存' : '未配置' }}</div>
+        </div>
         <template v-if="u.rest">
           <div class="info-panel stack">
             <div class="kv-row small"><span class="secondary">授权端点</span><span class="mono">{{ u.rest.endpointName || u.rest.endpointId }}</span></div>
@@ -385,7 +411,7 @@ onMounted(load)
         <label v-if="localAllowed" class="check-line">
           <input v-model="epAllowLocal" type="checkbox" /><span>允许本地回环测试</span>
         </label>
-        <p v-else role="alert" class="alert-banner">仅允许公网 HTTPS 地址。</p>
+        <p v-else role="alert" class="alert-banner">仅允许公网加密地址。</p>
         <Reauth />
       </template>
 
@@ -393,9 +419,11 @@ onMounted(load)
         <div class="form-grid">
           <Field v-model="name" label="账号名称" required maxlength="64" />
           <label>适配器类型
-            <select v-model="pluginId">
+            <select v-model="pluginId" aria-label="适配器类型" @change="clearCredentials">
               <option value="placeholder">占位账号</option>
-              <option value="generic-rest">通用 REST 适配器</option>
+              <option value="generic-rest">通用接口适配器</option>
+              <option value="mofang-finance">魔方财务</option>
+              <option value="mofang-v10">魔方云 V10</option>
               <option v-if="mockAllowed" value="mock">模拟适配器</option>
               <option v-for="p in plugins" :key="p.id" :value="p.id">{{ p.name }}</option>
             </select>
@@ -409,10 +437,39 @@ onMounted(load)
           <Field v-model="syncMinutes" label="同步间隔（5 至 1440 分钟）" inputmode="numeric" required pattern="[0-9]{1,4}" />
         </div>
 
-        <template v-if="pluginId === 'generic-rest'">
+        <template v-if="mofang">
           <div class="row section-divider">
-            <h3>REST 配置</h3>
-            <HintIcon label="认证与转发说明" text="凭据加密保存，留空则保留原值。转发字段用英文逗号分隔，留空沿用商品映射。" />
+            <h3>{{ pluginLabel(pluginId) }}</h3>
+            <HintIcon label="接口配置说明" :text="finance
+              ? '超时可设为 3 至 60 秒。选择站点根地址。自动识别会先尝试标准前端接口，找不到时切换到 V1 接口。密钥留空不修改，修改需复核身份。'
+              : '超时可设为 3 至 60 秒。选择站点根地址。操作密码用于续费等敏感操作，可选填。令牌和密码留空不修改，修改需复核身份。'" />
+          </div>
+          <div class="form-grid">
+            <label class="full">已授权出站端点
+              <select v-model="restEndpointID" required>
+                <option value="">请选择已授权端点</option>
+                <option v-for="ep in endpoints.filter(e => e.status === 'enabled')" :key="ep.id" :value="ep.id">{{ ep.name }}</option>
+              </select>
+            </label>
+            <Field v-model="username" :label="finance ? '接口账号' : '会员账号'" required maxlength="256" autocomplete="off" />
+            <Field v-model="restSecret" :label="finance ? '接口密钥' : '接口令牌'" :required="!hasSecret"
+              :placeholder="hasSecret ? '留空不修改' : ''" type="password" autocomplete="new-password" maxlength="512" />
+            <label v-if="finance">接口模式
+              <select v-model="apiMode">
+                <option value="auto">自动识别</option>
+                <option value="legacy">标准前端接口</option>
+                <option value="v1">V1 接口</option>
+              </select>
+            </label>
+            <Field v-else v-model="operatePassword" label="操作密码" placeholder="选填，留空不修改" type="password" autocomplete="new-password" maxlength="512" />
+            <Field v-model="mofangTimeout" label="请求超时（秒）" required inputmode="numeric" pattern="[3-9]|[1-5][0-9]|60" />
+          </div>
+          <Reauth v-if="needsReauth" />
+        </template>
+        <template v-else-if="pluginId === 'generic-rest'">
+          <div class="row section-divider">
+            <h3>通用接口配置</h3>
+            <HintIcon label="认证与转发说明" text="上游需实现本面板的标准接口，包括商品目录和实例生命周期接口。对接魔方财务或魔方云 V10，请直接选择对应的内置适配器。凭据留空不修改。" />
           </div>
           <div class="form-grid">
             <label class="full">已授权出站端点

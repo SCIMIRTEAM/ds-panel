@@ -1,4 +1,5 @@
 import { bindDomain, fixtureBuild, fixtureServe, secureLogin } from './install-domain'
+import { createServer } from 'node:http'
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -451,8 +452,93 @@ test('上游目录 · 筛选、批量定价、复核、去重与库存同步', a
     await click('保存')
     await click('从上游导入')
     await dialog.getByLabel('上游账号').selectOption({ label: '占位测试' })
-    await expect(dialog.getByText('该上游不支持拉取')).toBeVisible()
+    await expect(dialog.getByText('该上游未提供商品目录接口')).toBeVisible()
   } finally {
+    await app.stop()
+  }
+})
+
+test('魔方账号切换、凭据保留和目录拉取', async ({ page }) => {
+  page.setDefaultTimeout(8_000)
+  test.skip(!process.env.DS_TEST_PG_DSN, '需要本地测试数据库')
+  test.setTimeout(120_000)
+  const app = await bootSite('demo')
+  const secret = randomBytes(16).toString('hex')
+  const token = randomBytes(16).toString('hex')
+  const server = createServer((req, res) => {
+    const path = req.url?.split('?')[0]
+    const send = (data: unknown) => res.end(JSON.stringify({ status: 200, data }))
+    switch (path) {
+      case '/zjmf_api_login':
+      case '/api/v1/auth':
+        return send({ jwt: token })
+      case '/cart/all':
+        return send({ products: [{ id: 1, name: '示例分组', products: [] }] })
+      case '/cart/index':
+        return send({ products: [{ id: 2, name: '财务商品', monthly: '1.23' }] })
+      case '/console/v1/product/group/first':
+        return send({ list: [] })
+      case '/console/v1/product':
+        return send({ list: [{ id: 3, name: '云端商品', monthly: '1.23' }] })
+      default:
+        res.writeHead(404)
+        res.end()
+    }
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  try {
+    const { password } = await app.install(page)
+    const dialog = page.getByRole('dialog')
+    const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+    const field = (name: string) => dialog.getByLabel(name, { exact: true })
+    await page.getByRole('link', { name: '上游账号' }).click()
+    await click('新增端点')
+    await field('端点标识').fill('member')
+    await field('端点名称').fill('会员接口')
+    const addr = server.address()
+    if (!addr || typeof addr === 'string') throw new Error('测试端点未启动')
+    await field('基础地址').fill('http://127.0.0.1:' + addr.port)
+    await dialog.getByRole('checkbox').check()
+    await field('当前账号密码').fill(password)
+    await click('验证身份')
+    await expect(dialog.getByText('已验证身份')).toBeVisible()
+    await click('保存配置')
+    await expect(page.getByText('授权出站端点已保存')).toBeVisible()
+    await click('新增账号')
+    await field('账号名称').fill('演示账号')
+    await dialog.getByLabel('适配器类型').selectOption('generic-rest')
+    await click('认证与转发说明')
+    await expect(page.getByText(/上游需实现本面板的标准接口/)).toBeVisible()
+    await field('认证凭据').fill(secret)
+    await click('保存配置')
+    await click('拉取商品')
+    await expect(dialog.getByText('该上游未提供商品目录接口')).toBeVisible()
+    await click('关闭弹层')
+    for (const finance of [true, false]) {
+      await click('编辑账号')
+      await dialog.getByLabel('适配器类型').selectOption({ label: finance ? '魔方财务' : '魔方云 V10' })
+      await expect(dialog.getByLabel('已授权出站端点')).toHaveValue('member')
+      await expect(field('请求超时（秒）')).toHaveValue('15')
+      await expect(field(finance ? '接口密钥' : '接口令牌')).toHaveValue('')
+      if (finance) {
+        await field('接口账号').fill('演示会员')
+        await expect(dialog.getByLabel('接口模式')).toHaveValue('auto')
+      } else {
+        await expect(field('会员账号')).toHaveValue('演示会员')
+        await field('操作密码').fill(randomBytes(16).toString('hex'))
+      }
+      await checkLayout(page)
+      await click('保存配置')
+      await expect(page.locator('.upstream-card').getByText(finance ? '魔方财务' : '魔方云 V10', { exact: true })).toBeVisible()
+      await click('拉取商品')
+      await expect(dialog.getByRole('checkbox', { name: finance ? '财务商品' : '云端商品' })).toBeVisible()
+      expect(await page.content()).not.toContain(secret)
+      expect(await page.content()).not.toContain(token)
+      await click('关闭弹层')
+    }
+  } finally {
+    server.close()
     await app.stop()
   }
 })

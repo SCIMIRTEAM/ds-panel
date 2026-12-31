@@ -38,3 +38,6 @@ var Domains string
 
 //go:embed 012_catalog_import.sql
 var CatalogImport string
+
+//go:embed 013_mofang.sql
+var Mofang string

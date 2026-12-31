@@ -77,7 +77,7 @@ const sections = computed(() => {
   }
   return [...map]
 })
-const eligible = (row: Row) => !row.imported || (update.value && !!row.updateId)
+const eligible = (row: Row) => (!row.imported && row.plans.length > 0) || (update.value && !!row.updateId)
 const selectable = computed(() => filtered.value.filter(eligible))
 const all = computed(() => !!selectable.value.length && selectable.value.every(r => r.checked))
 const selected = computed(() => rows.value.filter(r => r.checked && eligible(r)))

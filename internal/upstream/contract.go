@@ -71,7 +71,31 @@ type OperationHeader struct {
 	ExpectedVersion int64  `json:"expectedVersion"`
 }
 
+type PowerRequest struct {
+	OperationHeader
+	Instance InstanceRef `json:"instance"`
+	Action   string      `json:"action"` // on, off, reboot, hard_off, hard_reboot
+}
+
+type PowerController interface {
+	Power(context.Context, PowerRequest) (OperationResult, error)
+}
+
+type ReinstallRequest struct {
+	OperationHeader
+	Instance InstanceRef `json:"instance"`
+	OSID     string      `json:"osId"`
+	OSGroup  string      `json:"osGroup,omitempty"`
+	Password string      `json:"-"`
+}
+
+type Reinstaller interface {
+	Reinstall(context.Context, ReinstallRequest) (OperationResult, error)
+}
+
 type CapabilitySet struct {
+	Power          bool     `json:"power,omitempty"`
+	Reinstall      bool     `json:"reinstall,omitempty"`
 	Catalog        bool     `json:"catalog,omitempty"`
 	AdapterVersion string   `json:"adapterVersion"`
 	Cycles         []string `json:"cycles"`
@@ -285,7 +309,7 @@ func hasRequiredEvidence(action string, res OperationResult, prevExpiresAt *time
 			return false
 		}
 		return true
-	case "suspend", "resume":
+	case "suspend", "resume", "power", "reinstall":
 		return res.EffectiveAt != nil && !res.EffectiveAt.IsZero()
 	case "terminate":
 		return res.EffectiveAt != nil && !res.EffectiveAt.IsZero() && res.ErrorCode != ErrNotFound

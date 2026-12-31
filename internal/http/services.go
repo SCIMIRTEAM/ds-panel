@@ -16,6 +16,9 @@ import (
 	"ds-panel/internal/services"
 	"ds-panel/internal/upstream"
 	"ds-panel/internal/upstream/mock"
+	"ds-panel/internal/upstream/mofang"
+	"ds-panel/internal/upstream/mofangfinance"
+	"ds-panel/internal/upstream/mofangv10"
 	"ds-panel/internal/upstream/rest"
 )
 
@@ -34,7 +37,20 @@ func upstreamRegistry(run *install.Runtime) *upstream.Registry {
 			Environment: run.Settings.Mode,
 		},
 	})
+	proxy := &platform.OutboundProxy{Environment: run.Settings.Mode, MaxResponseBytes: 4 << 20, MaxTimeout: time.Minute}
+	reg.Register(mofangfinance.PluginID, mofangfinance.New(mofang.PGLoader(run.DB, run.Vault, mofangfinance.PluginID), proxy))
+	reg.Register(mofangv10.PluginID, mofangv10.New(mofang.PGLoader(run.DB, run.Vault, mofangv10.PluginID), proxy))
 	return reg
+}
+
+func (a *auth) registry(run *install.Runtime) *upstream.Registry {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.upstreams == nil || a.upstreamDB != run.DB {
+		a.upstreams = upstreamRegistry(run)
+		a.upstreamDB = run.DB
+	}
+	return a.upstreams
 }
 
 func (a *auth) services(w http.ResponseWriter, r *http.Request, run *install.Runtime, token string) bool {
@@ -294,7 +310,7 @@ func (a *auth) manualLookup(w http.ResponseWriter, r *http.Request, run *install
 	}
 
 	// Execute upstream LookupOperation strictly outside database transactions.
-	reg := upstreamRegistry(run)
+	reg := a.registry(run)
 	adapter, resErr := reg.Resolve(target.PluginID, run.Settings.Mode)
 	var rawRes upstream.OperationResult
 	var caps upstream.CapabilitySet
@@ -367,7 +383,7 @@ func (a *auth) manualLink(w http.ResponseWriter, r *http.Request, run *install.R
 	}
 
 	// Verify the remote instance exists via SyncStatus outside any database transaction.
-	reg := upstreamRegistry(run)
+	reg := a.registry(run)
 	adapter, resErr := reg.Resolve(target.PluginID, run.Settings.Mode)
 	if resErr != nil {
 		reject(w, 409, "upstream_disabled")
@@ -424,7 +440,7 @@ func (a *auth) manualClose(w http.ResponseWriter, r *http.Request, run *install.
 	// Verify live upstream state outside DB transaction when a remote resource exists.
 	var snap *upstream.ServiceSnapshot
 	if target.RemoteID.Valid && target.RemoteID.String != "" {
-		reg := upstreamRegistry(run)
+		reg := a.registry(run)
 		adapter, resErr := reg.Resolve(target.PluginID, run.Settings.Mode)
 		if resErr != nil {
 			reject(w, 409, "upstream_disabled")

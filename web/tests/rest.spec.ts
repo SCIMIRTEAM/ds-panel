@@ -145,7 +145,7 @@ test('production · blocks local endpoints and SSRF targets across light and dar
     const { password } = await app.install(page)
     await page.getByRole('link', { name: '上游账号' }).click()
     await expect(page.getByText('正式环境')).toBeVisible()
-    await expect(page.getByRole('alert')).toContainText('公网 HTTPS 端点')
+    await expect(page.getByRole('alert')).toContainText('公网加密端点')
     await checkLayout(page)
 
     await page.getByRole('button', { name: '新增端点' }).click()
@@ -212,7 +212,7 @@ test('demo · generic-rest config with masked secret, real local REST delivery a
     await dlg.getByLabel('认证凭据', { exact: true }).fill(restSrv.token)
     await btn('保存配置').click()
     await expect(page.getByText('上游账号已保存')).toBeVisible()
-    await expect(page.getByText('通用 REST 适配器', { exact: true })).toBeVisible()
+    await expect(page.getByText('通用接口适配器', { exact: true })).toBeVisible()
     await expect(page.getByText(/已加密保存/)).toBeVisible()
     expect(await page.content()).not.toContain(restSrv.token)
     await checkLayout(page)

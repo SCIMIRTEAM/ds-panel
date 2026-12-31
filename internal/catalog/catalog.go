@@ -19,6 +19,7 @@ import (
 	"ds-panel/internal/platform"
 	"ds-panel/internal/upstream"
 	"ds-panel/internal/upstream/mock"
+	"ds-panel/internal/upstream/mofang"
 	"ds-panel/internal/upstream/rest"
 	"github.com/lib/pq"
 )
@@ -87,17 +88,27 @@ type Mapping struct {
 	Revision int `json:"revision"`
 }
 type Account struct {
-	ID          string       `json:"id"`
-	Name        string       `json:"name"`
-	PluginID    string       `json:"pluginId,omitempty"`
-	Status      string       `json:"status"`
-	SyncMinutes int          `json:"syncMinutes,omitempty"`
-	Version     int64        `json:"version"`
-	EndpointID  string       `json:"endpointId,omitempty"`
-	APISecret   string       `json:"apiSecret,omitempty"`
-	Mock        *mock.Config `json:"mock,omitempty"`
-	Rest        *rest.Config `json:"rest,omitempty"`
+	mofang.Config
+	OperatePassword string       `json:"operatePassword,omitempty"`
+	ID              string       `json:"id"`
+	Name            string       `json:"name"`
+	PluginID        string       `json:"pluginId,omitempty"`
+	Status          string       `json:"status"`
+	SyncMinutes     int          `json:"syncMinutes,omitempty"`
+	Version         int64        `json:"version"`
+	EndpointID      string       `json:"endpointId,omitempty"`
+	APISecret       string       `json:"apiSecret,omitempty"`
+	Mock            *mock.Config `json:"mock,omitempty"`
+	Rest            *rest.Config `json:"rest,omitempty"`
 }
+
+// Account also appears in the product list. Credential fields are write-only.
+func (a Account) MarshalJSON() ([]byte, error) {
+	type view Account
+	a.APISecret, a.OperatePassword = "", ""
+	return json.Marshal(view(a))
+}
+
 type Transition struct {
 	ID      string `json:"id"`
 	Version int64  `json:"version"`
@@ -213,7 +224,7 @@ func (s Store) SaveAccount(ctx context.Context, in Account) (string, error) {
 	if in.PluginID == "" {
 		in.PluginID = "placeholder"
 	}
-	if in.PluginID != "placeholder" && in.PluginID != "mock" && in.PluginID != rest.PluginID {
+	if in.PluginID != "placeholder" && in.PluginID != "mock" && in.PluginID != rest.PluginID && !mofang.Builtin(in.PluginID) {
 		var validPlugin bool
 		if err := s.Tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM plugins WHERE plugin_id=$1 AND kind='upstream' AND state='enabled')`, in.PluginID).Scan(&validPlugin); err != nil {
 			return "", err
@@ -243,9 +254,17 @@ func (s Store) SaveAccount(ctx context.Context, in Account) (string, error) {
 		return "", invalid
 	}
 
-	var restCfgRaw []byte
+	if (!mofang.Builtin(in.PluginID) && in.Config != (mofang.Config{})) || (in.PluginID != mofang.V10 && in.OperatePassword != "") {
+		return "", invalid
+	}
+	for _, value := range []string{in.APISecret, in.OperatePassword} {
+		if len(value) > 512 || strings.ContainsAny(value, "\r\n\x00") {
+			return "", invalid
+		}
+	}
+	var cfgRaw []byte
 	var epID sql.NullString
-	if in.PluginID == rest.PluginID {
+	if in.PluginID == rest.PluginID || mofang.Builtin(in.PluginID) {
 		in.EndpointID = strings.TrimSpace(in.EndpointID)
 		if in.EndpointID == "" {
 			return "", invalid
@@ -274,39 +293,53 @@ func (s Store) SaveAccount(ctx context.Context, in Account) (string, error) {
 			return "", access.Problem{Status: 422, Code: "endpoint_ssrf_blocked"}
 		}
 		epID = sql.NullString{String: ep.ID, Valid: true}
-		rc := rest.DefaultConfig()
-		if in.Rest != nil {
-			rc = *in.Rest
-		}
-		norm, err := rc.ValidateAndNormalize()
-		if err != nil {
-			return "", invalid
-		}
-		restCfgRaw, err = json.Marshal(norm)
-		if err != nil {
-			return "", err
-		}
-		if s := strings.TrimSpace(in.APISecret); s != "" && (len(s) > 512 || strings.ContainsAny(s, "\r\n\x00")) {
-			return "", invalid
+		if mofang.Builtin(in.PluginID) {
+			if in.Rest != nil || !in.Normalize(in.PluginID) {
+				return "", invalid
+			}
+			cfgRaw, err = json.Marshal(in.Config)
+			if err != nil {
+				return "", err
+			}
+		} else {
+			rc := rest.DefaultConfig()
+			if in.Rest != nil {
+				rc = *in.Rest
+			}
+			norm, err := rc.ValidateAndNormalize()
+			if err != nil {
+				return "", invalid
+			}
+			cfgRaw, err = json.Marshal(norm)
+			if err != nil {
+				return "", err
+			}
 		}
 	} else {
 		if in.Rest != nil || strings.TrimSpace(in.EndpointID) != "" || strings.TrimSpace(in.APISecret) != "" {
 			return "", invalid
 		}
-		restCfgRaw = []byte("{}")
+		cfgRaw = []byte("{}")
 	}
 
+	secret, err := s.accountSecret(ctx, in)
+	if err != nil {
+		return "", err
+	}
+	defer clear(secret)
 	var id string
-	var err error
+
 	switch {
 	case in.ID == "" && in.Version == 0:
 		err = s.Tx.QueryRowContext(ctx, `INSERT INTO upstream_accounts(name,plugin_id,endpoint_id,config,status,sync_minutes)
  VALUES($1,$2,$3,$4::jsonb,$5,$6) RETURNING id`,
-			in.Name, in.PluginID, epID, string(restCfgRaw), in.Status, in.SyncMinutes).Scan(&id)
+			in.Name, in.PluginID, epID, string(cfgRaw), in.Status, in.SyncMinutes).Scan(&id)
 	case ValidID(in.ID) && in.Version > 0:
 		err = s.Tx.QueryRowContext(ctx, `UPDATE upstream_accounts SET name=$1,plugin_id=$2,endpoint_id=$3,config=$4::jsonb,
+ secret_ref=CASE WHEN $3::text IS NULL THEN NULL ELSE secret_ref END,
+ secret_rotated_at=CASE WHEN $3::text IS NULL THEN NULL ELSE secret_rotated_at END,
  status=$5,sync_minutes=$6,version=version+1,updated_at=clock_timestamp()
- WHERE id=$7 AND version=$8 RETURNING id`, in.Name, in.PluginID, epID, string(restCfgRaw), in.Status, in.SyncMinutes, in.ID, in.Version).Scan(&id)
+ WHERE id=$7 AND version=$8 RETURNING id`, in.Name, in.PluginID, epID, string(cfgRaw), in.Status, in.SyncMinutes, in.ID, in.Version).Scan(&id)
 	default:
 		return "", invalid
 	}
@@ -320,30 +353,18 @@ func (s Store) SaveAccount(ctx context.Context, in Account) (string, error) {
 		}
 		return "", mutationError(err)
 	}
-	if in.PluginID == rest.PluginID && strings.TrimSpace(in.APISecret) != "" {
-		rawSecret := []byte(strings.TrimSpace(in.APISecret))
-		defer clear(rawSecret)
+	if len(secret) > 0 {
 		scope := "upstream_account:" + id
-		nonce, cipher, err := s.Vault.SealSecret(scope, rawSecret)
+		nonce, cipher, err := s.Vault.SealSecret(scope, secret)
 		if err != nil {
 			return "", err
 		}
-		var existingRef sql.NullString
-		if err = s.Tx.QueryRowContext(ctx, "SELECT secret_ref FROM upstream_accounts WHERE id=$1", id).Scan(&existingRef); err != nil {
-			return "", err
-		}
 		var secID string
-		if existingRef.Valid {
-			if _, err = s.Tx.ExecContext(ctx, `UPDATE secrets SET key_id=gen_random_uuid(),nonce=$2,ciphertext=$3,rotated_at=clock_timestamp()
- WHERE id=$1 AND scope=$4`, existingRef.String, nonce, cipher, scope); err != nil {
-				return "", err
-			}
-			secID = existingRef.String
-		} else {
-			if err = s.Tx.QueryRowContext(ctx, `INSERT INTO secrets(scope,key_id,nonce,ciphertext,rotated_at)
- VALUES($1,gen_random_uuid(),$2,$3,clock_timestamp()) RETURNING id`, scope, nonce, cipher).Scan(&secID); err != nil {
-				return "", err
-			}
+		if err = s.Tx.QueryRowContext(ctx, `INSERT INTO secrets(scope,key_id,nonce,ciphertext,rotated_at)
+ VALUES($1,gen_random_uuid(),$2,$3,clock_timestamp())
+ ON CONFLICT(scope) DO UPDATE SET key_id=excluded.key_id,nonce=excluded.nonce,ciphertext=excluded.ciphertext,rotated_at=excluded.rotated_at
+ RETURNING id`, scope, nonce, cipher).Scan(&secID); err != nil {
+			return "", err
 		}
 		if _, err = s.Tx.ExecContext(ctx, `UPDATE upstream_accounts SET secret_ref=$2,secret_rotated_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1`, id, secID); err != nil {
 			return "", err
@@ -355,6 +376,62 @@ func (s Store) SaveAccount(ctx context.Context, in Account) (string, error) {
 		}
 	}
 	return id, nil
+}
+
+// Preserve blank fields and convert the Vault envelope on adapter changes.
+// Never pass a serialized pair of credentials as a generic bearer token.
+func (s Store) accountSecret(ctx context.Context, in Account) ([]byte, error) {
+	var prev string
+	var nonce, cipher []byte
+	scope := "upstream_account:" + in.ID
+	if ValidID(in.ID) {
+		err := s.Tx.QueryRowContext(ctx, `SELECT a.plugin_id,s.nonce,s.ciphertext FROM upstream_accounts a
+ LEFT JOIN secrets s ON s.id=a.secret_ref AND s.scope=$3 WHERE a.id=$1 AND a.version=$2 FOR UPDATE OF a`, in.ID, in.Version, scope).Scan(&prev, &nonce, &cipher)
+		if err != nil {
+			return nil, mutationError(err)
+		}
+	}
+	api, op := in.APISecret, in.OperatePassword
+	if in.PluginID == rest.PluginID || strings.TrimSpace(api) == "" {
+		api = strings.TrimSpace(api)
+	}
+	if strings.TrimSpace(op) == "" {
+		op = ""
+	}
+	if api == "" && op == "" && prev == in.PluginID && len(cipher) > 0 {
+		return nil, nil
+	}
+	var c mofang.Credentials
+	if len(cipher) > 0 && (api == "" || prev == mofang.V10 && in.PluginID == prev && op == "") {
+		raw, err := s.Vault.OpenSecret(scope, nonce, cipher)
+		if err != nil {
+			return nil, err
+		}
+		defer clear(raw)
+		if mofang.Builtin(prev) {
+			if json.Unmarshal(raw, &c) != nil {
+				return nil, invalid
+			}
+		} else {
+			c.APISecret = string(raw)
+		}
+	}
+	if api != "" {
+		c.APISecret = api
+	}
+	if mofang.Builtin(in.PluginID) {
+		if c.APISecret == "" {
+			return nil, invalid
+		}
+		if op != "" || in.PluginID != mofang.V10 {
+			c.OperatePassword = op
+		}
+		return json.Marshal(c)
+	}
+	if in.PluginID == rest.PluginID {
+		return []byte(c.APISecret), nil
+	}
+	return nil, nil
 }
 
 type row interface{ Scan(...any) error }

@@ -148,6 +148,7 @@ type OutboundRequest struct {
 	Endpoint        EndpointPolicy
 	Method          string
 	Path            string // relative path starting with "/"
+	Query           url.Values
 	Headers         map[string]string
 	AuthHeaderName  string
 	AuthHeaderValue string
@@ -170,6 +171,7 @@ type OutboundProxy struct {
 	MaxRequestBytes  int
 	MaxResponseBytes int
 	DefaultTimeout   time.Duration
+	MaxTimeout       time.Duration // Optional per-proxy override, capped at one minute.
 	MaxConcurrency   int
 	TLSConfig        *tls.Config
 
@@ -178,6 +180,13 @@ type OutboundProxy struct {
 
 	mu  sync.Mutex
 	sem chan struct{}
+}
+
+func (p *OutboundProxy) timeoutLimit() time.Duration {
+	if p.MaxTimeout <= 0 {
+		return MaxOutboundTimeout
+	}
+	return min(p.MaxTimeout, time.Minute)
 }
 
 func (p *OutboundProxy) limits() (reqMax, respMax int, timeout time.Duration, conc int) {
@@ -193,9 +202,7 @@ func (p *OutboundProxy) limits() (reqMax, respMax int, timeout time.Duration, co
 	if timeout <= 0 {
 		timeout = DefaultOutboundTimeout
 	}
-	if timeout > MaxOutboundTimeout {
-		timeout = MaxOutboundTimeout
-	}
+	timeout = min(timeout, p.timeoutLimit())
 	conc = p.MaxConcurrency
 	if conc <= 0 {
 		conc = DefaultMaxConcurrency
@@ -296,20 +303,22 @@ func (p *OutboundProxy) Do(ctx context.Context, req OutboundRequest) (OutboundRe
 	if timeout <= 0 {
 		timeout = defTimeout
 	}
-	if timeout > MaxOutboundTimeout {
-		timeout = MaxOutboundTimeout
-	}
+	timeout = min(timeout, p.timeoutLimit())
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	// Safely combine normalized base path and validated relative path.
 	joinedPath := strings.TrimRight(base.Path, "/") + req.Path
 	targetURL := &url.URL{
-		Scheme: base.Scheme,
-		Host:   base.Host,
-		Path:   joinedPath,
+		Scheme:   base.Scheme,
+		Host:     base.Host,
+		Path:     joinedPath,
+		RawQuery: req.Query.Encode(),
 	}
 
+	if len(targetURL.RawQuery) > 2048 {
+		return OutboundResponse{}, ErrInvalidOutboundPath
+	}
 	allowLoopback := req.Endpoint.AllowLocal && p.Environment == "demo"
 	expectedHost := strings.ToLower(base.Hostname())
 	expectedPort := base.Port()
@@ -471,8 +480,7 @@ const (
 )
 
 // DownloadRequest describes a bounded, SSRF-hardened streaming HTTP GET download.
-// Unlike Do, Download supports query parameters (needed for signed release CDN
-// URLs) and optional per-hop SSRF-validated redirects, while applying identical
+// Download supports optional per-hop SSRF-validated redirects, while applying identical
 // IP blocking, anti-DNS-rebinding IP pinning, TLS 1.2+, and no-proxy rules.
 type DownloadRequest struct {
 	URL            string

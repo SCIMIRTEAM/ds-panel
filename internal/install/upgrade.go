@@ -218,7 +218,15 @@ func applyCatalogImport(ctx context.Context, tx *sql.Tx, user string) error {
 	return err
 }
 
-const latestSchema = 12
+func applyMofang(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, migrations.Mofang); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version,checksum) VALUES(13,$1)", digest([]byte(migrations.Mofang)))
+	return err
+}
+
+const latestSchema = 13
 
 func schemaVersion(ctx context.Context, q queryer) int {
 	var count int
@@ -227,7 +235,7 @@ func schemaVersion(ctx context.Context, q queryer) int {
 	if err != nil || count > latestSchema || len(checksums) != count {
 		return 0
 	}
-	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream, migrations.Plugins, migrations.Payments, migrations.GenericRest, migrations.SupportContent, migrations.ThemesMarket, migrations.Domains, migrations.CatalogImport}
+	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream, migrations.Plugins, migrations.Payments, migrations.GenericRest, migrations.SupportContent, migrations.ThemesMarket, migrations.Domains, migrations.CatalogImport, migrations.Mofang}
 	for i, sum := range checksums {
 		if sum != digest([]byte(sources[i])) {
 			return 0
@@ -345,7 +353,12 @@ func (s Store) Upgrade(ctx context.Context, user, file string) error {
 			if applyCatalogImport(ctx, tx, c.Connection.User) != nil {
 				return ErrUpgrade
 			}
-			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','012','success',gen_random_uuid())`); err != nil {
+			fallthrough
+		case 12:
+			if applyMofang(ctx, tx) != nil {
+				return ErrUpgrade
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','013','success',gen_random_uuid())`); err != nil {
 				return ErrUpgrade
 			}
 		default:

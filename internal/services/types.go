@@ -11,6 +11,7 @@ import (
 	"ds-panel/internal/access"
 	"ds-panel/internal/upstream"
 	"ds-panel/internal/upstream/mock"
+	"ds-panel/internal/upstream/mofang"
 	"ds-panel/internal/upstream/rest"
 )
 
@@ -25,24 +26,25 @@ var (
 	}
 	validKey = regexp.MustCompile("^[a-zA-Z0-9._:-]{1,128}$")
 
-	ErrInvalid            = access.Problem{Status: 422, Code: "invalid_service"}
-	ErrMissing            = access.Problem{Status: 404, Code: "not_found"}
-	ErrConflict           = access.Problem{Status: 409, Code: "service_conflict"}
-	ErrTerminating        = access.Problem{Status: 409, Code: "service_terminating"}
-	ErrOperationBusy      = access.Problem{Status: 409, Code: "operation_busy"}
-	ErrRiskSuspendLocked  = access.Problem{Status: 409, Code: "risk_suspend_locked"}
-	ErrReasonMismatch     = access.Problem{Status: 409, Code: "reason_mismatch"}
-	ErrOverdueUnpaid      = access.Problem{Status: 409, Code: "overdue_unpaid"}
-	ErrResumeNotSupported = access.Problem{Status: 409, Code: "resume_not_supported"}
-	ErrConfirmMismatch    = access.Problem{Status: 422, Code: "confirm_mismatch"}
-	ErrRemoteNotFound     = access.Problem{Status: 409, Code: "remote_not_found"}
-	ErrRemoteLinked       = access.Problem{Status: 409, Code: "remote_already_linked"}
-	ErrRetryNotAllowed    = access.Problem{Status: 409, Code: "retry_not_allowed"}
-	ErrRefundNotAllowed   = access.Problem{Status: 409, Code: "refund_not_allowed"}
-	ErrMockForbidden      = access.Problem{Status: 403, Code: "mock_forbidden"}
-	ErrUpstreamDisabled   = access.Problem{Status: 409, Code: "upstream_disabled"}
-	ErrKeyRequired        = access.Problem{Status: 400, Code: "idempotency_required"}
-	ErrEvidenceMismatch   = access.Problem{Status: 409, Code: "evidence_mismatch"}
+	ErrInvalid              = access.Problem{Status: 422, Code: "invalid_service"}
+	ErrMissing              = access.Problem{Status: 404, Code: "not_found"}
+	ErrConflict             = access.Problem{Status: 409, Code: "service_conflict"}
+	ErrTerminating          = access.Problem{Status: 409, Code: "service_terminating"}
+	ErrOperationBusy        = access.Problem{Status: 409, Code: "operation_busy"}
+	ErrRiskSuspendLocked    = access.Problem{Status: 409, Code: "risk_suspend_locked"}
+	ErrReasonMismatch       = access.Problem{Status: 409, Code: "reason_mismatch"}
+	ErrOverdueUnpaid        = access.Problem{Status: 409, Code: "overdue_unpaid"}
+	ErrOperationUnsupported = access.Problem{Status: 409, Code: "operation_unsupported"}
+	ErrResumeNotSupported   = access.Problem{Status: 409, Code: "resume_not_supported"}
+	ErrConfirmMismatch      = access.Problem{Status: 422, Code: "confirm_mismatch"}
+	ErrRemoteNotFound       = access.Problem{Status: 409, Code: "remote_not_found"}
+	ErrRemoteLinked         = access.Problem{Status: 409, Code: "remote_already_linked"}
+	ErrRetryNotAllowed      = access.Problem{Status: 409, Code: "retry_not_allowed"}
+	ErrRefundNotAllowed     = access.Problem{Status: 409, Code: "refund_not_allowed"}
+	ErrMockForbidden        = access.Problem{Status: 403, Code: "mock_forbidden"}
+	ErrUpstreamDisabled     = access.Problem{Status: 409, Code: "upstream_disabled"}
+	ErrKeyRequired          = access.Problem{Status: 400, Code: "idempotency_required"}
+	ErrEvidenceMismatch     = access.Problem{Status: 409, Code: "evidence_mismatch"}
 )
 
 // BackoffDelay computes the 5s / 30s / 2m / 10m lookup retry backoff with
@@ -180,6 +182,7 @@ type Operation struct {
 }
 
 type UpstreamSummary struct {
+	Mofang       *mofang.Summary         `json:"mofang,omitempty"`
 	ID           string                  `json:"id"`
 	Name         string                  `json:"name"`
 	PluginID     string                  `json:"pluginId"`

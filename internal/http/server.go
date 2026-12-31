@@ -71,7 +71,7 @@ func New(c Config) http.Handler {
 		if renewalInterval <= 0 {
 			renewalInterval = 6 * time.Hour
 		}
-		go consume(c.WorkerContext, deployment, sandbox, domainMgr, renewalInterval)
+		go accounts.consume(c.WorkerContext, deployment, sandbox, domainMgr, renewalInterval)
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -269,7 +269,7 @@ func httpsRedirectURL(host, httpsListen, requestURI string) string {
 // Recheck installation markers on each batch, including after an in-process
 // installation. A site in maintenance or restore-paused isolation cannot run
 // background effects.
-func consume(ctx context.Context, d *install.Deployment, sandbox *extensions.Sandbox, domainMgr *domains.Manager, renewalInterval time.Duration) {
+func (a *auth) consume(ctx context.Context, d *install.Deployment, sandbox *extensions.Sandbox, domainMgr *domains.Manager, renewalInterval time.Duration) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	defer sandbox.Close(context.Background())
@@ -299,7 +299,7 @@ func consume(ctx context.Context, d *install.Deployment, sandbox *extensions.San
 					boundDB = run.DB
 					svcWorker = &services.Worker{
 						DB:          run.DB,
-						Registry:    upstreamRegistry(run),
+						Registry:    a.registry(run),
 						Environment: run.Settings.Mode,
 					}
 					if domainMgr != nil {
@@ -321,7 +321,7 @@ func consume(ctx context.Context, d *install.Deployment, sandbox *extensions.San
 						if err := f.Due(ctx); err != nil && ctx.Err() == nil {
 							log.Print("DS-J106: catalog synchronization interrupted")
 						}
-					}(catalogFetcher(run, pluginHost))
+					}(catalogFetcher(run, pluginHost, svcWorker.Registry))
 				default:
 				}
 				if err = pluginHost.DrainEvents(batch); err != nil && ctx.Err() == nil {

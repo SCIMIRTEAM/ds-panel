@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"net"
 	"net/http"
@@ -19,12 +20,15 @@ import (
 	"ds-panel/internal/install"
 	"ds-panel/internal/platform"
 	"ds-panel/internal/upgrade"
+	"ds-panel/internal/upstream"
 )
 
 const authCookie = "__Host-ds_session"
 const authPrefix = "/api/v1/auth/"
 
 type auth struct {
+	upstreamDB                   *sql.DB
+	upstreams                    *upstream.Registry
 	productionMarket, demoMarket *platform.OutboundProxy
 	demoTopUp                    bool
 	key                          []byte
