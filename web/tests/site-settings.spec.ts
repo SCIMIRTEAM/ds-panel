@@ -339,6 +339,7 @@ test('install wizard site name is optional, defaults to DS-Panel and keeps HTTPS
     ] } })
     if (path === 'database') return route.fulfill({ json: { databaseId: 'db-1' } })
     if (path === 'domain') return route.fulfill({ json: { origin: 'https://panel.example.test' } })
+    if (path === 'admin-path') return route.fulfill({ json: { adminPath: '/admin' } })
     if (path === 'site') {
       siteBody = route.request().postDataJSON() as Record<string, unknown>
       return route.fulfill({ json: { requestId: 'req-1', settings: { ...siteBody, name: siteBody.name || 'DS-Panel' } } })
@@ -351,6 +352,7 @@ test('install wizard site name is optional, defaults to DS-Panel and keeps HTTPS
   await page.getByRole('button', { name: '验证并继续' }).click()
   await page.getByLabel('站点域名', { exact: true }).fill('panel.example.test')
   await page.getByRole('button', { name: '检测并开启 HTTPS' }).click()
+  await page.getByRole('button', { name: '保存后台路径' }).click()
 
   const nameField = page.getByLabel('站点名称', { exact: true })
   await expect(nameField).toBeVisible()

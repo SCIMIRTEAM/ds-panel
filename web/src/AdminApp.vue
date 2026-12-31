@@ -27,6 +27,7 @@ import Domains from './admin/Domains.vue'
 import SiteSettings from './admin/SiteSettings.vue'
 import { siteTheme } from './themes/appearance'
 import { resolveAdminTheme } from './themes/defaults'
+import { siteDocumentTitle, syncSessionSite } from './site/settings'
 import Upgrade from './admin/Upgrade.vue'
 import Users from './admin/Users.vue'
 import { adminGroups, adminPage, canAccessAdminSubpath, firstAdminHref } from './admin/navigation'
@@ -73,6 +74,7 @@ async function load() {
   try {
     void refreshAppearance()
     await refresh()
+    if (session.value) syncSessionSite(session.value)
   } catch (err) {
     error.value = message(err)
   }
@@ -99,7 +101,7 @@ async function onAuthenticated() {
 watchEffect(() => {
   if (!session.value) return
   const label = page.value?.title ?? page.value?.label ?? '管理后台'
-  document.title = label + ' · ' + session.value.site
+  document.title = siteDocumentTitle(label)
 })
 
 async function logout() {
@@ -201,6 +203,11 @@ onUnmounted(() => {
         </div>
         <ThemeSwitcher />
       </header>
+      <div v-if="!desktop && adminTheme?.headerBadge" class="mobile-shell-strip row">
+        <Icon name="shield" :size="16" />
+        <span>管理后台</span>
+        <span class="chip shell-badge">{{ adminTheme.headerBadge }}</span>
+      </div>
       <main class="account workspace page stack">
         <p v-if="error" role="alert">{{ error }}</p>
         <AdminOverview v-if="sub === '/overview'" />

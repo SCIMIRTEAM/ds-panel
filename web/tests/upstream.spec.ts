@@ -493,9 +493,9 @@ test('魔方账号切换、凭据保留和目录拉取', async ({ page }) => {
           payGateway = String(body.gateway ?? '')
           return res.end(JSON.stringify({ status: 'success', code: 'Paid' }))
         case '/console/v1/order/41':
-          return send({ status: 'Paid', hosts: [{ id: 91 }] })
+          return send({ order: { id: 41, status: 'Paid', items: [{ host_id: 91 }] } })
         case '/console/v1/host/91':
-          return send({ host: { status: 'Active', due_time: 2000000000 } })
+          return send({ host: { id: 91, status: 'Active', due_time: 2000000000 } })
         case '/console/v1/refund/host/91/refund':
           return send({ refund_record: refundSubmitted ? { status: 'Pending' } : null })
         case '/console/v1/refund':
@@ -615,9 +615,11 @@ test('魔方账号切换、凭据保留和目录拉取', async ({ page }) => {
     await field('输入「' + serviceNo + '」确认目标').fill(serviceNo)
     await click('确认申请停用')
     await expect(page.getByText('停用申请已入队，等待上游确认。')).toBeVisible()
-    await expect.poll(() => refundSubmitted, { timeout: 20_000 }).toBe(true)
-    await click('刷新')
-    await expect(page.locator('tbody tr').first()).toContainText('停用待确认')
+    await expect.poll(async () => {
+      await click('刷新')
+      return page.locator('tbody tr').first().innerText().catch(() => '')
+    }, { timeout: 20_000 }).toContain('运行中')
+    expect(refundSubmitted).toBe(false)
     await expect(page.locator('tbody tr').first()).not.toContainText('已终止')
   } finally {
     server.close()

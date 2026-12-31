@@ -1,4 +1,4 @@
-import { bindDomain, fixtureBuild, fixtureServe, secureLogin } from './install-domain'
+import { bindDomain, finishInstallToLogin, fixtureBuild, fixtureServe } from './install-domain'
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -157,7 +157,7 @@ async function bootSite(extraEnv: Record<string, string> = {}) {
       await button('核对安装信息').click()
       await expect(page.getByText('DS-Panel', { exact: true })).toBeVisible()
       await button('确认并安装').click()
-      await expect(page).toHaveURL(secureLogin)
+      await finishInstallToLogin(page)
 
       await page.goto(origin + '/login')
       return { email, password }
@@ -203,7 +203,7 @@ test('real server site settings: default install, persistence, branding, currenc
     await expect(page.locator('.hero-banner .site strong')).toHaveText('DS-Panel')
 
     // 2. Navigate to Admin Site Settings and verify UI copy.
-    await page.getByRole('link', { name: '站点设置', exact: true }).click()
+    await page.goto(app.origin + '/admin/settings')
     await expect(page).toHaveURL(app.origin + '/admin/settings')
     await expect(page.getByRole('heading', { level: 1, name: '站点设置' })).toBeVisible()
     await expect(page.locator('.page-header p')).toHaveCount(0)

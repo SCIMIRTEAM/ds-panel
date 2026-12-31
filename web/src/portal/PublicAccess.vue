@@ -18,6 +18,7 @@ import { api, message, type State } from './api'
 import type { Announcement } from './support'
 
 const props = defineProps<{ state: State; admin?: boolean }>()
+const emit = defineEmits<{ authenticated: [] }>()
 const announcements = ref<Announcement[]>([])
 onMounted(async () => {
   try {
@@ -59,7 +60,8 @@ async function submit() {
         return
       }
     }
-    location.replace('/home')
+    if (props.admin) emit('authenticated')
+    else location.replace('/home')
   } catch (e) {
     error.value = e instanceof Error && e.message === 'invalid_credentials' && isLoginView.value
       ? '邮箱或密码不正确。' : message(e)
@@ -85,7 +87,7 @@ async function submit() {
         </div>
         <div class="stack site-block">
           <strong>{{ home.headline || brandName }}</strong>
-          <p class="showcase-desc">{{ home.subtitle || siteInfo.subtitle || '云服务控制台' }}</p>
+          <p class="showcase-desc">{{ (home.subtitle && home.subtitle !== '云服务控制台') ? home.subtitle : (siteInfo.subtitle || home.subtitle || '云服务控制台') }}</p>
         </div>
         <DotGlobe v-if="home.showGlobe" class="globe" />
         <div v-if="home.showStatus" class="showcase-status">

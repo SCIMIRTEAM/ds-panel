@@ -1,4 +1,4 @@
-import { bindDomain, fixtureBuild, fixtureServe, secureLogin } from './install-domain'
+import { bindDomain, finishInstallToLogin, fixtureBuild, fixtureServe } from './install-domain'
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -303,7 +303,7 @@ test('full-stack · install and independently switch 3 area themes with real Pos
     await field('确认密码').fill(password)
     await btn('核对安装信息').click()
     await btn('确认并安装').click()
-    await expect(page).toHaveURL(secureLogin)
+    await finishInstallToLogin(page)
     await page.goto(origin + '/login')
     await field('邮箱').fill(email)
     await field('密码').fill(password)
