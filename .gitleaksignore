@@ -1,0 +1,3 @@
+# Historical false positives in fed55bc (test fixtures already replaced with runtime-generated values in c474ae5)
+fed55bc59cadfdf9305d5b2e9b7a18172c545997:internal/http/catalog_probe_test.go:generic-api-key:36
+fed55bc59cadfdf9305d5b2e9b7a18172c545997:internal/http/catalog_probe_test.go:generic-api-key:182
