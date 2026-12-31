@@ -1,5 +1,6 @@
 import { passwordErrors } from '../ui/password'
 import { ref } from 'vue'
+import { formatDateTime } from '../site/settings'
 import type { Mode } from '../themes/mode'
 
 export type User = {
@@ -169,7 +170,7 @@ export function message(err: unknown) {
   return err instanceof Error && messages[err.message] || '请求未完成，请检查连接后重试。'
 }
 export function date(value: string) {
-  return new Date(value).toLocaleString('zh-CN', { hour12: false })
+  return formatDateTime(value)
 }
 export async function api<T = void>(path: string, body?: object, key?: string, method?: string): Promise<T> {
   const verb = method ?? (body ? 'POST' : 'GET')

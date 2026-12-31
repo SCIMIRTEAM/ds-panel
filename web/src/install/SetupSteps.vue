@@ -42,7 +42,7 @@ const summary = computed((): [string, string][] => {
   const s = review.value?.settings
   if (!s) return []
   const rows: [string, string][] = [
-    ['环境', s.mode === 'demo' ? '演示' : '正式'], ['站点名称', s.name], ['规范站点地址', s.origin],
+    ['环境', s.mode === 'demo' ? '演示' : '正式'], ['站点名称', s.name || 'DS-Panel'], ['规范站点地址', s.origin],
   ]
   if (s.domain) rows.push(['站点域名', s.domain])
   rows.push(['展示时区', s.timezone], ['结算币种', s.currency], ['数据库', kind.value === 'bundled' ? '随包数据库' : '外部数据库'])
@@ -76,7 +76,7 @@ const errors: Record<string, string> = {
   acme_certificate: '证书签发或校验失败，请检查证书服务和系统时间后重试。',
   https_unavailable: 'HTTPS 连接失败，请检查证书信任及防火墙和云安全组是否放行 TCP 443。',
   bad_domain: '请输入有效的域名，支持中文域名，请勿包含协议、端口或路径。',
-  bad_name: '站点名称需为 1 至 80 个可见字符。',
+  bad_name: '站点名称最多 80 个可见字符。',
   bad_timezone: '请输入有效时区，如 UTC。',
   bad_currency: '请选择支持的结算币种。',
   ...passwordErrors,
@@ -126,7 +126,7 @@ async function advance() {
       }
       verifiedOrigin.value = origin
     } else if (step.value === 5) {
-      review.value = await post<Review>('site', props.csrf, { databaseId, ...site, domain: site.domain.trim() })
+      review.value = await post<Review>('site', props.csrf, { databaseId, ...site, name: site.name.trim(), domain: site.domain.trim() })
     } else {
       const result = await post<{ redirect: string }>('submit', props.csrf, { requestId: review.value?.requestId })
       if (result.redirect !== verifiedOrigin.value + '/login') throw new InstallError('https_unavailable')
@@ -199,7 +199,10 @@ async function advance() {
         <template #title><Icon name="sliders" module /><span ref="title" tabindex="-1">站点设置</span></template>
         <Segments v-model="site.mode" label="环境模式" :options="modes" />
         <p class="warning">安装后无法切换环境，演示和正式站须使用独立数据库及根密钥。</p>
-        <Field v-model="site.name" :error="errorField === 'name' ? error : undefined" label="站点名称" maxlength="80" required />
+        <div class="name-row">
+          <Field v-model="site.name" :error="errorField === 'name' ? error : undefined" label="站点名称" maxlength="80" placeholder="DS-Panel" />
+          <HintIcon label="站点名称说明" text="选填，留空使用 DS-Panel。" />
+        </div>
         <p class="form-help">HTTPS 已验证 · {{ verifiedOrigin }}</p>
         <div class="form-grid">
           <Field v-model.trim="site.timezone" :error="errorField === 'timezone' ? error : undefined" label="展示时区" required />
@@ -245,6 +248,9 @@ async function advance() {
 
 <style scoped>
 .field-label { font: var(--label) }
+.name-row { display: flex; align-items: flex-end; gap: var(--space-xs) }
+.name-row > :first-child { flex: 1; min-width: 0 }
+.name-row .hint-icon { margin-bottom: calc((var(--control-height) - 24px) / 2) }
 .certificate { display: grid; gap: var(--field-gap) }
 
 .warning { color: var(--warning); font: var(--body-small) }

@@ -13,6 +13,8 @@ import (
 	"ds-panel/internal/identity"
 )
 
+const DefaultSiteName = "DS-Panel"
+
 // Only these public settings are eligible for the confirmation response.
 type Settings struct {
 	Name     string `json:"name"`
@@ -65,6 +67,9 @@ func (s Settings) validate(origin string) error {
 }
 func (s SiteInput) prepare(ctx context.Context, origin string) (Settings, owner, error) {
 	s.Name = strings.TrimSpace(s.Name)
+	if s.Name == "" {
+		s.Name = DefaultSiteName
+	}
 	_, display, err := domains.NormalizeHost(s.Domain)
 	if err != nil {
 		return Settings{}, owner{}, ErrInput("bad_domain")

@@ -23,6 +23,7 @@ import (
 	"ds-panel/internal/monitor"
 	"ds-panel/internal/platform"
 	"ds-panel/internal/services"
+	"ds-panel/internal/site"
 	"ds-panel/internal/upgrade"
 	"ds-panel/web"
 )
@@ -45,6 +46,7 @@ func New(c Config) http.Handler {
 		demoTopUp:        c.DemoTopUp,
 		key:              []byte(identity.Token()),
 		sandbox:          sandbox,
+		access:           c.Access,
 		domainMgr:        domainMgr,
 		upgradeMgr:       upgradeMgr,
 	}
@@ -76,6 +78,9 @@ func New(c Config) http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"ok":true}`))
+	})
+	mux.HandleFunc("GET "+publicSitePath, func(w http.ResponseWriter, r *http.Request) {
+		respond(w, http.StatusOK, site.Defaults())
 	})
 	files := web.Dist()
 	index, err := fs.ReadFile(files, "index.html")
@@ -119,7 +124,7 @@ func New(c Config) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 
 		// Handle ACME HTTP-01 challenges BEFORE "/." rejection and Access checks.
 		if domains.IsACMEChallengePath(r.URL.Path) {
@@ -132,7 +137,7 @@ func New(c Config) http.Handler {
 		}
 
 		// Reject unexpected parameters before ServeMux could canonicalize and redirect them.
-		filterable := r.Method == "GET" && (r.URL.Path == "/api/v1/orders" || r.URL.Path == "/api/v1/orders/payments" || r.URL.Path == "/api/v1/payments/checkout" || r.URL.Path == "/api/v1/services" || strings.HasPrefix(r.URL.Path, "/api/v1/services/") || r.URL.Path == "/api/v1/tickets" || r.URL.Path == "/api/v1/announcements" || strings.HasPrefix(r.URL.Path, "/api/v1/admin/") || strings.HasPrefix(r.URL.Path, "/api/v1/me"))
+		filterable := r.Method == "GET" && (r.URL.Path == "/api/v1/orders" || r.URL.Path == "/api/v1/orders/payments" || r.URL.Path == "/api/v1/payments/checkout" || r.URL.Path == "/api/v1/services" || strings.HasPrefix(r.URL.Path, "/api/v1/services/") || r.URL.Path == "/api/v1/tickets" || r.URL.Path == "/api/v1/announcements" || strings.HasPrefix(r.URL.Path, "/api/v1/admin/") || strings.HasPrefix(r.URL.Path, "/api/v1/me") || strings.HasPrefix(r.URL.Path, publicSiteAssetsPrefix))
 		if r.URL.RawPath != "" || (r.URL.RawQuery != "" && !filterable) || strings.Contains(r.URL.Path, "//") || strings.Contains(r.URL.Path, "/.") {
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -245,7 +250,7 @@ func wizardRequest(r *http.Request, assets map[string]bool) bool {
 	switch r.Method {
 	case http.MethodGet:
 		return r.URL.Path == "/install" || r.URL.Path == "/install/" ||
-			r.URL.Path == prefix+"status" || assets[r.URL.Path]
+			r.URL.Path == prefix+"status" || r.URL.Path == publicSitePath || assets[r.URL.Path]
 	case http.MethodPost:
 		switch r.URL.Path {
 		case prefix + "claim", prefix + "checks", prefix + "database", prefix + "domain", prefix + "site", prefix + "submit":

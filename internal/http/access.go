@@ -121,12 +121,18 @@ func (a Access) allowedWithDomains(r *http.Request, domainMgr *domains.Manager) 
 		return false
 	}
 	if !allowedFetchSite(r) {
-		// Only allow a top-level navigation from the IP wizard to the HTTPS login page.
-		host, _, ok := parseHostHeader(r.Host)
-		if !ok || r.Method != http.MethodGet || r.URL.Path != "/login" || r.TLS == nil ||
-			r.Header.Get("Sec-Fetch-Mode") != "navigate" || r.Header.Get("Sec-Fetch-Dest") != "document" ||
-			len(r.Header.Values("Origin")) != 0 || domainMgr == nil || host != domainMgr.Snapshot().PrimaryHost || host != r.TLS.ServerName {
-			return false
+		isPublicSiteAsset := r.Method == http.MethodGet &&
+			strings.HasPrefix(r.URL.Path, publicSiteAssetsPrefix) &&
+			len(r.Header.Values("Origin")) == 0 &&
+			(r.Header.Get("Sec-Fetch-Dest") == "" || r.Header.Get("Sec-Fetch-Dest") == "image")
+		if !isPublicSiteAsset {
+			// Only allow a top-level navigation from the IP wizard to the HTTPS login page.
+			host, _, ok := parseHostHeader(r.Host)
+			if !ok || r.Method != http.MethodGet || r.URL.Path != "/login" || r.TLS == nil ||
+				r.Header.Get("Sec-Fetch-Mode") != "navigate" || r.Header.Get("Sec-Fetch-Dest") != "document" ||
+				len(r.Header.Values("Origin")) != 0 || domainMgr == nil || host != domainMgr.Snapshot().PrimaryHost || host != r.TLS.ServerName {
+				return false
+			}
 		}
 	}
 

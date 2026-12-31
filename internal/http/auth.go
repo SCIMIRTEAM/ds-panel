@@ -19,6 +19,7 @@ import (
 	"ds-panel/internal/identity"
 	"ds-panel/internal/install"
 	"ds-panel/internal/platform"
+	"ds-panel/internal/site"
 	"ds-panel/internal/upgrade"
 	"ds-panel/internal/upstream"
 )
@@ -33,6 +34,7 @@ type auth struct {
 	demoTopUp                    bool
 	key                          []byte
 	sandbox                      *extensions.Sandbox
+	access                       Access
 	domainMgr                    *domains.Manager
 	upgradeMgr                   *upgrade.Manager
 	mu                           sync.Mutex
@@ -148,7 +150,15 @@ func (a *auth) serve(w http.ResponseWriter, r *http.Request, run *install.Runtim
 		}
 	}
 	if r.Method == "GET" {
+		if strings.HasPrefix(path, publicSiteAssetsPrefix) {
+			a.serveSiteAsset(w, r, run)
+			return
+		}
 		if strings.HasPrefix(path, "/checkout/demo/") && len(path) > len("/checkout/demo/") && !strings.Contains(strings.TrimPrefix(path, "/checkout/demo/"), "/") {
+			a.page(w, r, run, index, token)
+			return
+		}
+		if path == adminSiteSettingsPage {
 			a.page(w, r, run, index, token)
 			return
 		}
@@ -165,7 +175,7 @@ func (a *auth) serve(w http.ResponseWriter, r *http.Request, run *install.Runtim
 		reject(w, 403, "session_required")
 		return
 	}
-	if strings.HasPrefix(path, "/api/v1/") && (a.upgrade(w, r, run, token) || a.domains(w, r, run, token) || a.supportContent(w, r, run, token) || a.payments(w, r, run, token) || a.plugins(w, r, run, token) || a.services(w, r, run, token) || a.money(w, r, run, token) || a.commerce(w, r, run, token)) {
+	if strings.HasPrefix(path, "/api/v1/") && (a.siteSettings(w, r, run, token) || a.upgrade(w, r, run, token) || a.domains(w, r, run, token) || a.supportContent(w, r, run, token) || a.payments(w, r, run, token) || a.plugins(w, r, run, token) || a.services(w, r, run, token) || a.money(w, r, run, token) || a.commerce(w, r, run, token)) {
 		return
 	}
 	event, ok := routes[r.Method+" "+strings.TrimPrefix(path, "/api/v1/")]
@@ -219,6 +229,11 @@ func (a *auth) page(w http.ResponseWriter, r *http.Request, run *install.Runtime
 		reject(w, 503, "unavailable")
 		return
 	}
+	siteSettings, err := site.Get(ctx, run.DB)
+	if err != nil {
+		reject(w, 503, "unavailable")
+		return
+	}
 	path := r.URL.Path
 	anonymous := account.ID == ""
 	if path == authPrefix+"session" {
@@ -241,10 +256,10 @@ func (a *auth) page(w http.ResponseWriter, r *http.Request, run *install.Runtime
 				setAuth(w, token, 900)
 			}
 		}
-		sessionPayload := map[string]any{"account": account, "email": account.Email, "site": run.Settings.Name,
+		sessionPayload := map[string]any{"account": account, "email": account.Email, "site": siteSettings.Name,
 			"mode": run.Settings.Mode, "demoTopUp": a.demoTopUp && run.Settings.Mode == "demo", "mockAllowed": run.Settings.Mode == "demo",
 			"demoPaymentAllowed": run.Settings.Mode == "demo", "paymentConfigured": paymentConfigured,
-			"upstreamConfigured": upstreamConfigured, "currency": run.Settings.Currency, "timezone": run.Settings.Timezone,
+			"upstreamConfigured": upstreamConfigured, "currency": run.Settings.Currency, "timezone": siteSettings.Timezone,
 			"csrf": a.csrf(token), "registration": registration, "challenge": challenge}
 		if a.upgradeMgr != nil && (account.Has("site.manage") || account.Has("overview.read")) {
 			sessionPayload["version"] = a.upgradeMgr.CurrentBuildInfo().Version
@@ -269,6 +284,7 @@ func (a *auth) page(w http.ResponseWriter, r *http.Request, run *install.Runtime
 		"/admin/upstreams": "catalog.manage", "/admin/orders": "order.summary",
 		"/admin/plugins": "extensions.manage", "/admin/payments": "refund.review",
 		"/admin/announcements": "content.manage", "/admin/domains": "site.manage", "/admin/upgrade": "site.manage",
+		adminSiteSettingsPage: "site.manage",
 	}
 	if strings.HasPrefix(path, "/checkout/demo/") && !account.Has("shop.use") {
 		reject(w, 403, "forbidden")
@@ -300,8 +316,9 @@ func (a *auth) page(w http.ResponseWriter, r *http.Request, run *install.Runtime
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	rendered := site.InjectHTML(index, siteSettings)
 	if account.Theme == "light" || account.Theme == "dark" || account.Theme == "system" {
-		index = bytes.Replace(index, []byte("<html "), []byte(`<html data-account-mode="`+account.Theme+`" `), 1)
+		rendered = bytes.Replace(rendered, []byte("<html "), []byte(`<html data-account-mode="`+account.Theme+`" `), 1)
 	}
-	w.Write(index)
+	w.Write(rendered)
 }

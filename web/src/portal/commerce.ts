@@ -1,4 +1,4 @@
-import { session } from './api'
+import { currencySymbol, formatDateTime, siteInfo } from '../site/settings'
 
 export const cycles = { month: '月付', quarter: '季付', year: '年付' }
 export const states = {
@@ -315,7 +315,10 @@ export function refundBadge(state: string): 'normal' | 'unpaid' | 'checking' | '
 export type Catalog = { products: Product[]; accounts?: Upstream[] }
 
 export function money(value: string, currency: string) {
-  return currency + ' ' + amountText(value, currency)
+  const code = currency.trim().toUpperCase()
+  const siteCurrency = siteInfo.value.currency.trim().toUpperCase()
+  const prefix = code && code === siteCurrency ? currencySymbol(code) : currency
+  return (prefix ? prefix + ' ' : '') + amountText(value, currency)
 }
 export function amountText(value: string, currency: string) {
   // Never pass minor units through a JS number, including for presentation.
@@ -328,7 +331,7 @@ export function amountText(value: string, currency: string) {
   return sign + integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + fraction
 }
 export function localDate(value: string) {
-  return new Date(value).toLocaleString('zh-CN', { hour12: false, timeZone: session.value?.timezone })
+  return formatDateTime(value)
 }
 
 export type Wallet = {

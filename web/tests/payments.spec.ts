@@ -198,7 +198,7 @@ test('demo · channel setup, external top-up, checkout callbacks, duplicate susp
     await expect(page.getByRole('status')).toContainText('记入异常款账户')
 
     await page.getByRole('link', { name: '返回我的钱包' }).click()
-    await expect(page.getByText('CNY 120.00').first()).toBeVisible()
+    await expect(page.getByText('¥ 120.00').first()).toBeVisible()
 
     // 3. Finance/Owner inspects anomaly queue, refunds the duplicate suspense payment, and verifies reconciliation!
     await page.getByRole('link', { name: '支付与退款' }).click()

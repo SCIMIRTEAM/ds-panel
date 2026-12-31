@@ -69,7 +69,10 @@ func migrate(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requ
 	if err := applyCatalogDiagnostics(ctx, tx); err != nil {
 		return err
 	}
-	return applyInstanceDisplay(ctx, tx, c.Connection.User)
+	if err := applyInstanceDisplay(ctx, tx, c.Connection.User); err != nil {
+		return err
+	}
+	return applySiteSettings(ctx, tx, c.Connection.User)
 }
 
 func migrateInitial(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requestID string) error {

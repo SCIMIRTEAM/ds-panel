@@ -42,4 +42,18 @@ func TestSettings(t *testing.T) {
 	if _, _, err := badDomain.prepare(t.Context(), origin); err != ErrInput("bad_domain") {
 		t.Fatalf("expected bad_domain, got %v", err)
 	}
+	for _, blankName := range []string{"", "   \t  "} {
+		pw := rand.Text() + "!1Aa"
+		blank := SiteInput{
+			Settings: Settings{Name: blankName, Origin: origin, Timezone: "Asia/Shanghai", Currency: "CNY", Mode: "demo", Domain: "panel.example.com"},
+			Email:    "test@example.invalid", Password: pw, Confirm: pw,
+		}
+		got, _, err := blank.prepare(t.Context(), origin)
+		if err != nil {
+			t.Fatalf("blank site name %q rejected: %v", blankName, err)
+		}
+		if got.Name != DefaultSiteName {
+			t.Fatalf("expected default site name %q, got %q", DefaultSiteName, got.Name)
+		}
+	}
 }

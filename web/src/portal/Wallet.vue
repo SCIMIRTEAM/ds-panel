@@ -10,6 +10,7 @@ import PillButton from '../ui/PillButton.vue'
 import Sheet from '../ui/Sheet.vue'
 import { api, message, session } from './api'
 import { localDate, money, parseAmount, zeroDecimals, type PaymentAttempt, type PublicPaymentChannel, type Wallet } from './commerce'
+import { currencySymbol } from '../site/settings'
 
 defineEmits<{ shop: [] }>()
 const types = { topup: '余额充值', purchase: '余额支付', renew: '余额续费', reversal: '整单冲正' }
@@ -122,7 +123,7 @@ onMounted(() => load())
             </div>
             <div>
               <span class="secondary">结算币种</span>
-              <strong class="hero-stat">{{ currency }}</strong>
+              <strong class="hero-stat">{{ currencySymbol(currency) }} {{ currency }}</strong>
             </div>
           </div>
         </div>

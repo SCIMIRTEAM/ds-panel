@@ -232,7 +232,7 @@ test('demo · upstream lifecycle, disconnect recovery, risk suspend, termination
       await userBtn('演示充值').click()
       await user.getByLabel('充值金额（CNY）').fill('200.00')
       await userBtn('确认充值').click()
-      await expect(user.locator('.paper .kpi')).toHaveText('CNY 200.00')
+      await expect(user.locator('.paper .kpi')).toHaveText('¥ 200.00')
 
       // Buy product and pay with wallet balance.
       await user.getByRole('link', { name: '商城' }).click()
@@ -421,7 +421,7 @@ test('上游目录 · 筛选、批量定价、复核、去重与库存同步', a
     await expect(page.getByText(/导入完成，新增 1 件/)).toBeVisible()
     await expect(page.getByText('新分组')).toBeVisible()
     await page.getByText('价格修订（3）').click()
-    await expect(page.getByText('CNY 12.34')).toHaveCount(2)
+    await expect(page.getByText('¥ 12.34')).toHaveCount(2)
     await click('从上游导入')
     await expect(dialog.getByText('已导入')).toBeVisible()
     const existing = dialog.getByRole('checkbox', { name: '轻量计算' })

@@ -22,6 +22,7 @@ func TestUpgradeFrom012(t *testing.T) { testUpgrade(t, 12) }
 func TestUpgradeFrom013(t *testing.T) { testUpgrade(t, 13) }
 func TestUpgradeFrom014(t *testing.T) { testUpgrade(t, 14) }
 func TestUpgradeFrom015(t *testing.T) { testUpgrade(t, 15) }
+func TestUpgradeFrom016(t *testing.T) { testUpgrade(t, 16) }
 func testUpgrade(t *testing.T, version int) {
 	pg, f, _, _, _ := reviewed(t)
 	s := f.Gate.Store
@@ -109,7 +110,12 @@ func testUpgrade(t *testing.T, version int) {
 			}
 		}
 		if version >= 15 {
-			return applyCatalogDiagnostics(ctx, tx)
+			if err := applyCatalogDiagnostics(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if version >= 16 {
+			return applyInstanceDisplay(ctx, tx, c.Connection.User)
 		}
 		return nil
 	}); err != nil {
@@ -146,6 +152,22 @@ func testUpgrade(t *testing.T, version int) {
 		if run.DB.QueryRow("SELECT (SELECT count(*) FROM accounts)=4 AND EXISTS(SELECT FROM products WHERE sku='LEGACY')").Scan(&ok) != nil || !ok {
 			t.Fatal("legacy catalog or wallets lost")
 		}
+	}
+	var hasCheckpointPriv bool
+	if err := run.DB.QueryRow("SELECT has_column_privilege(current_user, 'service_operations', 'checkpoint', 'UPDATE')").Scan(&hasCheckpointPriv); err != nil || !hasCheckpointPriv {
+		t.Fatalf("service_operations.checkpoint update privilege missing after upgrade from %d: ok=%v err=%v", version, hasCheckpointPriv, err)
+	}
+	var profileName, profileTZ, siteCurrency string
+	var profileRev int64
+	if err := run.DB.QueryRow("SELECT p.name, p.timezone, p.revision, (SELECT value FROM site_settings WHERE key='currency') FROM site_profile p WHERE p.singleton").
+		Scan(&profileName, &profileTZ, &profileRev, &siteCurrency); err != nil {
+		t.Fatalf("site_profile unavailable after upgrade from %d: %v", version, err)
+	}
+	if profileName != c.Settings.Name || profileTZ != c.Settings.Timezone || siteCurrency != c.Settings.Currency || profileRev != 1 {
+		t.Fatalf("existing site settings not preserved: name=%q tz=%q currency=%q rev=%d", profileName, profileTZ, siteCurrency, profileRev)
+	}
+	if _, err := run.DB.Exec("UPDATE site_settings SET value='production' WHERE key='environment'"); err == nil {
+		t.Fatal("runtime role unexpectedly gained UPDATE on site_settings")
 	}
 	if _, err := pg.DB.Exec("UPDATE panel.schema_migrations SET checksum='' WHERE version=$1", version+1); err != nil {
 		t.Fatal(err)

@@ -10,6 +10,7 @@ import PillButton from '../ui/PillButton.vue'
 import SetupSteps from './SetupSteps.vue'
 import CheckList from './CheckList.vue'
 import * as api from './api'
+import { displaySiteName } from '../site/settings'
 
 const phase = ref<api.Status['phase'] | 'waiting' | 'error'>('waiting')
 const remoteHTTP = location.protocol === 'http:' && !/^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/i.test(location.hostname)
@@ -91,7 +92,7 @@ async function update(submit = false) {
 }
 
 onMounted(() => {
-  document.title = '安装向导 · DS-Panel'
+  document.title = '安装向导 · ' + displaySiteName()
   update()
 })
 </script>

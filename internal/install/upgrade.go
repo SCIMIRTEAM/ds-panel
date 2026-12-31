@@ -261,7 +261,7 @@ func applyInstanceDisplay(ctx context.Context, tx *sql.Tx, user string) error {
 	return err
 }
 
-const latestSchema = 16
+const latestSchema = 17
 
 func schemaVersion(ctx context.Context, q queryer) int {
 	var count int
@@ -270,7 +270,7 @@ func schemaVersion(ctx context.Context, q queryer) int {
 	if err != nil || count > latestSchema || len(checksums) != count {
 		return 0
 	}
-	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream, migrations.Plugins, migrations.Payments, migrations.GenericRest, migrations.SupportContent, migrations.ThemesMarket, migrations.Domains, migrations.CatalogImport, migrations.Mofang, migrations.OperationCheckpoint, migrations.CatalogDiagnostics, migrations.InstanceDisplay}
+	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream, migrations.Plugins, migrations.Payments, migrations.GenericRest, migrations.SupportContent, migrations.ThemesMarket, migrations.Domains, migrations.CatalogImport, migrations.Mofang, migrations.OperationCheckpoint, migrations.CatalogDiagnostics, migrations.InstanceDisplay, migrations.SiteSettings}
 	for i, sum := range checksums {
 		if sum != digest([]byte(sources[i])) {
 			return 0
@@ -412,6 +412,14 @@ func (s Store) Upgrade(ctx context.Context, user, file string) error {
 				return ErrUpgrade
 			}
 			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','016','success',gen_random_uuid())`); err != nil {
+				return ErrUpgrade
+			}
+			fallthrough
+		case 16:
+			if applySiteSettings(ctx, tx, c.Connection.User) != nil {
+				return ErrUpgrade
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','017','success',gen_random_uuid())`); err != nil {
 				return ErrUpgrade
 			}
 		default:

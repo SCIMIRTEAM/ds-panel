@@ -50,3 +50,6 @@ var CatalogDiagnostics string
 
 //go:embed 016_instance_display.sql
 var InstanceDisplay string
+
+//go:embed 017_site_settings.sql
+var SiteSettings string
