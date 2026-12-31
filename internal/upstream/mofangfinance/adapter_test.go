@@ -180,7 +180,7 @@ func TestAutoV1(t *testing.T) {
 		case "/v1/products":
 			fmt.Fprint(w, `{"data":{"products":[{"id":1,"name":"分组","products":[{"id":2,"name":"商品","price":{"monthly":"1.01"}}]}]}}`)
 		default:
-			t.Error("wrong route")
+			http.NotFound(w, r)
 		}
 	})
 	items, err := a.ListCatalog(t.Context(), upstream.AccountRef{AccountID: "b"})
@@ -190,7 +190,7 @@ func TestAutoV1(t *testing.T) {
 }
 
 func TestLargeCatalog(t *testing.T) {
-	var active, peak atomic.Int32
+	var active, peak, configCalls atomic.Int32
 	token := rand.Text()
 	a := fixture(t, rand.Text(), func(w http.ResponseWriter, r *http.Request) {
 		n := active.Add(1)
@@ -218,13 +218,14 @@ func TestLargeCatalog(t *testing.T) {
 			}
 			json.NewEncoder(w).Encode(map[string]any{"products": rows})
 		case "/cart/get_product_config":
+			configCalls.Add(1)
 			fmt.Fprint(w, `{"data":{"product_pricings":{"quarterly":"2.35","annually":"4.56"}}}`)
 		default:
 			http.NotFound(w, r)
 		}
 	})
 	items, err := a.ListCatalog(t.Context(), upstream.AccountRef{AccountID: "large"})
-	if err != nil || len(items) != 455 || len(items[454].Costs) != 3 || peak.Load() > 5 || peak.Load() < 2 {
+	if err != nil || len(items) != 455 || items[454].Costs["month"] != "101" || len(items[454].Costs) != 3 || configCalls.Load() != 455 || peak.Load() > 5 || peak.Load() < 2 {
 		t.Fatalf("count=%d concurrency=%d err=%v", len(items), peak.Load(), err)
 	}
 }

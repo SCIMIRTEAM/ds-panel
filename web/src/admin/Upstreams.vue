@@ -23,6 +23,9 @@ const mockAllowed = ref(false)
 const localAllowed = ref(false)
 const canManageEndpoints = ref(false)
 const busy = ref(false)
+const testing = ref(false)
+const testResult = ref('')
+const testOK = ref(false)
 const failure = ref('')
 const error = ref('')
 const notice = ref('')
@@ -56,6 +59,7 @@ const hasSecret = ref(false)
 function clearCredentials() {
   restSecret.value = ''
   operatePassword.value = ''
+  testResult.value = ''
 }
 const restAuthScheme = ref<'bearer' | 'header'>('bearer')
 const restAuthHeader = ref('X-API-Key')
@@ -169,6 +173,8 @@ function openAccount(item?: UpstreamSummary) {
   restStatusLines.value = formatStatusMap(rc?.statusMap)
 
   error.value = ''
+  testResult.value = ''
+  testOK.value = false
   open.value = true
 }
 
@@ -185,8 +191,72 @@ function openMock(item: UpstreamSummary) {
   open.value = true
 }
 
+function accountBody(): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    id: editID.value || undefined,
+    version: editVersion.value || undefined,
+    name: name.value.trim(),
+    pluginId: pluginId.value,
+    status: status.value,
+    syncMinutes: parseInt(syncMinutes.value, 10) || 15,
+  }
+  if (mofang.value) {
+    body.endpointId = restEndpointID.value
+    body.username = username.value.trim()
+    body.timeoutSeconds = Number(mofangTimeout.value)
+    if (finance.value) body.apiMode = apiMode.value
+    else {
+      body.gateway = gateway.value.trim()
+      if (operatePassword.value.trim()) body.operatePassword = operatePassword.value
+    }
+    if (restSecret.value.trim()) body.apiSecret = restSecret.value
+  } else if (pluginId.value === 'generic-rest') {
+    const allowedOptionFields = restAllowedFields.value
+      .split(/[\s,]+/)
+      .map(s => s.trim())
+      .filter(Boolean)
+    const restCfg: RestConfig = {
+      timeoutSeconds: parseInt(restTimeout.value, 10) || 8,
+      authScheme: restAuthScheme.value,
+      authHeader: restAuthScheme.value === 'header' ? restAuthHeader.value.trim() : undefined,
+      supportsResume: restSupportsResume.value,
+      supportsLookup: restSupportsLookup.value,
+      regionMode: restRegionMode.value,
+      regionCode: restRegionMode.value === 'fixed' ? restRegionCode.value.trim() : undefined,
+      allowedOptionFields,
+      cycleMap: {
+        month: restCycleMonth.value.trim() || 'month',
+        quarter: restCycleQuarter.value.trim() || 'quarter',
+        year: restCycleYear.value.trim() || 'year',
+      },
+      statusMap: parseStatusMap(restStatusLines.value),
+    }
+    body.endpointId = restEndpointID.value
+    body.rest = restCfg
+    if (restSecret.value.trim()) body.apiSecret = restSecret.value.trim()
+  }
+  return body
+}
+
+async function testConnection() {
+  if (busy.value || testing.value) return
+  testing.value = true
+  testResult.value = ''
+  error.value = ''
+  try {
+    const res = await api<{ ok: boolean; groups?: number; products?: number; message?: string }>('admin/upstreams/test', accountBody())
+    testOK.value = !!res.ok
+    testResult.value = res.ok ? `连接成功：${res.groups ?? 0} 个分组，${res.products ?? 0} 件商品` : (res.message || '连接失败，请核对配置')
+  } catch (err) {
+    testOK.value = false
+    testResult.value = message(err)
+  } finally {
+    testing.value = false
+  }
+}
+
 async function save() {
-  if (busy.value) return
+  if (busy.value || testing.value) return
   busy.value = true
   error.value = ''
   notice.value = ''
@@ -201,50 +271,7 @@ async function save() {
       })
       notice.value = '授权出站端点已保存。'
     } else if (sheetMode.value === 'account') {
-      const body: Record<string, unknown> = {
-        id: editID.value || undefined,
-        version: editVersion.value || undefined,
-        name: name.value.trim(),
-        pluginId: pluginId.value,
-        status: status.value,
-        syncMinutes: parseInt(syncMinutes.value, 10) || 15,
-      }
-      if (mofang.value) {
-        body.endpointId = restEndpointID.value
-        body.username = username.value.trim()
-        body.timeoutSeconds = Number(mofangTimeout.value)
-        if (finance.value) body.apiMode = apiMode.value
-        else {
-          body.gateway = gateway.value.trim()
-          if (operatePassword.value.trim()) body.operatePassword = operatePassword.value
-        }
-        if (restSecret.value.trim()) body.apiSecret = restSecret.value
-      } else if (pluginId.value === 'generic-rest') {
-        const allowedOptionFields = restAllowedFields.value
-          .split(/[\s,]+/)
-          .map(s => s.trim())
-          .filter(Boolean)
-        const restCfg: RestConfig = {
-          timeoutSeconds: parseInt(restTimeout.value, 10) || 8,
-          authScheme: restAuthScheme.value,
-          authHeader: restAuthScheme.value === 'header' ? restAuthHeader.value.trim() : undefined,
-          supportsResume: restSupportsResume.value,
-          supportsLookup: restSupportsLookup.value,
-          regionMode: restRegionMode.value,
-          regionCode: restRegionMode.value === 'fixed' ? restRegionCode.value.trim() : undefined,
-          allowedOptionFields,
-          cycleMap: {
-            month: restCycleMonth.value.trim() || 'month',
-            quarter: restCycleQuarter.value.trim() || 'quarter',
-            year: restCycleYear.value.trim() || 'year',
-          },
-          statusMap: parseStatusMap(restStatusLines.value),
-        }
-        body.endpointId = restEndpointID.value
-        body.rest = restCfg
-        if (restSecret.value.trim()) body.apiSecret = restSecret.value.trim()
-      }
-      await api('admin/upstreams', body)
+      await api('admin/upstreams', accountBody())
       clearCredentials()
       notice.value = '上游账号已保存。'
     } else if (mockTarget.value) {
@@ -345,6 +372,7 @@ onMounted(load)
           <span class="secondary">同步周期</span>
           <span>每 {{ u.syncMinutes }} 分钟 · {{ u.serviceCount }} 台实例</span>
         </div>
+        <p v-if="u.lastCatalogError" class="small last-error">上次拉取失败：{{ u.lastCatalogError.message }}</p>
 
         <template v-if="u.capabilities">
           <div class="row small">
@@ -543,7 +571,11 @@ onMounted(load)
       </template>
 
       <p v-if="error" role="alert" class="alert-banner">{{ error }}</p>
-      <div class="form-actions"><PillButton type="submit" :loading="busy" :disabled="needsReauth && !session?.account.recent">保存配置</PillButton></div>
+      <p v-if="sheetMode === 'account' && testResult" :role="testOK ? 'status' : 'alert'" class="small test-result">{{ testResult }}</p>
+      <div class="form-actions">
+        <PillButton v-if="sheetMode === 'account' && (mofang || pluginId === 'generic-rest')" variant="secondary" icon="monitor" :loading="testing" :disabled="busy || (needsReauth && !session?.account.recent)" @click="testConnection">测试连接</PillButton>
+        <PillButton type="submit" :loading="busy" :disabled="testing || (needsReauth && !session?.account.recent)">保存配置</PillButton>
+      </div>
     </form>
   </Sheet>
 </template>
@@ -563,6 +595,8 @@ onMounted(load)
 .info-panel { padding: var(--space-md); border-radius: var(--radius-control); background: var(--surface-subtle); border: var(--line) solid var(--border) }
 
 .notice { color: var(--success) }
+.last-error, .test-result { color: var(--link); margin: 0; overflow-wrap: anywhere }
+.form-actions { display: flex; flex-wrap: wrap; gap: var(--space-sm) }
 .alert-banner {
   margin: 0; padding: var(--space-md) var(--space-lg); border-radius: var(--radius-control);
   background: var(--danger-soft); color: var(--danger); font: var(--body);

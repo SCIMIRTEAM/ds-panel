@@ -9,10 +9,10 @@ import { api, message, session } from '../portal/api'
 import { amountText, currencyUnit, cycles, inventory, localDate, specs, zeroDecimals, type CatalogItem, type Upstream } from '../portal/commerce'
 
 type Cycle = keyof typeof cycles
-type RecordEntry = { at: string; scheduled: boolean; success: boolean; checked: number; changed: number; soldOut: number }
+type RecordEntry = { at: string; scheduled: boolean; success: boolean; checked: number; changed: number; soldOut: number; error?: string }
 type Directory = {
   revision: string; fetchedAt?: string; items: CatalogItem[]; imported: Record<string, string>
-  groups: string[]; history: RecordEntry[]
+  groups: string[]; history: RecordEntry[]; lastError?: { message: string }
 }
 type Row = {
   item: CatalogItem; group: string; checked: boolean; imported: boolean; updateId?: string
@@ -121,7 +121,7 @@ async function load(action: 'open' | 'pull' | 'sync') {
     }
   } catch (err) {
     error.value = message(err)
-    if (action === 'sync') await read().catch(() => {})
+    await read().catch(() => {})
   } finally { busy.value = false }
 }
 function show(id?: string, sync = false) {
@@ -189,11 +189,12 @@ async function submit() {
         </div>
       </div>
       <p v-if="notice" role="status" class="small">{{ notice }}</p>
+      <p v-if="!error && directory?.lastError" role="alert" class="small failure-note">上次拉取失败：{{ directory.lastError.message }}</p>
       <details v-if="directory?.history.length">
         <summary>最近同步（{{ directory.history.length }}）</summary>
         <p v-for="h in directory.history" :key="h.at" class="small secondary">
           {{ localDate(h.at) }} · {{ h.scheduled ? '定时' : '手动' }} ·
-          {{ h.success ? '检查 ' + h.checked + ' 件，成本变化 ' + h.changed + ' 件，售罄 ' + h.soldOut + ' 件' : '同步失败' }}
+          {{ h.success ? '检查 ' + h.checked + ' 件，成本变化 ' + h.changed + ' 件，售罄 ' + h.soldOut + ' 件' : '同步失败' + (h.error ? '：' + h.error : '') }}
         </p>
       </details>
       <template v-if="directory?.revision && rows.length">
@@ -259,6 +260,7 @@ async function submit() {
 <style scoped>
 .controls { align-items: end }
 summary, h3, [role=alert], [role=status] { color: var(--link) }
+.failure-note { margin: 0 }
 summary, label:has(input[type=checkbox]) { cursor: pointer; font: var(--button) }
 input[type=checkbox] { width: 19px; height: 19px; accent-color: var(--primary); flex: none }
 section, .info, .plans, .plan { display: grid; gap: var(--space-sm); min-width: 0; overflow-wrap: anywhere }

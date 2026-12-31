@@ -18,6 +18,10 @@ func catalogFetcher(run *install.Runtime, h *extensions.Host, reg *upstream.Regi
 }
 
 func (a *auth) catalogRoute(w http.ResponseWriter, r *http.Request, run *install.Runtime, token, route string) bool {
+	if route == "POST admin/upstreams/test" {
+		a.testUpstreamConnection(w, r, run, token)
+		return true
+	}
 	var in catalog.ImportInput
 	var req struct {
 		AccountID string `json:"accountId"`
@@ -75,8 +79,11 @@ func (a *auth) catalogRoute(w http.ResponseWriter, r *http.Request, run *install
 	if err == nil && res.Status == 200 && (op == "pull" || op == "sync") {
 		err = catalogFetcher(run, a.pluginHost(run), a.registry(run)).Fetch(ctx, req.AccountID, op == "sync", false)
 	}
+	var ce *upstream.CatalogError
 	var problem access.Problem
-	if errors.As(err, &problem) {
+	if errors.As(err, &ce) {
+		respond(w, 502, payload{"error": "catalog_failed", "message": upstream.CatalogFailureMessage(ce.Category), "category": ce.Category, "stage": ce.Stage})
+	} else if errors.As(err, &problem) {
 		if problem.Code == catalog.Unsupported.Code {
 			respond(w, problem.Status, payload{"error": problem.Code, "message": "该上游未提供商品目录接口"})
 		} else {

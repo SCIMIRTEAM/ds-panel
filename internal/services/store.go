@@ -330,9 +330,11 @@ func (s Store) ListUpstreams(ctx context.Context) ([]UpstreamSummary, error) {
 	rows, err := s.Tx.QueryContext(ctx, `SELECT a.id,a.name,a.plugin_id,a.status,a.sync_minutes,a.version,
  (SELECT count(*) FROM services sv WHERE sv.account_id=a.id),
  a.endpoint_id,a.secret_ref IS NOT NULL,a.secret_rotated_at,a.config,
- coalesce(e.name,''),coalesce(e.base_url,''),coalesce(e.allow_local,false)
+ coalesce(e.name,''),coalesce(e.base_url,''),coalesce(e.allow_local,false),
+ c.last_error_code,c.last_error_stage,c.last_error_status,c.last_error_at
  FROM upstream_accounts a
  LEFT JOIN authorized_endpoints e ON e.id=a.endpoint_id
+ LEFT JOIN upstream_catalogs c ON c.account_id=a.id
  ORDER BY a.name,a.id`)
 	if err != nil {
 		return nil, err
@@ -346,9 +348,20 @@ func (s Store) ListUpstreams(ctx context.Context) ([]UpstreamSummary, error) {
 		var rotAt sql.NullTime
 		var cfgRaw []byte
 		var epName, epURL string
+		var errCode, errStage sql.NullString
+		var errStatus sql.NullInt64
+		var errAt sql.NullTime
 		if err = rows.Scan(&u.ID, &u.Name, &u.PluginID, &u.Status, &u.SyncMinutes, &u.Version, &u.ServiceCount,
-			&epID, &hasSecret, &rotAt, &cfgRaw, &epName, &epURL, &epLocal); err != nil {
+			&epID, &hasSecret, &rotAt, &cfgRaw, &epName, &epURL, &epLocal, &errCode, &errStage, &errStatus, &errAt); err != nil {
 			return nil, err
+		}
+		if errCode.Valid && errCode.String != "" {
+			issue := &upstream.CatalogIssue{Code: errCode.String, Stage: errStage.String, Status: int(errStatus.Int64), Message: upstream.CatalogFailureMessage(errCode.String)}
+			if errAt.Valid {
+				t := errAt.Time.UTC()
+				issue.At = &t
+			}
+			u.LastCatalogError = issue
 		}
 		if mofang.Builtin(u.PluginID) {
 			summary := &mofang.Summary{EndpointID: epID.String, EndpointName: epName, SecretConfigured: hasSecret}

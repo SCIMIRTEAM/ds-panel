@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"ds-panel/internal/catalog"
 )
 
 func TestAutoTLSListenersHealthAndBindError(t *testing.T) {
@@ -127,5 +129,15 @@ func TestLocalIssueCommands(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(data, path)); !os.IsNotExist(err) {
 			t.Fatal("created an installation marker")
 		}
+	}
+}
+
+func TestHTTPWriteTimeoutExceedsCatalogPullBudget(t *testing.T) {
+	srv := newHTTPServer(nil, nil)
+	if srv.WriteTimeout <= catalog.MofangFetchBudget {
+		t.Fatalf("WriteTimeout %s must exceed catalog pull budget %s", srv.WriteTimeout, catalog.MofangFetchBudget)
+	}
+	if srv.WriteTimeout < 3*time.Minute {
+		t.Fatalf("WriteTimeout %s too short for pull plus result persistence", srv.WriteTimeout)
 	}
 }

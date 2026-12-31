@@ -15,14 +15,24 @@ type group struct {
 }
 
 func groups(o mofang.Object) ([]group, error) {
-	rows := o.Rows("first_group", "products", "groups", "list")
-	if rows == nil {
-		return nil, mofang.ErrResponse
+	rows, state := o.List("first_group", "products", "groups", "list")
+	if state == mofang.ListInvalid || state == mofang.ListMissing {
+		return nil, &upstream.CatalogError{Stage: upstream.StageGroups, Category: upstream.CatUpstreamUnrecognized, Err: mofang.ErrResponse}
+	}
+	if state == mofang.ListNull {
+		return []group{}, nil
 	}
 	out := []group{}
+	seen := map[string]bool{}
 	for _, raw := range rows {
 		parent := mofang.Obj(raw)
-		children := parent.Rows("second", "second_group")
+		if parent == nil {
+			return nil, &upstream.CatalogError{Stage: upstream.StageGroups, Category: upstream.CatUpstreamUnrecognized, Err: mofang.ErrResponse}
+		}
+		children, childState := parent.OwnList("second", "second_group")
+		if childState == mofang.ListInvalid {
+			return nil, &upstream.CatalogError{Stage: upstream.StageGroups, Category: upstream.CatUpstreamUnrecognized, Err: mofang.ErrResponse}
+		}
 		if len(children) == 0 {
 			children = []any{raw}
 		}
@@ -30,18 +40,29 @@ func groups(o mofang.Object) ([]group, error) {
 			g := mofang.Obj(child)
 			id := g.Str("id", "gid", "group_id")
 			if !mofang.ValidID(id) || len(out) >= mofang.Limit {
-				return nil, mofang.ErrResponse
+				return nil, &upstream.CatalogError{Stage: upstream.StageValidate, Category: upstream.CatCatalogInvalid, Err: mofang.ErrResponse}
 			}
-			out = append(out, group{id, g.Str("name", "group_name"), g.Rows("products", "product", "list")})
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			prods, prodState := g.OwnList("products", "product", "list")
+			if prodState == mofang.ListInvalid {
+				return nil, &upstream.CatalogError{Stage: upstream.StageGroups, Category: upstream.CatUpstreamUnrecognized, Err: mofang.ErrResponse}
+			}
+			out = append(out, group{id, g.Str("name", "group_name"), prods})
 		}
 	}
 	return out, nil
 }
 
-func (a *Adapter) ListCatalog(ctx context.Context, ref upstream.AccountRef) ([]upstream.CatalogItem, error) {
+func (a *Adapter) fetchCatalog(ctx context.Context, ref upstream.AccountRef, withConfig bool) ([]upstream.CatalogItem, int, error) {
 	s, err := a.Open(ctx, ref.AccountID)
 	if err != nil {
-		return nil, err
+		if errors.Is(err, upstream.ErrNoAdapter) {
+			return nil, 0, &upstream.CatalogError{Stage: upstream.StageLogin, Category: upstream.CatAuthFailed, Err: err}
+		}
+		return nil, 0, mofang.WrapStageError(upstream.StageLogin, err)
 	}
 	path := "/cart/all"
 	if s.Mode == "v1" {
@@ -49,36 +70,63 @@ func (a *Adapter) ListCatalog(ctx context.Context, ref upstream.AccountRef) ([]u
 	}
 	all, err := s.Get(ctx, path, nil)
 	if errors.Is(err, mofang.ErrMissing) {
-		return nil, upstream.ErrUnsupported
+		return nil, 0, upstream.ErrUnsupported
 	}
 	if err != nil {
-		return nil, err
+		return nil, 0, mofang.WrapStageError(upstream.StageGroups, err)
 	}
 	if s.Mode == "v1" {
-		rows := all.Rows("products", "list")
+		rows, state := all.List("products", "list")
+		if state == mofang.ListInvalid {
+			return nil, 0, &upstream.CatalogError{Stage: upstream.StageGroups, Category: upstream.CatUpstreamUnrecognized, Err: mofang.ErrResponse}
+		}
+		if state == mofang.ListNull {
+			return []upstream.CatalogItem{}, 0, nil
+		}
 		if len(rows) > 0 && mofang.Obj(rows[0]).Rows("products", "product", "second", "list") == nil {
 			products := make([]mofang.Product, 0, len(rows))
 			for _, row := range rows {
 				products = append(products, mofang.Product{Fields: mofang.Obj(row)})
 			}
-			return mofang.Catalog(ctx, products, nil)
+			items, err := mofang.Catalog(ctx, products, nil)
+			if err != nil {
+				return nil, 0, err
+			}
+			names := map[string]bool{}
+			for _, item := range items {
+				if item.Group != "" {
+					names[item.Group] = true
+				}
+			}
+			return items, len(names), nil
 		}
 	}
 	list, err := groups(all)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if s.Mode == "legacy" {
 		err = mofang.Parallel(ctx, len(list), func(ctx context.Context, i int) error {
 			g := &list[i]
 			result, err := s.Get(ctx, "/cart/index", url.Values{"gid": {g.id}})
 			if err != nil {
-				return err
+				return mofang.WrapStageError(upstream.StageGroups, err)
 			}
 			// Some releases place products beside status, others inside data.
-			rows := result.Rows("products")
-			if rows == nil {
-				return mofang.ErrResponse
+			// An empty group may return products: null, [], or omit products.
+			rows, state := result.List("products")
+			if state == mofang.ListInvalid {
+				return &upstream.CatalogError{Stage: upstream.StageGroups, Category: upstream.CatUpstreamUnrecognized, Err: mofang.ErrResponse}
+			}
+			if state == mofang.ListMissing {
+				rows, state = result.List("list", "product")
+				if state == mofang.ListInvalid {
+					return &upstream.CatalogError{Stage: upstream.StageGroups, Category: upstream.CatUpstreamUnrecognized, Err: mofang.ErrResponse}
+				}
+			}
+			if len(rows) == 0 {
+				g.products = nil
+				return nil
 			}
 			byID := map[string]mofang.Object{}
 			for _, raw := range g.products {
@@ -88,7 +136,7 @@ func (a *Adapter) ListCatalog(ctx context.Context, ref upstream.AccountRef) ([]u
 			for _, raw := range rows {
 				p := mofang.Obj(raw)
 				if p == nil {
-					return mofang.ErrResponse
+					return &upstream.CatalogError{Stage: upstream.StageGroups, Category: upstream.CatUpstreamUnrecognized, Err: mofang.ErrResponse}
 				}
 				for k, v := range byID[p.Str("id", "pid")] {
 					if p[k] == nil {
@@ -100,7 +148,7 @@ func (a *Adapter) ListCatalog(ctx context.Context, ref upstream.AccountRef) ([]u
 			return nil
 		})
 		if err != nil {
-			return nil, err
+			return nil, 0, mofang.WrapStageError(upstream.StageGroups, err)
 		}
 	}
 	products := []mofang.Product{}
@@ -109,11 +157,29 @@ func (a *Adapter) ListCatalog(ctx context.Context, ref upstream.AccountRef) ([]u
 			products = append(products, mofang.Product{Group: g.name, Fields: mofang.Obj(row)})
 		}
 	}
-	if s.Mode == "v1" {
-		return mofang.Catalog(ctx, products, nil)
+	var enrich func(context.Context, mofang.Object) mofang.Object
+	if s.Mode != "v1" && withConfig {
+		enrich = func(ctx context.Context, p mofang.Object) mofang.Object {
+			result, _ := s.Get(ctx, "/cart/get_product_config", url.Values{"pid": {p.Str("id", "pid", "product_id")}})
+			return result.Data()
+		}
 	}
-	return mofang.Catalog(ctx, products, func(ctx context.Context, p mofang.Object) mofang.Object {
-		result, _ := s.Get(ctx, "/cart/get_product_config", url.Values{"pid": {p.Str("id", "pid", "product_id")}})
-		return result.Data()
-	})
+	items, err := mofang.Catalog(ctx, products, enrich)
+	if err != nil {
+		return nil, 0, err
+	}
+	return items, len(list), nil
+}
+
+func (a *Adapter) ListCatalog(ctx context.Context, ref upstream.AccountRef) ([]upstream.CatalogItem, error) {
+	items, _, err := a.fetchCatalog(ctx, ref, true)
+	return items, err
+}
+
+func (a *Adapter) TestCatalog(ctx context.Context, ref upstream.AccountRef) (upstream.CatalogOverview, error) {
+	items, groupCount, err := a.fetchCatalog(ctx, ref, false)
+	if err != nil {
+		return upstream.CatalogOverview{}, err
+	}
+	return upstream.CatalogOverview{Groups: groupCount, Products: len(items)}, nil
 }

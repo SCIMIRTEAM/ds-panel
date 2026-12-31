@@ -59,42 +59,48 @@ func Catalog(ctx context.Context, products []Product, enrich func(context.Contex
 	for _, p := range products {
 		id := p.Fields.Str("id", "product_id", "pid")
 		if !ValidID(id) {
-			return nil, ErrResponse
+			return nil, &upstream.CatalogError{Stage: upstream.StageValidate, Category: upstream.CatCatalogInvalid, Err: ErrResponse}
 		}
 		if seen[id] {
 			continue
 		}
 		if len(items) >= Limit {
-			return nil, ErrResponse
+			return nil, &upstream.CatalogError{Stage: upstream.StageValidate, Category: upstream.CatCatalogInvalid, Err: ErrResponse}
 		}
 		seen[id] = true
 		item := upstream.CatalogItem{RemoteSKU: id, Group: Clean(p.Group, 64), Costs: map[string]string{}, Stock: -1}
 		rows = append(rows, p.Fields)
 		items = append(items, item)
 	}
-	budget := 35 * time.Second
-	if end, ok := ctx.Deadline(); ok {
-		budget = min(budget, time.Until(end)-2*time.Second)
+	var optional context.Context
+	cancel := func() {}
+	if enrich != nil {
+		budget := 30 * time.Second
+		if end, ok := ctx.Deadline(); ok {
+			budget = min(budget, time.Until(end)-5*time.Second)
+		}
+		if budget > 0 {
+			optional, cancel = context.WithTimeout(ctx, budget)
+		}
 	}
-	optional, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	err := Parallel(ctx, len(items), func(ctx context.Context, i int) error {
 		item := &items[i]
 		p := rows[i]
 		apply(item, p)
-		if enrich != nil && optional.Err() == nil && (len(item.Costs) < 3 || len(item.Systems) == 0 || item.CPU == 0) && !p.Flag("hidden", "is_hidden") {
+		if optional != nil && optional.Err() == nil && (len(item.Costs) < 3 || len(item.Systems) == 0 || item.CPU == 0) && !p.Flag("hidden", "is_hidden") {
 			if detail := enrich(optional, p); detail != nil {
 				apply(item, detail)
 			}
 		}
 		if item.Name == "" {
-			return ErrResponse
+			return &upstream.CatalogError{Stage: upstream.StageValidate, Category: upstream.CatCatalogInvalid, Err: ErrResponse}
 		}
 		item.Available = !p.Flag("hidden", "is_hidden") && item.Stock != 0 && len(item.Costs) > 0
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, WrapStageError(upstream.StageProductConfig, err)
 	}
 	return items, nil
 }

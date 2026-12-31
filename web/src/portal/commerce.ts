@@ -166,6 +166,7 @@ export type UpstreamSummary = {
   }
   id: string; name: string; pluginId: string; status: 'enabled' | 'disabled'; syncMinutes: number
   version: number; serviceCount: number; capabilities?: CapabilitySet; mock?: MockState; rest?: RestSummary
+  lastCatalogError?: { code: string; stage?: string; status?: number; message: string; at?: string }
 }
 export type OperationSummary = {
   id: string; action: string; state: string; errorCode?: string; safeMessage?: string; attempts: number

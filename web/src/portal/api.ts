@@ -159,6 +159,7 @@ export class ApiError extends Error {
   }
 }
 export function message(err: unknown) {
+  if (err instanceof ApiError && typeof err.data.message === 'string' && err.data.message) return err.data.message
   return err instanceof Error && messages[err.message] || '请求未完成，请检查连接后重试。'
 }
 export function date(value: string) {

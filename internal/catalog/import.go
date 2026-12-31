@@ -59,6 +59,7 @@ type Directory struct {
 	Imported  map[string]string      `json:"imported"`
 	Groups    []string               `json:"groups"`
 	History   []SyncRecord           `json:"history"`
+	LastError *upstream.CatalogIssue `json:"lastError,omitempty"`
 }
 
 // Only the latest mapping of each product participates. Include pre-existing
@@ -123,19 +124,41 @@ func (s Store) Directory(ctx context.Context, account string) (Directory, error)
 	if err = s.Tx.QueryRowContext(ctx, "SELECT ARRAY(SELECT name FROM product_groups ORDER BY name)").Scan(pq.Array(&d.Groups)); err != nil {
 		return d, err
 	}
-	rows, err := s.Tx.QueryContext(ctx, `SELECT synced_at,scheduled,success,checked,changed,sold_out FROM catalog_sync_log WHERE account_id=$1 ORDER BY synced_at DESC LIMIT 10`, account)
+	rows, err := s.Tx.QueryContext(ctx, `SELECT synced_at,scheduled,success,checked,changed,sold_out,coalesce(error_code,'') FROM catalog_sync_log WHERE account_id=$1 ORDER BY synced_at DESC LIMIT 10`, account)
 	if err != nil {
 		return d, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var entry SyncRecord
-		if err = rows.Scan(&entry.At, &entry.Scheduled, &entry.Success, &entry.Checked, &entry.Changed, &entry.SoldOut); err != nil {
+		if err = rows.Scan(&entry.At, &entry.Scheduled, &entry.Success, &entry.Checked, &entry.Changed, &entry.SoldOut, &entry.ErrorCode); err != nil {
 			return d, err
+		}
+		if entry.ErrorCode != "" {
+			entry.Error = upstream.CatalogFailureMessage(entry.ErrorCode)
 		}
 		d.History = append(d.History, entry)
 	}
-	return d, rows.Err()
+	if err = rows.Err(); err != nil {
+		return d, err
+	}
+	rows.Close()
+	var code, stage sql.NullString
+	var status sql.NullInt64
+	var at sql.NullTime
+	err = s.Tx.QueryRowContext(ctx, `SELECT last_error_code,last_error_stage,last_error_status,last_error_at FROM upstream_catalogs WHERE account_id=$1`, account).Scan(&code, &stage, &status, &at)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return d, err
+	}
+	if code.Valid && code.String != "" {
+		issue := &upstream.CatalogIssue{Code: code.String, Stage: stage.String, Status: int(status.Int64), Message: upstream.CatalogFailureMessage(code.String)}
+		if at.Valid {
+			t := at.Time.UTC()
+			issue.At = &t
+		}
+		d.LastError = issue
+	}
+	return d, nil
 }
 
 type ImportInput struct {

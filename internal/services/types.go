@@ -182,17 +182,18 @@ type Operation struct {
 }
 
 type UpstreamSummary struct {
-	Mofang       *mofang.Summary         `json:"mofang,omitempty"`
-	ID           string                  `json:"id"`
-	Name         string                  `json:"name"`
-	PluginID     string                  `json:"pluginId"`
-	Status       string                  `json:"status"`
-	SyncMinutes  int                     `json:"syncMinutes"`
-	Version      int64                   `json:"version"`
-	ServiceCount int                     `json:"serviceCount"`
-	Capabilities *upstream.CapabilitySet `json:"capabilities,omitempty"`
-	Mock         *mock.State             `json:"mock,omitempty"`
-	Rest         *rest.ConfigSummary     `json:"rest,omitempty"`
+	Mofang           *mofang.Summary         `json:"mofang,omitempty"`
+	ID               string                  `json:"id"`
+	Name             string                  `json:"name"`
+	PluginID         string                  `json:"pluginId"`
+	Status           string                  `json:"status"`
+	SyncMinutes      int                     `json:"syncMinutes"`
+	Version          int64                   `json:"version"`
+	ServiceCount     int                     `json:"serviceCount"`
+	Capabilities     *upstream.CapabilitySet `json:"capabilities,omitempty"`
+	Mock             *mock.State             `json:"mock,omitempty"`
+	Rest             *rest.ConfigSummary     `json:"rest,omitempty"`
+	LastCatalogError *upstream.CatalogIssue  `json:"lastCatalogError,omitempty"`
 }
 
 type RenewInput struct {

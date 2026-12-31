@@ -708,23 +708,48 @@ func defaultMsg(msg, fallback string) string {
 	return msg
 }
 
+func classifyCatalogTransportErr(err error, status int) error {
+	cat := upstream.CatUpstreamUnreachable
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		cat = upstream.CatTimeout
+	case errors.Is(err, platform.ErrResponseTooLarge):
+		cat = upstream.CatResponseTooLarge
+	case errors.Is(err, platform.ErrRedirectBlocked), errors.Is(err, platform.ErrSSRFBlocked),
+		errors.Is(err, platform.ErrLocalForbidden), errors.Is(err, platform.ErrEndpointUnauthorized),
+		errors.Is(err, platform.ErrEndpointDisabled), errors.Is(err, platform.ErrInvalidOutboundPath):
+		cat = upstream.CatEndpointInvalid
+	}
+	return &upstream.CatalogError{Stage: upstream.StageGroups, Category: cat, HTTPStatus: status, Err: err}
+}
+
 func (a *Adapter) ListCatalog(ctx context.Context, account upstream.AccountRef) ([]upstream.CatalogItem, error) {
 	acc, err := a.load(ctx, account.AccountID)
 	if err != nil {
-		return nil, err
+		return nil, classifyCatalogTransportErr(err, 0)
 	}
 	defer clear(acc.Secret)
 	resp, err := a.call(ctx, acc, http.MethodGet, "/catalog", "", "", 0, nil)
 	if err != nil {
-		return nil, err
+		return nil, classifyCatalogTransportErr(err, resp.StatusCode)
 	}
 	switch resp.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return nil, &upstream.CatalogError{Stage: upstream.StageLogin, Category: upstream.CatAuthFailed, HTTPStatus: resp.StatusCode, Err: errors.New("catalog authentication failed")}
 	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
 		return nil, upstream.ErrUnsupported
 	case http.StatusOK:
 		items, err := upstream.DecodeCatalog(resp.Body)
 		if err != nil {
-			return nil, err
+			if !json.Valid(resp.Body) {
+				ct := strings.ToLower(resp.Headers.Get("Content-Type"))
+				trimmed := strings.ToLower(strings.TrimSpace(string(resp.Body[:min(len(resp.Body), 128)])))
+				if strings.Contains(ct, "text/html") || strings.HasPrefix(trimmed, "<!doctype html") || strings.HasPrefix(trimmed, "<html") {
+					return nil, &upstream.CatalogError{Stage: upstream.StageGroups, Category: upstream.CatEndpointInvalid, HTTPStatus: resp.StatusCode, Err: err}
+				}
+				return nil, &upstream.CatalogError{Stage: upstream.StageGroups, Category: upstream.CatUpstreamUnrecognized, HTTPStatus: resp.StatusCode, Err: err}
+			}
+			return nil, &upstream.CatalogError{Stage: upstream.StageValidate, Category: upstream.CatCatalogInvalid, HTTPStatus: resp.StatusCode, Err: err}
 		}
 		for i, item := range items {
 			costs := map[string]string{}
@@ -737,6 +762,20 @@ func (a *Adapter) ListCatalog(ctx context.Context, account upstream.AccountRef) 
 		}
 		return items, nil
 	default:
-		return nil, errors.New("catalog request failed")
+		return nil, &upstream.CatalogError{Stage: upstream.StageGroups, Category: upstream.CatUpstreamUnrecognized, HTTPStatus: resp.StatusCode, Err: errors.New("catalog request failed")}
 	}
+}
+
+func (a *Adapter) TestCatalog(ctx context.Context, account upstream.AccountRef) (upstream.CatalogOverview, error) {
+	items, err := a.ListCatalog(ctx, account)
+	if err != nil {
+		return upstream.CatalogOverview{}, err
+	}
+	groups := map[string]bool{}
+	for _, item := range items {
+		if item.Group != "" {
+			groups[item.Group] = true
+		}
+	}
+	return upstream.CatalogOverview{Groups: len(groups), Products: len(items)}, nil
 }

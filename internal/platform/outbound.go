@@ -19,6 +19,7 @@ import (
 const (
 	DefaultMaxRequestBytes  = 64 << 10  // 64 KiB
 	DefaultMaxResponseBytes = 256 << 10 // 256 KiB
+	MaxAllowedResponseBytes = 16 << 20  // 16 MiB absolute ceiling for per-request overrides
 	DefaultOutboundTimeout  = 10 * time.Second
 	MaxOutboundTimeout      = 20 * time.Second
 	DefaultMaxConcurrency   = 8
@@ -37,29 +38,29 @@ var (
 )
 
 var blockedPrefixes = mustPrefixes(
-	"0.0.0.0/8",          // RFC 1122 "this network"
-	"10.0.0.0/8",         // RFC 1918
-	"100.64.0.0/10",      // RFC 6598 CGNAT / cloud internal metadata (e.g. 100.100.100.200)
-	"127.0.0.0/8",        // Loopback
-	"169.254.0.0/16",     // Link-local / cloud metadata (169.254.169.254)
-	"172.16.0.0/12",      // RFC 1918
-	"192.0.0.0/24",       // IETF protocol assignments
-	"192.0.2.0/24",       // TEST-NET-1
-	"192.168.0.0/16",     // RFC 1918
-	"198.18.0.0/15",      // Benchmarking
-	"198.51.100.0/24",    // TEST-NET-2
-	"203.0.113.0/24",     // TEST-NET-3
-	"224.0.0.0/4",        // Multicast
-	"240.0.0.0/4",        // Reserved / broadcast
-	"::/128",             // Unspecified
-	"::1/128",            // Loopback
-	"64:ff9b::/96",       // NAT64 well-known prefix
-	"64:ff9b:1::/48",     // NAT64 local-use
-	"100::/64",           // Discard-only
-	"2001:db8::/32",      // Documentation
-	"fc00::/7",           // Unique local IPv6
-	"fe80::/10",          // Link-local IPv6
-	"ff00::/8",           // Multicast IPv6
+	"0.0.0.0/8",       // RFC 1122 "this network"
+	"10.0.0.0/8",      // RFC 1918
+	"100.64.0.0/10",   // RFC 6598 CGNAT / cloud internal metadata (e.g. 100.100.100.200)
+	"127.0.0.0/8",     // Loopback
+	"169.254.0.0/16",  // Link-local / cloud metadata (169.254.169.254)
+	"172.16.0.0/12",   // RFC 1918
+	"192.0.0.0/24",    // IETF protocol assignments
+	"192.0.2.0/24",    // TEST-NET-1
+	"192.168.0.0/16",  // RFC 1918
+	"198.18.0.0/15",   // Benchmarking
+	"198.51.100.0/24", // TEST-NET-2
+	"203.0.113.0/24",  // TEST-NET-3
+	"224.0.0.0/4",     // Multicast
+	"240.0.0.0/4",     // Reserved / broadcast
+	"::/128",          // Unspecified
+	"::1/128",         // Loopback
+	"64:ff9b::/96",    // NAT64 well-known prefix
+	"64:ff9b:1::/48",  // NAT64 local-use
+	"100::/64",        // Discard-only
+	"2001:db8::/32",   // Documentation
+	"fc00::/7",        // Unique local IPv6
+	"fe80::/10",       // Link-local IPv6
+	"ff00::/8",        // Multicast IPv6
 )
 
 func mustPrefixes(cidrs ...string) []netip.Prefix {
@@ -145,15 +146,16 @@ func ValidateEndpointPolicy(ep EndpointPolicy, environment string) (*url.URL, er
 // authorized endpoint policy. AuthHeaderValue is injected only into the wire
 // request and is never logged or echoed in errors.
 type OutboundRequest struct {
-	Endpoint        EndpointPolicy
-	Method          string
-	Path            string // relative path starting with "/"
-	Query           url.Values
-	Headers         map[string]string
-	AuthHeaderName  string
-	AuthHeaderValue string
-	Body            []byte
-	Timeout         time.Duration
+	Endpoint         EndpointPolicy
+	Method           string
+	Path             string // relative path starting with "/"
+	Query            url.Values
+	Headers          map[string]string
+	AuthHeaderName   string
+	AuthHeaderValue  string
+	Body             []byte
+	Timeout          time.Duration
+	MaxResponseBytes int // Optional per-request body limit, capped by MaxAllowedResponseBytes.
 }
 
 type OutboundResponse struct {
@@ -281,6 +283,9 @@ func validMethod(m string) bool {
 // Do executes a single restricted HTTP request against an authorized endpoint.
 func (p *OutboundProxy) Do(ctx context.Context, req OutboundRequest) (OutboundResponse, error) {
 	reqMax, respMax, defTimeout, concLimit := p.limits()
+	if req.MaxResponseBytes > respMax {
+		respMax = min(req.MaxResponseBytes, MaxAllowedResponseBytes)
+	}
 	if !validMethod(req.Method) || validateRelativePath(req.Path) != nil {
 		return OutboundResponse{}, ErrInvalidOutboundPath
 	}
@@ -330,7 +335,8 @@ func (p *OutboundProxy) Do(ctx context.Context, req OutboundRequest) (OutboundRe
 		}
 	}
 
-	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 0}
+	connTimeout := min(timeout, 10*time.Second)
+	dialer := &net.Dialer{Timeout: connTimeout, KeepAlive: 0}
 	dialContext := func(dctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
@@ -393,7 +399,7 @@ func (p *OutboundProxy) Do(ctx context.Context, req OutboundRequest) (OutboundRe
 		TLSClientConfig:       tlsCfg,
 		DisableKeepAlives:     true,
 		MaxIdleConns:          0,
-		TLSHandshakeTimeout:   5 * time.Second,
+		TLSHandshakeTimeout:   connTimeout,
 		ResponseHeaderTimeout: timeout,
 		Proxy:                 nil, // Never allow environment HTTP_PROXY to bypass SSRF policy.
 	}
@@ -744,6 +750,7 @@ func (p *OutboundProxy) Download(ctx context.Context, req DownloadRequest, dst i
 // sanitizeOutboundErr ensures raw URLs, credentials, or internal IPs never leak
 // into error strings or audit logs.
 func sanitizeOutboundErr(err error) error {
+	var netErr net.Error
 	switch {
 	case errors.Is(err, ErrRedirectBlocked):
 		return ErrRedirectBlocked
@@ -761,7 +768,7 @@ func sanitizeOutboundErr(err error) error {
 		return ErrRequestTooLarge
 	case errors.Is(err, ErrOutboundConcurrency):
 		return ErrOutboundConcurrency
-	case errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
 		return fmt.Errorf("outbound request timed out: %w", context.DeadlineExceeded)
 	case errors.Is(err, context.Canceled):
 		return fmt.Errorf("outbound request canceled: %w", context.Canceled)

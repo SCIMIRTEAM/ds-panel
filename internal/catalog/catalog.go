@@ -443,6 +443,38 @@ func (s Store) accountSecret(ctx context.Context, in Account) ([]byte, error) {
 	return nil, nil
 }
 
+// SavedCredentials decrypts the stored secret for read-only connection tests.
+// It never writes to the database and requires the account plugin to match.
+func (s Store) SavedCredentials(ctx context.Context, id, plugin string) (apiSecret, operatePassword string, err error) {
+	if !ValidID(id) {
+		return "", "", invalid
+	}
+	scope := "upstream_account:" + id
+	var storedPlugin string
+	var nonce, cipher []byte
+	err = s.Tx.QueryRowContext(ctx, `SELECT a.plugin_id,s.nonce,s.ciphertext FROM upstream_accounts a
+ JOIN secrets s ON s.id=a.secret_ref AND s.scope=$3 WHERE a.id=$1 AND a.plugin_id=$2`, id, plugin, scope).Scan(&storedPlugin, &nonce, &cipher)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	raw, err := s.Vault.OpenSecret(scope, nonce, cipher)
+	if err != nil {
+		return "", "", err
+	}
+	defer clear(raw)
+	if mofang.Builtin(plugin) {
+		var c mofang.Credentials
+		if json.Unmarshal(raw, &c) != nil {
+			return "", "", invalid
+		}
+		return c.APISecret, c.OperatePassword, nil
+	}
+	return string(raw), "", nil
+}
+
 type row interface{ Scan(...any) error }
 
 func readProduct(r row) (Product, error) {

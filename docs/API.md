@@ -101,6 +101,7 @@
 | --- | --- | --- |
 | GET | `admin/upstreams` | 上游账号、能力和端点 |
 | POST | `admin/upstreams` | 创建或编辑上游账号 |
+| POST | `admin/upstreams/test` | 只读测试连接：用当前表单值登录并返回 `{ok, groups, products}` 或 `{ok:false, message}` |
 | POST | `admin/upstreams/endpoints` | 添加、启用或停用授权端点 |
 | POST | `admin/upstreams/mock` | 修改演示站点的模拟行为 |
 | GET | `services`、`admin/services` | 查询服务列表，或通过 `id` 读取单个服务 |
@@ -113,6 +114,10 @@
 | POST | `admin/operations/lookup`、`admin/operations/link`、`admin/operations/retry`、`admin/operations/refund`、`admin/operations/close` | 处理结果不确定的操作 |
 
 `POST admin/upstreams` 支持 `pluginId` 为 `mofang-finance` 或 `mofang-v10`。提交 `name`、`status`、`endpointId`、`username`、`apiSecret` 和可选的 `timeoutSeconds`（3 至 60）。魔方财务支持 `apiMode`（默认 `auto`，可选 `legacy`、`v1`）；魔方 V10 支持 `gateway`（留空默认余额 `credit`，支持字母、数字、下划线和短横线，编辑时省略保留原值）和 `operatePassword`。编辑时带上 `id` 和 `version`，凭据留空保留原值。读取时 `mofang` 只包含非敏感配置和凭据是否已配置，能力集中 `terminationRequest` 表示支持申请停用。`POST admin/services/terminate` 对魔方 V10 提交上游停用申请（非立即删除），对魔方财务返回不支持。目录接口缺失时拉取返回 422 和 `catalog_unsupported`。
+
+`POST admin/upstreams/test` 支持 `mofang-finance`、`mofang-v10` 和 `generic-rest`。提交表单中的 `pluginId`、`endpointId`、`username`、`apiSecret` 及对应配置（`apiMode`、`timeoutSeconds` 或 `rest`），编辑已有账号可带 `id` 并在 `apiSecret` 留空时读取已保存密钥。填入新密钥或操作密码时要求近期身份复核（与 `POST admin/upstreams` 一致）。测试只发起登录和目录读取，不修改本地账号数据，也不下单。成功返回 `{"ok":true,"groups":N,"products":M}`；失败返回 HTTP 200 与 `{"ok":false,"message":"登录失败",...}` 等具体原因。
+
+拉取失败返回 HTTP 502 `{"error":"catalog_failed","message":"…","category":"…","stage":"…"}`，`message` 为简短中文原因。失败原因同时写入 `upstream_catalogs` 的最近错误字段，刷新后可通过 `GET admin/catalog` 的 `lastError` 和 `GET admin/upstreams` 的 `lastCatalogError` 读取，下一次完整拉取成功后清除；定时/手动同步失败记录中的 `error` 字段同样包含该原因。服务端日志只记录账号 ID、阶段、错误类别与 HTTP 状态，不记录密钥、JWT、密码或响应正文。
 
 ## 插件与市场
 
