@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -17,16 +18,27 @@ import (
 )
 
 var (
-	ErrResponse = errors.New("invalid member API response")
-	errAuth     = errors.New("member API authentication failed")
-	ErrMissing  = errors.New("member API route missing")
-	errRejected = errors.New("member API rejected request")
+	ErrResponse     = errors.New("invalid member API response")
+	errAuth         = errors.New("member API authentication failed")
+	ErrMissing      = errors.New("member API route missing")
+	ErrHTTPMissing  = fmt.Errorf("HTTP 404: %w", ErrMissing)
+	ErrMethod       = errors.New("member API method unavailable")
+	errBusinessAuth = fmt.Errorf("business status: %w", errAuth)
+	errRejected     = errors.New("member API rejected request")
 )
 
 // Object keeps numeric IDs and prices lossless across API variants.
 type Object map[string]any
 
-func Obj(v any) Object { o, _ := v.(map[string]any); return o }
+func Obj(v any) Object {
+	switch x := v.(type) {
+	case Object:
+		return x
+	case map[string]any:
+		return x
+	}
+	return nil
+}
 func Text(v any) string {
 	switch x := v.(type) {
 	case json.Number:
@@ -95,10 +107,11 @@ func (o Object) Rows(keys ...string) []any {
 
 type Client struct {
 	UnsupportedOperations
-	Plugin   string
-	Load     Loader
-	Proxy    *platform.OutboundProxy
-	sessions sync.Map
+	Plugin     string
+	Load       Loader
+	Proxy      *platform.OutboundProxy
+	sessions   sync.Map
+	operations sync.Map
 }
 
 func (c *Client) Version() string { return c.Plugin + "/v1" }
@@ -108,6 +121,7 @@ func (c *Client) Capabilities(context.Context, upstream.AccountRef) (upstream.Ca
 
 type cachedLogin struct {
 	sync.Mutex
+	generation  uint64
 	version     int64
 	endpoint    platform.EndpointPolicy
 	token, mode string
@@ -134,11 +148,26 @@ func (c *Client) Open(ctx context.Context, id string) (*Session, error) {
 	}
 	entry, _ := c.sessions.LoadOrStore(id, &cachedLogin{})
 	s := &Session{client: c, account: a, login: entry.(*cachedLogin)}
-	_, s.Mode, err = s.authenticate(ctx)
+	_, s.Mode, _, err = s.authenticate(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return s, nil
+}
+
+func (s *Session) Gateway() string {
+	if s.account.Gateway != "" {
+		return s.account.Gateway
+	}
+	return "credit"
+}
+
+func (s *Session) WithSecurityVerification(body Object) Object {
+	if v := s.account.Credentials.OperatePassword; v != "" {
+		body["security_verify_method"] = "operate_password"
+		body["security_verify_value"] = v
+	}
+	return body
 }
 
 func (s *Session) WithOperatePassword(body Object) Object {
@@ -148,13 +177,13 @@ func (s *Session) WithOperatePassword(body Object) Object {
 	return body
 }
 
-func (s *Session) authenticate(ctx context.Context) (string, string, error) {
+func (s *Session) authenticate(ctx context.Context) (string, string, uint64, error) {
 	l := s.login
 	l.Lock()
 	defer l.Unlock()
 	a := s.account
 	if l.version == a.Version && l.endpoint == a.Endpoint && l.token != "" && time.Now().Before(l.until) {
-		return l.token, l.mode, nil
+		return l.token, l.mode, l.generation, nil
 	}
 	mode := a.APIMode
 	var res Object
@@ -176,17 +205,18 @@ func (s *Session) authenticate(ctx context.Context) (string, string, error) {
 		}
 	}
 	if err != nil {
-		return "", "", errAuth
+		return "", "", 0, errAuth
 	}
 	token := res.Data().Str("jwt")
 	if token == "" && mode != "v10" {
 		token = res.Str("jwt")
 	}
 	if token == "" || len(token) > 16384 || strings.ContainsAny(token, "\r\n\x00") {
-		return "", "", errAuth
+		return "", "", 0, errAuth
 	}
-	l.token, l.mode, l.version, l.endpoint, l.until = token, mode, a.Version, a.Endpoint, time.Now().Add(15*time.Minute)
-	return token, mode, nil
+	l.generation++
+	l.token, l.mode, l.version, l.endpoint, l.until = token, mode, a.Version, a.Endpoint, time.Now().Add(100*time.Minute)
+	return token, mode, l.generation, nil
 }
 
 func (s *Session) Get(ctx context.Context, path string, q url.Values) (Object, error) {
@@ -201,10 +231,15 @@ func (s *Session) call(ctx context.Context, path string, q url.Values, body any)
 		path = "/console/v1" + path
 		scheme = "Bearer "
 	}
-	for range 2 {
-		token, mode, err := s.authenticate(ctx)
+	for attempt := range 2 {
+		token, mode, generation, err := s.authenticate(ctx)
 		if err != nil || mode != s.Mode {
 			return nil, errAuth
+		}
+		if attempt > 0 && body != nil {
+			if f, ok := ctx.Value(flowKey{}).(*Flow); ok && !f.Mark(ctx, f.Step) {
+				return nil, ErrResponse
+			}
 		}
 		result, err := s.send(ctx, path, q, body, scheme+token)
 		if err == nil && body == nil {
@@ -216,10 +251,18 @@ func (s *Session) call(ctx context.Context, path string, q url.Values, body any)
 			return result, err
 		}
 		s.login.Lock()
-		if s.login.token == token {
+		if s.login.generation == generation {
 			s.login.token = ""
 		}
 		s.login.Unlock()
+		// A business 401 may arrive after a mutation. Refresh for read-only
+		// reconciliation, but never replay that write.
+		if body != nil && errors.Is(err, errBusinessAuth) {
+			if attempt == 0 {
+				_, _, _, _ = s.authenticate(ctx)
+			}
+			return nil, ErrResponse
+		}
 	}
 	return nil, errAuth
 }
@@ -258,7 +301,20 @@ func (s *Session) send(ctx context.Context, path string, q url.Values, body any,
 	case 401:
 		return nil, errAuth
 	case 404:
-		return nil, ErrMissing
+		return nil, ErrHTTPMissing
+	case 405:
+		return nil, ErrMethod
+	}
+	if resp.StatusCode == 400 || resp.StatusCode == 403 || resp.StatusCode == 422 {
+		var rejected Object
+		dec := json.NewDecoder(bytes.NewReader(resp.Body))
+		dec.UseNumber()
+		if json.Valid(resp.Body) && dec.Decode(&rejected) == nil && rejected != nil {
+			if code := rejected.Int("status"); code >= 400 && code < 500 && code != 401 && code != 404 {
+				return nil, errRejected
+			}
+		}
+		return nil, ErrResponse
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, ErrResponse
@@ -269,15 +325,19 @@ func (s *Session) send(ctx context.Context, path string, q url.Values, body any,
 	if !json.Valid(resp.Body) || dec.Decode(&result) != nil || result == nil {
 		return nil, ErrResponse
 	}
-	switch result.Str("status") {
+	switch strings.ToLower(result.Str("status")) {
 	case "401":
-		return nil, errAuth
+		return nil, errBusinessAuth
 	case "404":
 		return nil, ErrMissing
-	case "200", "201":
+	case "1001":
+		if s.Mode == "v1" && strings.HasPrefix(path, "/v1/invoices/") && strings.HasSuffix(path, "/fund") {
+			return result, nil
+		}
+	case "200", "201", "success":
 		return result, nil
 	case "":
-		if body == nil || result.Str("jwt") != "" || result.Data().Str("jwt") != "" {
+		if body == nil || auth == "" && (result.Str("jwt") != "" || result.Data().Str("jwt") != "") {
 			return result, nil
 		}
 	}
@@ -299,7 +359,7 @@ func redactText(v any, key string, secrets []string) any {
 		}
 	case string:
 		switch key {
-		case "name", "product_name", "description", "desc", "product_description", "group_name", "product_group_name", "region", "area", "location", "option_name", "optionname", "label", "os_name", "image_name", "title", "value", "option_value", "default_value", "default", "systems", "os_list", "images", "image", "os", "image_list", "sub", "suboptions", "sub_options", "options", "children":
+		case "name", "product_name", "description", "desc", "product_description", "group_name", "product_group_name", "region", "area", "location", "option_name", "optionname", "label", "os_name", "image_name", "title", "value", "option_value", "default_value", "default", "systems", "os_list", "images", "image", "os", "image_list", "config_groups", "configoption", "config_options", "configoptions", "config_option", "option", "options", "sub", "suboptions", "sub_options", "sub_options_list", "sub_option", "children", "list", "os_groups", "image_groups":
 			for _, secret := range secrets {
 				if secret != "" {
 					x = strings.ReplaceAll(x, secret, "＊＊＊")
@@ -309,4 +369,25 @@ func redactText(v any, key string, secrets []string) any {
 		}
 	}
 	return v
+}
+
+// PayInvoice uses the legacy route only for an explicit HTTP route miss.
+// A business status, transport failure or invalid page is never a fallback signal.
+func (s *Session) PayInvoice(ctx context.Context, id string) (Object, error) {
+	n, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || n <= 0 {
+		return nil, ErrResponse
+	}
+	if s.Mode == "v1" {
+		return s.call(ctx, "/v1/invoices/"+id+"/fund", nil, url.Values{"id": {id}})
+	}
+	res, err := s.Post(ctx, "/apply_credit", Object{"invoiceid": n, "use_credit": 1, "enough": 1})
+	if !errors.Is(err, ErrHTTPMissing) && !errors.Is(err, ErrMethod) {
+		return res, err
+	}
+	f, ok := ctx.Value(flowKey{}).(*Flow)
+	if !ok || !f.Mark(ctx, "paying") {
+		return nil, ErrResponse
+	}
+	return s.Post(ctx, "/invoice/pay", Object{"invoice_id": id, "gateway": "credit", "use_credit": 1})
 }

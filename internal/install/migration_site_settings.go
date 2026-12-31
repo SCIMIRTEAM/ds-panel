@@ -19,6 +19,6 @@ func applySiteSettings(ctx context.Context, tx *sql.Tx, user string) error {
 			return err
 		}
 	}
-	_, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version,checksum) VALUES(14,$1)", digest([]byte(migrations.SiteSettings)))
+	_, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version,checksum) VALUES(15,$1)", digest([]byte(migrations.SiteSettings)))
 	return err
 }

@@ -226,7 +226,18 @@ func applyMofang(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-const latestSchema = 14
+func applyOperationCheckpoint(ctx context.Context, tx *sql.Tx, user string) error {
+	if _, err := tx.ExecContext(ctx, migrations.OperationCheckpoint); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "GRANT UPDATE(checkpoint) ON service_operations TO "+pq.QuoteIdentifier(user)); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version,checksum) VALUES(14,$1)", digest([]byte(migrations.OperationCheckpoint)))
+	return err
+}
+
+const latestSchema = 15
 
 func schemaVersion(ctx context.Context, q queryer) int {
 	var count int
@@ -235,7 +246,7 @@ func schemaVersion(ctx context.Context, q queryer) int {
 	if err != nil || count > latestSchema || len(checksums) != count {
 		return 0
 	}
-	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream, migrations.Plugins, migrations.Payments, migrations.GenericRest, migrations.SupportContent, migrations.ThemesMarket, migrations.Domains, migrations.CatalogImport, migrations.Mofang, migrations.SiteSettings}
+	sources := [latestSchema]string{migrations.Initial, migrations.Identity, migrations.Catalog, migrations.Ledger, migrations.Upstream, migrations.Plugins, migrations.Payments, migrations.GenericRest, migrations.SupportContent, migrations.ThemesMarket, migrations.Domains, migrations.CatalogImport, migrations.Mofang, migrations.OperationCheckpoint, migrations.SiteSettings}
 	for i, sum := range checksums {
 		if sum != digest([]byte(sources[i])) {
 			return 0
@@ -360,10 +371,15 @@ func (s Store) Upgrade(ctx context.Context, user, file string) error {
 			}
 			fallthrough
 		case 13:
+			if applyOperationCheckpoint(ctx, tx, c.Connection.User) != nil {
+				return ErrUpgrade
+			}
+			fallthrough
+		case 14:
 			if applySiteSettings(ctx, tx, c.Connection.User) != nil {
 				return ErrUpgrade
 			}
-			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','014','success',gen_random_uuid())`); err != nil {
+			if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(action,target,outcome,request_id) VALUES('site.upgrade','015','success',gen_random_uuid())`); err != nil {
 				return ErrUpgrade
 			}
 		default:

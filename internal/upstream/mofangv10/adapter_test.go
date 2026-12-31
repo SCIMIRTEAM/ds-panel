@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -161,14 +162,239 @@ func TestConsole(t *testing.T) {
 	caps, _ := a.Capabilities(ctx, upstream.AccountRef{})
 	_, e1 := a.Suspend(ctx, upstream.SuspendRequest{})
 	_, e2 := a.Resume(ctx, upstream.ResumeRequest{})
-	_, e3 := a.Terminate(ctx, upstream.TerminateRequest{})
+
 	_, e4 := a.LookupOperation(ctx, upstream.OperationRef{})
-	if caps.Terminate || caps.Suspend || caps.Resume || caps.AsyncQuery || !caps.Power || !caps.Reinstall {
+	if !caps.TerminationRequest || caps.Terminate || caps.Suspend || caps.Resume || caps.AsyncQuery || !caps.Power || !caps.Reinstall {
 		t.Fatal("capabilities")
 	}
-	for _, e := range []error{e0, e1, e2, e3, e4} {
+	for _, e := range []error{e0, e1, e2, e4} {
 		if !errors.Is(e, upstream.ErrUnsupported) {
 			t.Error("unsupported operation")
 		}
+	}
+}
+
+func TestV10GatewayRenewModesCheckpointsAndTerminationRequest(t *testing.T) {
+	ctx := t.Context()
+	secret, op, token := rand.Text(), rand.Text(), rand.Text()
+	var logins, settles, pays, renews, refunds atomic.Int32
+	var customGateway, operatePass, hostStatus, refundGetMode, refundPostMode, renewMode, payMode atomic.Value
+	customGateway.Store("wallet_v2")
+	operatePass.Store(op)
+	hostStatus.Store("Active")
+	refundGetMode.Store("none")
+	refundPostMode.Store("ok")
+	renewMode.Store("direct_advanced")
+	payMode.Store("ok")
+	var dueTime atomic.Int64
+	dueTime.Store(2000000000)
+	var lastGateway string
+	var lastRefundBody map[string]any
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]any
+		if r.Method == "POST" {
+			_ = json.NewDecoder(r.Body).Decode(&b)
+		}
+		if r.URL.Path == "/api/v1/auth" {
+			time.Sleep(10 * time.Millisecond)
+			logins.Add(1)
+			fmt.Fprintf(w, `{"status":"success","data":{"jwt":%q}}`, token)
+			return
+		}
+		switch strings.TrimPrefix(r.URL.Path, "/console/v1") {
+		case "/product/settle":
+			settles.Add(1)
+			fmt.Fprint(w, `{"status":"200","data":{"order_id":31,"status":"Unpaid"}}`)
+		case "/pay":
+			pays.Add(1)
+			lastGateway, _ = b["gateway"].(string)
+			if payMode.Load().(string) == "html" {
+				fmt.Fprintf(w, `<html><body>err %s %s</body></html>`, secret, op)
+				return
+			}
+			fmt.Fprint(w, `{"status":"success","code":"Paid"}`)
+		case "/order/31":
+			fmt.Fprint(w, `{"status":200,"data":{"status":"Paid","hosts":[{"id":9}]}}`)
+		case "/host/9":
+			fmt.Fprintf(w, `{"status":200,"data":{"host":{"status":%q,"due_time":%d}}}`, hostStatus.Load().(string), dueTime.Load())
+		case "/host/9/renew":
+			if r.Method == "GET" {
+				fmt.Fprint(w, `{"status":200,"data":{"billing_cycles":[{"billing_cycle":"monthly"}]}}`)
+				return
+			}
+			renews.Add(1)
+			switch renewMode.Load().(string) {
+			case "direct_advanced":
+				dueTime.Store(2100000000)
+				fmt.Fprint(w, `{"status":200,"data":{}}`)
+			case "direct_unchanged":
+				fmt.Fprint(w, `{"status":200,"data":{}}`)
+			case "with_order":
+				dueTime.Store(2200000000)
+				fmt.Fprint(w, `{"status":200,"data":{"order_id":32}}`)
+			}
+		case "/refund/host/9/refund":
+			switch refundGetMode.Load().(string) {
+			case "404":
+				http.NotFound(w, r)
+			case "pending":
+				fmt.Fprint(w, `{"status":200,"data":{"refund_record":{"status":"Pending"}}}`)
+			default:
+				fmt.Fprint(w, `{"status":200,"data":{"refund_record":null}}`)
+			}
+		case "/refund":
+			refunds.Add(1)
+			lastRefundBody = b
+			switch refundPostMode.Load().(string) {
+			case "404":
+				http.NotFound(w, r)
+			case "need_verify":
+				fmt.Fprintf(w, `{"status":200,"data":{"need_security_verify":true,"secret":%q}}`, op)
+			default:
+				fmt.Fprint(w, `{"status":200,"data":{"id":701}}`)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	a := New(func(context.Context, string) (mofang.Account, error) {
+		return mofang.Account{
+			Config:      mofang.Config{Username: "演示", Gateway: customGateway.Load().(string)},
+			Endpoint:    platform.EndpointPolicy{ID: "v10", BaseURL: srv.URL, Status: "enabled", AllowLocal: true},
+			Credentials: mofang.Credentials{APISecret: secret, OperatePassword: operatePass.Load().(string)},
+		}, nil
+	}, &platform.OutboundProxy{Environment: "demo"})
+
+	// 1. Concurrent login singleflight.
+	var wg sync.WaitGroup
+	for range 6 {
+		wg.Go(func() {
+			if _, err := a.SyncStatus(ctx, upstream.InstanceRef{AccountID: "a", RemoteID: "9"}); err != nil {
+				t.Errorf("concurrent sync: %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	if logins.Load() != 1 {
+		t.Fatalf("expected 1 login, got %d", logins.Load())
+	}
+
+	// 2. Provision with custom gateway + checkpoint recovery after HTML pay response (no duplicate settle/pay).
+	var saved mofang.Checkpoint
+	cpCtx := func() context.Context {
+		return mofang.WithCheckpoint(ctx, saved, func(_ context.Context, next mofang.Checkpoint) error {
+			saved = next
+			return nil
+		})
+	}
+	payMode.Store("html")
+	res, err := a.Provision(cpCtx(), upstream.ProvisionRequest{AccountID: "a", RemoteSKU: "3", Cycle: "month"})
+	if err != nil || res.Outcome != upstream.OutcomePending || saved.Step != "paying" || lastGateway != "wallet_v2" {
+		t.Fatalf("v10 pay html: res=%+v err=%v saved=%+v gw=%q", res, err, saved, lastGateway)
+	}
+	payMode.Store("ok")
+	res, err = a.Provision(cpCtx(), upstream.ProvisionRequest{AccountID: "a", RemoteSKU: "3", Cycle: "month"})
+	if err != nil || res.Outcome != upstream.OutcomeSucceeded || settles.Load() != 1 || pays.Load() != 1 {
+		t.Fatalf("v10 resume: res=%+v err=%v settles=%d pays=%d", res, err, settles.Load(), pays.Load())
+	}
+
+	// 3. Renew outcome A: no order_id -> skips /pay, checks due_time advanced.
+	saved = mofang.Checkpoint{}
+	prev := time.Unix(2000000000, 0)
+	renewReq := upstream.RenewRequest{Instance: upstream.InstanceRef{AccountID: "a", RemoteID: "9"}, CycleUnit: "month", PreviousExpiresAt: prev}
+	res, err = a.Renew(cpCtx(), renewReq)
+	if err != nil || res.Outcome != upstream.OutcomeSucceeded || res.ExpiresAt.Unix() != 2100000000 || pays.Load() != 1 {
+		t.Fatalf("direct renew advanced: res=%+v err=%v pays=%d", res, err, pays.Load())
+	}
+	// Direct renew when due_time did not advance stays uncertain and retry does not re-POST renew.
+	saved = mofang.Checkpoint{}
+	renewMode.Store("direct_unchanged")
+	renews.Store(0)
+	renewReq.PreviousExpiresAt = time.Unix(2100000000, 0)
+	res, _ = a.Renew(cpCtx(), renewReq)
+	if res.Outcome != upstream.OutcomeUnknown || renews.Load() != 1 || pays.Load() != 1 {
+		t.Fatalf("direct renew unchanged: res=%+v renews=%d pays=%d", res, renews.Load(), pays.Load())
+	}
+	dueTime.Store(2150000000)
+	res, _ = a.Renew(cpCtx(), renewReq)
+	if res.Outcome != upstream.OutcomeSucceeded || renews.Load() != 1 || pays.Load() != 1 {
+		t.Fatalf("direct renew recovery: res=%+v renews=%d pays=%d", res, renews.Load(), pays.Load())
+	}
+
+	// 4. Renew outcome B: returns order_id -> pays with custom gateway (and default credit when empty).
+	saved = mofang.Checkpoint{}
+	renewMode.Store("with_order")
+	customGateway.Store("")
+	renewReq.PreviousExpiresAt = time.Unix(2150000000, 0)
+	res, err = a.Renew(cpCtx(), renewReq)
+	if err != nil || res.Outcome != upstream.OutcomeSucceeded || res.ExpiresAt.Unix() != 2200000000 || lastGateway != "credit" {
+		t.Fatalf("order renew default gateway: res=%+v err=%v gw=%q", res, err, lastGateway)
+	}
+
+	// 5. Termination request: plugin 404 -> ErrUnsupported.
+	saved = mofang.Checkpoint{}
+	refundGetMode.Store("404")
+	termReq := upstream.TerminateRequest{Instance: upstream.InstanceRef{AccountID: "a", RemoteID: "9"}, ReasonCode: "admin_terminate"}
+	if _, err := a.Terminate(cpCtx(), termReq); !errors.Is(err, upstream.ErrUnsupported) {
+		t.Fatalf("expected ErrUnsupported on 404 plugin, got %v", err)
+	}
+
+	// 6. Termination request: existing pending skips POST /refund and returns pending.
+	saved = mofang.Checkpoint{}
+	refundGetMode.Store("pending")
+	refunds.Store(0)
+	res, err = a.Terminate(cpCtx(), termReq)
+	if err != nil || res.Outcome != upstream.OutcomePending || refunds.Load() != 0 {
+		t.Fatalf("existing pending should not duplicate POST: res=%+v err=%v refunds=%d", res, err, refunds.Load())
+	}
+
+	// 7. Termination request: need_security_verify is NOT treated as success and resets checkpoint.
+	saved = mofang.Checkpoint{}
+	refundGetMode.Store("none")
+	refundPostMode.Store("need_verify")
+	operatePass.Store("")
+	res, err = a.Terminate(cpCtx(), termReq)
+	if err != nil || res.Outcome != upstream.OutcomeRejected || res.ErrorCode != upstream.ErrUnauthorized || saved.Step != "" {
+		t.Fatalf("need_security_verify: res=%+v err=%v saved=%+v", res, err, saved)
+	}
+	if _, hasMethod := lastRefundBody["security_verify_method"]; hasMethod {
+		t.Fatalf("unexpected security_verify_method when operatePassword empty: %v", lastRefundBody)
+	}
+	rawRes, _ := json.Marshal(res)
+	if strings.Contains(string(rawRes), op) || strings.Contains(string(rawRes), secret) {
+		t.Fatal("secret leaked in termination result")
+	}
+
+	// 8. Termination request: with operate password -> sends host_id(int), type=Immediate, suspend_reason, security_verify_*.
+	// Pending until upstream host actually becomes Deleted (Failed/Active remain pending).
+	operatePass.Store(op)
+	refundPostMode.Store("ok")
+	refunds.Store(0)
+	res, err = a.Terminate(cpCtx(), termReq)
+	if err != nil || res.Outcome != upstream.OutcomePending || refunds.Load() != 1 {
+		t.Fatalf("submit termination request: res=%+v err=%v refunds=%d", res, err, refunds.Load())
+	}
+	if lastRefundBody["host_id"] != float64(9) || lastRefundBody["type"] != "Immediate" ||
+		lastRefundBody["suspend_reason"] != "admin_terminate" ||
+		lastRefundBody["security_verify_method"] != "operate_password" ||
+		lastRefundBody["security_verify_value"] != op {
+		t.Fatalf("bad refund body: %v", lastRefundBody)
+	}
+	// Polling while host is Active or Failed keeps pending without re-submitting.
+	for _, st := range []string{"Active", "Failed", "Fraud"} {
+		hostStatus.Store(st)
+		res, err = a.Terminate(cpCtx(), termReq)
+		if err != nil || res.Outcome != upstream.OutcomePending || refunds.Load() != 1 {
+			t.Fatalf("status %s must remain pending: res=%+v err=%v refunds=%d", st, res, err, refunds.Load())
+		}
+	}
+	// Only when upstream confirms Deleted/Terminated does Terminate succeed.
+	hostStatus.Store("Deleted")
+	res, err = a.Terminate(cpCtx(), termReq)
+	if err != nil || res.Outcome != upstream.OutcomeSucceeded || res.RemoteID != "9" || refunds.Load() != 1 {
+		t.Fatalf("confirmed termination failed: res=%+v err=%v refunds=%d", res, err, refunds.Load())
 	}
 }

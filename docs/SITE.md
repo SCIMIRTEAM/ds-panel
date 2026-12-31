@@ -26,4 +26,4 @@
 
 ## 数据库迁移
 
-已有站点升级时应用迁移 `014`（`db/migrations/014_site_settings.sql`），新建 `site_profile` 单例表并授予运行角色 `SELECT, UPDATE` 权限，同时保持 `site_settings` 对运行角色仅可读；已有站点的名称、时区和结算币种自动保留。
+已有站点升级时应用迁移 `015`（`db/migrations/015_site_settings.sql`），新建 `site_profile` 单例表并授予运行角色 `SELECT, UPDATE` 权限，同时保持 `site_settings` 对运行角色仅可读；已有站点的名称、时区和结算币种自动保留。

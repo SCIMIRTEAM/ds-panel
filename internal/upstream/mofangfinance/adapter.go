@@ -4,7 +4,7 @@ package mofangfinance
 import (
 	"context"
 	"net/url"
-	"time"
+	"strconv"
 
 	"ds-panel/internal/platform"
 	"ds-panel/internal/upstream"
@@ -23,45 +23,88 @@ func cycle(unit string) string {
 	return map[string]string{"month": "monthly", "quarter": "quarterly", "year": "annually"}[unit]
 }
 
-func pay(ctx context.Context, s *mofang.Session, d mofang.Object) bool {
-	id := d.Str("invoice_id", "invoiceid")
-	if mofang.Paid(d) || id == "" || id == "0" {
-		return true
+func pay(ctx context.Context, s *mofang.Session, id string) (mofang.Object, error) {
+	return s.PayInvoice(ctx, id)
+}
+
+func positions(v any) []int {
+	rows, ok := v.([]any)
+	if !ok {
+		rows = []any{v}
 	}
-	if !mofang.ValidID(id) {
-		return false
+	if len(rows) == 0 || len(rows) > 100 {
+		return nil
 	}
-	res, err := s.Post(ctx, "/invoice/pay", mofang.Object{"invoice_id": id, "gateway": "credit", "use_credit": 1})
-	return err == nil && res.Data().Str("code", "invoice_status") != "Unpaid"
+	out := make([]int, len(rows))
+	for i, row := range rows {
+		n, err := strconv.ParseUint(mofang.Text(row), 10, 31)
+		if err != nil {
+			return nil
+		}
+		out[i] = int(n)
+	}
+	return out
 }
 
 func (a *Adapter) Provision(ctx context.Context, r upstream.ProvisionRequest) (upstream.OperationResult, error) {
 	if !mofang.ValidID(r.RemoteSKU) || cycle(r.Cycle) == "" {
 		return mofang.Rejected(upstream.ErrInvalidRequest)
 	}
-	s, err := a.Open(ctx, r.AccountID)
-	if err != nil {
-		return mofang.Failure(err)
+	ctx, f, done := a.Begin(ctx, r.AccountID, "provision", r.OperationHeader)
+	defer done()
+	if f.Step == "confirmed" {
+		return f.Confirm(ctx, upstream.ServiceSnapshot{})
 	}
-	opts := r.Options
-	if opts == nil {
-		opts = map[string]string{}
-	}
-	cart, err := s.Post(ctx, "/cart/add_to_shop", mofang.Object{"checkout": 1, "pid": r.RemoteSKU, "billingcycle": cycle(r.Cycle), "configoption": opts})
-	if err != nil {
-		return mofang.Failure(err)
-	}
-	pos := cart.Data().Value("pos")
-	if pos == nil {
+	if f.Step == "adding" || f.Step == "settling" {
 		return mofang.Unconfirmed("")
 	}
-	order, err := s.Post(ctx, "/cart/settle", mofang.Object{"checkout": 1, "pos": pos})
+	s, err := a.Open(ctx, r.AccountID)
 	if err != nil {
-		return mofang.Failure(err)
+		return f.OpenFailure(err)
 	}
-	d := order.Data()
-	invoice := d.Str("invoice_id", "invoiceid")
-	if !mofang.ValidID(invoice) || !pay(ctx, s, d) {
+	if f.Step == "" {
+		opts := map[string]string{}
+		body := mofang.Object{"checkout": 1, "pid": r.RemoteSKU, "billingcycle": cycle(r.Cycle), "configoption": opts}
+		if r.CustomerRef != "" {
+			body["host"] = r.CustomerRef
+		}
+		for k, v := range r.Options {
+			if k == "host" {
+				body["host"] = v
+			} else {
+				opts[k] = v
+			}
+		}
+		if !f.Mark(ctx, "adding") {
+			return mofang.Unconfirmed("")
+		}
+		cart, err := s.Post(ctx, "/cart/add_to_shop", body)
+		if err != nil {
+			return f.FirstStepFailure(ctx, err)
+		}
+		posVal := cart.Data().Value("pos")
+		if posVal == nil {
+			posVal = cart.Value("pos")
+		}
+		if !f.RecordPositions(ctx, "added", positions(posVal)) {
+			return mofang.Unconfirmed("")
+		}
+	}
+	if f.Step == "added" {
+		if len(f.Positions) == 0 || !f.Mark(ctx, "settling") {
+			return mofang.Unconfirmed("")
+		}
+		order, err := s.Post(ctx, "/cart/settle", mofang.Object{"checkout": 1, "pos": f.Positions})
+		if err != nil {
+			return mofang.Unconfirmed("")
+		}
+		d := order.Data()
+		if !f.RecordOrder(ctx, "settled", d.Str("invoice_id", "invoiceid"), mofang.Paid(d)) {
+			return mofang.Unconfirmed("")
+		}
+	}
+	invoice := f.Order
+	if !mofang.ValidID(invoice) || !f.Pay(ctx, s, pay) {
 		return mofang.Unconfirmed(invoice)
 	}
 	hosts, err := s.Get(ctx, "/host/list", url.Values{"invoice_id": {invoice}})
@@ -78,44 +121,21 @@ func (a *Adapter) Provision(ctx context.Context, r upstream.ProvisionRequest) (u
 			continue
 		}
 		snap, _ := mofang.Snapshot(id, h.Str("domainstatus", "status"), h.Unix("nextduedate"))
-		if snap.ExpiresAt == nil || !snap.Found {
+		if snap.Status != upstream.StatusActive || snap.ExpiresAt == nil || !snap.Found {
 			snap, _ = details(ctx, s, id)
 		}
 		snap.RemoteID = id
-		return mofang.Confirm(snap, time.Time{}, invoice)
+		return f.Confirm(ctx, snap)
 	}
 	return mofang.Unconfirmed(invoice)
 }
 
 func (a *Adapter) Renew(ctx context.Context, r upstream.RenewRequest) (upstream.OperationResult, error) {
-	id := r.Instance.RemoteID
-	if !mofang.ValidID(id) || cycle(r.CycleUnit) == "" || r.CycleCount > 1 {
-		return mofang.Rejected(upstream.ErrInvalidRequest)
-	}
-	s, err := a.Open(ctx, r.Instance.AccountID)
-	if err != nil {
-		return mofang.Failure(err)
-	}
-	prev := r.PreviousExpiresAt
-	if prev.IsZero() {
-		snap, err := details(ctx, s, id)
-		if err != nil || snap.ExpiresAt == nil {
-			return mofang.Unconfirmed("")
-		}
-		prev = *snap.ExpiresAt
-	}
-	order, err := s.Post(ctx, "/host/renew", mofang.Object{"hostid": id, "billingcycles": cycle(r.CycleUnit)})
-	if err != nil {
-		return mofang.Failure(err)
-	}
-	invoice := order.Data().Str("invoice_id", "invoiceid")
-	if !pay(ctx, s, order.Data()) {
-		return mofang.Unconfirmed(invoice)
-	}
-	snap, _ := details(ctx, s, id)
-	snap.RemoteID = id
-	return mofang.Confirm(snap, prev, invoice)
+	return a.RenewHost(ctx, r, details, func(context.Context, *mofang.Session) (string, mofang.Object, error) {
+		return "/host/renew", mofang.Object{"hostid": r.Instance.RemoteID, "billingcycles": cycle(r.CycleUnit)}, nil
+	}, pay)
 }
+
 func details(ctx context.Context, s *mofang.Session, id string) (upstream.ServiceSnapshot, error) {
 	res, err := s.Get(ctx, "/host/details", url.Values{"host_id": {id}})
 	if err != nil {
@@ -147,7 +167,18 @@ func (a *Adapter) Reinstall(ctx context.Context, r upstream.ReinstallRequest) (u
 	if r.OSID == "" {
 		return mofang.Rejected(upstream.ErrInvalidRequest)
 	}
-	return a.control(ctx, r.Instance, "reinstall", mofang.ReinstallBody(r))
+	id := r.OSID
+	if image := mofang.ParseImage(id); image.ID != "" {
+		id = image.ID
+	}
+	if !mofang.ValidID(id) {
+		return mofang.Rejected(upstream.ErrInvalidRequest)
+	}
+	body := mofang.Object{"os": id, "port": 22}
+	if r.Password != "" {
+		body["password"] = r.Password
+	}
+	return a.control(ctx, r.Instance, "reinstall", body)
 }
 func (a *Adapter) control(ctx context.Context, r upstream.InstanceRef, action string, body mofang.Object) (upstream.OperationResult, error) {
 	if !mofang.ValidID(r.RemoteID) {

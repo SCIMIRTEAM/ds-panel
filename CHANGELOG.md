@@ -6,16 +6,30 @@
 
 ### 新增
 
-- 后台新增站点基础信息设置接口与 `/admin/settings` 路由，支持站点名称、副标题、简介、浅色/深色 Logo、favicon、页脚、备案号、联系方式、SEO 元信息、默认语言（`zh-CN`/`zh-TW`）、展示时区与币种符号。
-- 品牌图片按内容校验并安全清洗 SVG，原子存储于数据目录 `site-assets/` 并纳入备份恢复；HTML 响应自动注入转义后的语言、标题、SEO 元信息与 favicon。
-- 新增轻量邮件模板渲染模块（欢迎、找回密码、订单通知）及管理员预览接口 `GET /api/v1/admin/site-settings/mail-preview`。
-- 安装向导站点名称改为可选，留空默认保存为 `DS-Panel`。已有站点升级需应用数据库迁移 `014`，保留原有名称、时区与币种。
+- 后台新增站点设置（`/admin/settings`），支持配置站点名称、副标题、简介、浅色/深色标志、网站图标、页脚、备案号、联系方式、SEO 元信息、默认语言、展示时区与币种符号，提供邮件模板预览，品牌图片安全校验并纳入备份恢复。已有站点升级需应用数据库迁移 `015`。
+- 安装向导站点名称改为可选，留空默认保存为 `DS-Panel`；升级自动保留已有站点的名称、时区与结算币种。
+
+## [0.1.6] - 2026-12-31
+
+### 变更
+
+- 统一适配器中文命名：界面、文档、更新日志、注释与测试均统一使用「魔方 V10」（首次说明为「魔方 V10 业务系统」，插件标识保持 `mofang-v10`）。
+- 魔方 V10 账号支持配置支付网关（留空默认余额 `credit`，编辑保留原值并校验合法字符），并在后台新增与编辑表单中提供精简中文配置项。
+- 魔方 V10 删除能力调整为「申请停用」：提交前先检查是否已有待处理申请，支持操作密码二次验证并拦截 `need_security_verify`；仅在上游确认主机终止后将本站服务标记为已终止，不提前删除或自动退款；上游未安装停用插件（404）按不支持处理。魔方财务仍明确标记不支持删除。
+- 新增数据库迁移 `014`，在 PostgreSQL 与服务 Worker 中持久化魔方财务和魔方 V10 的开通、续费及停用申请检查点，中断或重启后从检查点恢复，防止重复加购、结算、下单或付款。
+
+### 修复
+
+- 核对并修正魔方财务协议：结算 `pos` 使用数组，余额支付默认改为 `POST /apply_credit`（仅在默认接口返回 HTTP 404/405 时回退 `/invoice/pay`），第一版模式使用 `POST /v1/invoices/{id}/fund` 并兼容状态 `1001`，全请求附带 `Origin` 和 `Referer`，续费使用复数 `billingcycles`。
+- 兼容数字 `200`、字符串 `"200"` 与 `"success"` 响应状态，将 HTML 页面及无法解析响应按结果不明处理；JWT 缓存 100 分钟并支持同账号并发登录单飞、401 单次重登重试与写操作防重放。
+- 支持魔方财务 `id|分组^名称` 镜像编码解析，目录显示友好名称，重装时提取镜像编号且不与下单子配置项混淆；魔方 V10 续费兼容返回订单号付款与直接核对 `due_time` 推进。
+- 强化日志、错误、审计与检查点脱敏，确保不记录密钥、JWT、密码、操作密码、请求体或原始上游响应。
 
 ## [0.1.5] - 2026-12-31
 
 ### 新增
 
-- 内置魔方财务与魔方云 V10 适配器，支持商品目录、开通、续费、状态同步、电源控制和重装。已有站点需应用数据库迁移 `013`。
+- 内置魔方财务与魔方 V10 适配器，支持商品目录、开通、续费、状态同步、电源控制和重装。已有站点需应用数据库迁移 `013`。
 - 上游账号可直接切换适配器。通用接口缺少商品目录时提示「该上游未提供商品目录接口」。
 
 ## [0.1.4] - 2026-12-31
@@ -81,7 +95,10 @@
 - 加密备份与隔离恢复（口令或密钥文件加密、恢复隔离标记与一致性核对）。
 - 部署方式：Docker Compose（含镜像内许可证清单与健康检查）、Linux 原生安装与 systemd 部署脚本、Windows PowerShell 安装脚本。
 
-[Unreleased]: https://github.com/SCIMIRTEAM/ds-panel/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/SCIMIRTEAM/ds-panel/compare/v0.1.6...HEAD
+[0.1.6]: https://github.com/SCIMIRTEAM/ds-panel/releases/tag/v0.1.6
+[0.1.5]: https://github.com/SCIMIRTEAM/ds-panel/releases/tag/v0.1.5
+[0.1.4]: https://github.com/SCIMIRTEAM/ds-panel/releases/tag/v0.1.4
 [0.1.3]: https://github.com/SCIMIRTEAM/ds-panel/releases/tag/v0.1.3
 [0.1.2]: https://github.com/SCIMIRTEAM/ds-panel/releases/tag/v0.1.2
 [0.1.1]: https://github.com/SCIMIRTEAM/ds-panel/releases/tag/v0.1.1

@@ -10,6 +10,7 @@ import (
 
 	"ds-panel/internal/extensions"
 	"ds-panel/internal/upstream"
+	"ds-panel/internal/upstream/mofang"
 )
 
 type rateBucket struct {
@@ -73,6 +74,7 @@ type claimedOp struct {
 	remoteID        sql.NullString
 	expectedVersion int64
 	payloadRaw      []byte
+	checkpoint      []byte
 	reasonCode      string
 	intentID        sql.NullString
 	attempts        int
@@ -114,9 +116,10 @@ func (w *Worker) claimOperation(ctx context.Context) (claimedOp, bool, error) {
 	}
 	c.hadFirstSent = prevFirstSent.Valid
 	err = tx.QueryRowContext(ctx, `UPDATE service_operations
- SET state='running',lease_until=clock_timestamp()+interval '30 seconds',lease_token=lease_token+1,
+ SET checkpoint=CASE WHEN first_sent_at IS NULL AND checkpoint IS NULL AND $2 THEN '{}'::jsonb ELSE checkpoint END,
+ state='running',lease_until=clock_timestamp()+interval '30 seconds',lease_token=lease_token+1,
  attempts=attempts+1,first_sent_at=coalesce(first_sent_at,clock_timestamp()),updated_at=clock_timestamp()
- WHERE id=$1 RETURNING lease_token,attempts,first_sent_at`, c.id).Scan(&c.leaseToken, &c.attempts, &c.firstSentAt)
+ WHERE id=$1 RETURNING lease_token,attempts,first_sent_at,checkpoint`, c.id, c.checkpointed()).Scan(&c.leaseToken, &c.attempts, &c.firstSentAt, &c.checkpoint)
 	if err != nil {
 		return claimedOp{}, false, err
 	}
@@ -125,6 +128,29 @@ func (w *Worker) claimOperation(ctx context.Context) (claimedOp, bool, error) {
 		return claimedOp{}, false, err
 	}
 	return c, true, nil
+}
+
+func (c claimedOp) checkpointed() bool {
+	return mofang.Builtin(c.pluginID) && (c.action == "provision" || c.action == "renew" || c.action == "terminate" && c.pluginID == mofang.V10)
+}
+
+// Each save commits before the next network write. A lost lease or a failed
+// commit must stop dispatch, even if the previous request already succeeded.
+func (w *Worker) resume(ctx context.Context, adapter upstream.Adapter, c claimedOp) (upstream.OperationResult, error) {
+	var cp mofang.Checkpoint
+	if json.Unmarshal(c.checkpoint, &cp) != nil {
+		return mofang.Unconfirmed("")
+	}
+	ctx = mofang.WithCheckpoint(ctx, cp, func(ctx context.Context, next mofang.Checkpoint) error {
+		raw, err := json.Marshal(next)
+		if err != nil {
+			return err
+		}
+		var ok bool
+		return w.DB.QueryRowContext(ctx, `UPDATE service_operations SET checkpoint=$3::jsonb,updated_at=clock_timestamp()
+ WHERE id=$1 AND lease_token=$2 AND state='running' AND lease_until>clock_timestamp() RETURNING true`, c.id, c.leaseToken, string(raw)).Scan(&ok)
+	})
+	return dispatchAdapter(ctx, adapter, c)
 }
 
 // ProcessOnce claims and processes at most one due upstream operation.
@@ -174,7 +200,10 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 	var callErr error
 	wasLookup := false
 
-	if initialDispatch {
+	if c.checkpointed() && c.checkpoint != nil {
+		wasLookup = !initialDispatch
+		rawRes, callErr = w.resume(callCtx, adapter, c)
+	} else if initialDispatch {
 		rawRes, callErr = dispatchAdapter(callCtx, adapter, c)
 	} else {
 		// Once a request may have been sent (including expired lease takeover),
@@ -214,6 +243,9 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 		}
 	}
 
+	if caps.TerminationRequest && c.action == "terminate" && errors.Is(callErr, upstream.ErrUnsupported) {
+		rawRes, callErr = mofang.Rejected(upstream.ErrNotSupported)
+	}
 	norm := upstream.NormalizeResult(c.action, rawRes, callErr, prevExp)
 	return true, w.applyOperationResult(ctx, c, norm, caps, wasLookup)
 }
@@ -511,6 +543,13 @@ func applyNormalizedToTx(
 		return err
 
 	case upstream.OutcomeRejected:
+		if c.action == "terminate" && caps.TerminationRequest {
+			if _, err := tx.ExecContext(ctx, `UPDATE services SET status=last_trusted_status,termination_intent_id=NULL,
+ termination_reason='',termination_requested_at=NULL,version=version+1,updated_at=clock_timestamp()
+ WHERE id=$1 AND status='terminating' AND termination_intent_id=$2`, c.serviceID, c.intentID); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE service_operations SET state='rejected',result_outcome='rejected',
  remote_task_id=CASE WHEN $2<>'' THEN $2 ELSE remote_task_id END,error_code=$3,safe_message=$4,result_digest=$5,
  lease_until=NULL,completed_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1`,
@@ -532,7 +571,7 @@ func applyNormalizedToTx(
 		return err
 
 	default: // OutcomeUnknown
-		if !caps.AsyncQuery || res.ErrorCode == upstream.ErrNotSupported || now.Sub(c.firstSentAt) >= escalationTimeout ||
+		if (!caps.AsyncQuery && !(c.checkpointed() && c.checkpoint != nil)) || res.ErrorCode == upstream.ErrNotSupported || now.Sub(c.firstSentAt) >= escalationTimeout ||
 			(c.action == "terminate" && res.ErrorCode == upstream.ErrNotFound) {
 			msg := "远端执行结果不明且无法继续自动对查，已转人工处置"
 			if res.SafeMessage != "" {

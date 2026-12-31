@@ -305,12 +305,23 @@ func options(item *upstream.CatalogItem, v any, system bool, depth int) {
 		return
 	}
 	o := Obj(v)
-	name := Clean(o.Str("option_name", "optionname", "name", "label", "os_name", "image_name", "title"), 96)
-	if name == "" {
-		name = Clean(Text(v), 96)
+	rawName := o.Str("option_name", "optionname", "name", "label", "os_name", "image_name", "title")
+	if rawName == "" {
+		rawName = Text(v)
 	}
-	if system && name != "" && len(item.Systems) < 100 && !slices.Contains(item.Systems, name) {
-		item.Systems = append(item.Systems, name)
+	name := Clean(rawName, 96)
+	hasChildren := false
+	for _, key := range []string{"systems", "os_list", "images", "image", "os", "image_list", "config_groups", "configoption", "config_options", "configoptions", "config_option", "option", "options", "sub", "suboptions", "sub_options", "sub_options_list", "sub_option", "children", "list", "os_groups", "image_groups"} {
+		if o[key] != nil {
+			hasChildren = true
+			break
+		}
+	}
+	if system && !hasChildren {
+		parsed := Clean(ParseImage(Clean(rawName, 256)).Name, 96)
+		if parsed != "" && len(item.Systems) < 100 && !slices.Contains(item.Systems, parsed) {
+			item.Systems = append(item.Systems, parsed)
+		}
 	}
 	if depth > 0 && !system {
 		value := o.Str("value", "option_value", "default_value", "default")
@@ -324,8 +335,24 @@ func options(item *upstream.CatalogItem, v any, system bool, depth int) {
 	os := system || strings.Contains(name, "操作系统") || strings.Contains(name, "镜像") || name == "系统" || strings.EqualFold(name, "os")
 	for _, key := range []string{"systems", "os_list", "images", "image", "os", "image_list", "config_groups", "configoption", "config_options", "configoptions", "config_option", "option", "options", "sub", "suboptions", "sub_options", "sub_options_list", "sub_option", "children", "list", "os_groups", "image_groups"} {
 		if child := o[key]; child != nil {
-			images := os || slices.Contains([]string{"systems", "os_list", "images", "image", "os", "image_list"}, key)
+			images := os || slices.Contains([]string{"systems", "os_list", "images", "image", "os", "image_list", "os_groups", "image_groups"}, key)
 			options(item, child, images, depth+1)
 		}
 	}
+}
+
+// ImageOption is independent of the suboption ID used in configoption.
+type ImageOption struct {
+	ID, Group, Name string
+}
+
+func ParseImage(value string) ImageOption {
+	trimmed := strings.TrimSpace(value)
+	id, rest, encoded := strings.Cut(trimmed, "|")
+	group, name, ok := strings.Cut(rest, "^")
+	id, group, name = strings.TrimSpace(id), strings.TrimSpace(group), strings.TrimSpace(name)
+	if encoded && ValidID(id) && ok && group != "" && name != "" {
+		return ImageOption{id, group, name}
+	}
+	return ImageOption{Name: trimmed}
 }

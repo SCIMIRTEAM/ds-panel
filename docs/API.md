@@ -112,7 +112,7 @@
 | GET | `admin/operations` | 上游操作；筛选参数 `id`、`service`、`state`、`manual` 和 `offset` |
 | POST | `admin/operations/lookup`、`admin/operations/link`、`admin/operations/retry`、`admin/operations/refund`、`admin/operations/close` | 处理结果不确定的操作 |
 
-`POST admin/upstreams` 支持 `pluginId` 为 `mofang-finance` 或 `mofang-v10`。提交 `name`、`status`、`endpointId`、`username`、`apiSecret` 和可选的 `timeoutSeconds`（3 至 60）。财务支持 `apiMode`（默认 `auto`，可选 `legacy`、`v1`），云端支持 `operatePassword`。编辑时带上 `id` 和 `version`，凭据留空保留原值。读取时 `mofang` 只包含非敏感配置和凭据是否已配置。目录接口缺失时拉取返回 422 和 `catalog_unsupported`。
+`POST admin/upstreams` 支持 `pluginId` 为 `mofang-finance` 或 `mofang-v10`。提交 `name`、`status`、`endpointId`、`username`、`apiSecret` 和可选的 `timeoutSeconds`（3 至 60）。魔方财务支持 `apiMode`（默认 `auto`，可选 `legacy`、`v1`）；魔方 V10 支持 `gateway`（留空默认余额 `credit`，支持字母、数字、下划线和短横线，编辑时省略保留原值）和 `operatePassword`。编辑时带上 `id` 和 `version`，凭据留空保留原值。读取时 `mofang` 只包含非敏感配置和凭据是否已配置，能力集中 `terminationRequest` 表示支持申请停用。`POST admin/services/terminate` 对魔方 V10 提交上游停用申请（非立即删除），对魔方财务返回不支持。目录接口缺失时拉取返回 422 和 `catalog_unsupported`。
 
 ## 插件与市场
 

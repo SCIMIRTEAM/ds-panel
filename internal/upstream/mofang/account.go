@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -21,7 +22,10 @@ const (
 
 func Builtin(plugin string) bool { return plugin == Finance || plugin == V10 }
 
+var validGateway = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+
 type Config struct {
+	Gateway        string `json:"gateway,omitempty"`
 	Username       string `json:"username,omitempty"`
 	APIMode        string `json:"apiMode,omitempty"`
 	TimeoutSeconds int    `json:"timeoutSeconds,omitempty"`
@@ -36,7 +40,11 @@ func (c *Config) Normalize(plugin string) bool {
 		return false
 	}
 	if plugin == V10 {
-		return c.APIMode == ""
+		c.Gateway = strings.TrimSpace(c.Gateway)
+		return c.APIMode == "" && (c.Gateway == "" || validGateway.MatchString(c.Gateway))
+	}
+	if c.Gateway != "" {
+		return false
 	}
 	if c.APIMode == "" {
 		c.APIMode = "auto"
@@ -94,7 +102,7 @@ func Capabilities(plugin string) upstream.CapabilitySet {
 	return upstream.CapabilitySet{
 		Catalog: true, AdapterVersion: plugin + "/v1", Cycles: []string{"month", "quarter", "year"},
 		Provision: true, Renew: true, SyncStatus: true, Power: true, Reinstall: true,
-		Suspend: false, Resume: false, Terminate: false, AsyncQuery: false, Idempotent: false,
+		TerminationRequest: plugin == V10, Suspend: false, Resume: false, Terminate: false, AsyncQuery: false, Idempotent: false,
 	}
 }
 

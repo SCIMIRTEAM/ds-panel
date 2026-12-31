@@ -94,19 +94,20 @@ type Reinstaller interface {
 }
 
 type CapabilitySet struct {
-	Power          bool     `json:"power,omitempty"`
-	Reinstall      bool     `json:"reinstall,omitempty"`
-	Catalog        bool     `json:"catalog,omitempty"`
-	AdapterVersion string   `json:"adapterVersion"`
-	Cycles         []string `json:"cycles"`
-	Provision      bool     `json:"provision"`
-	Renew          bool     `json:"renew"`
-	Suspend        bool     `json:"suspend"`
-	Resume         bool     `json:"resume"`
-	Terminate      bool     `json:"terminate"`
-	SyncStatus     bool     `json:"syncStatus"`
-	Idempotent     bool     `json:"idempotent"`
-	AsyncQuery     bool     `json:"asyncQuery"`
+	Power              bool     `json:"power,omitempty"`
+	Reinstall          bool     `json:"reinstall,omitempty"`
+	Catalog            bool     `json:"catalog,omitempty"`
+	AdapterVersion     string   `json:"adapterVersion"`
+	Cycles             []string `json:"cycles"`
+	Provision          bool     `json:"provision"`
+	Renew              bool     `json:"renew"`
+	Suspend            bool     `json:"suspend"`
+	Resume             bool     `json:"resume"`
+	TerminationRequest bool     `json:"terminationRequest,omitempty"`
+	Terminate          bool     `json:"terminate"`
+	SyncStatus         bool     `json:"syncStatus"`
+	Idempotent         bool     `json:"idempotent"`
+	AsyncQuery         bool     `json:"asyncQuery"`
 }
 
 type ProvisionRequest struct {

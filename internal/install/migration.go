@@ -63,6 +63,9 @@ func migrate(ctx context.Context, tx *sql.Tx, c runtimeConfig, admin owner, requ
 	if err := applyMofang(ctx, tx); err != nil {
 		return err
 	}
+	if err := applyOperationCheckpoint(ctx, tx, c.Connection.User); err != nil {
+		return err
+	}
 	return applySiteSettings(ctx, tx, c.Connection.User)
 }
 

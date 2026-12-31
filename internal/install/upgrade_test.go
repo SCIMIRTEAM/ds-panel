@@ -20,6 +20,7 @@ func TestUpgradeFrom011(t *testing.T) { testUpgrade(t, 11) }
 func TestUpgradeFrom010(t *testing.T) { testUpgrade(t, 10) }
 func TestUpgradeFrom012(t *testing.T) { testUpgrade(t, 12) }
 func TestUpgradeFrom013(t *testing.T) { testUpgrade(t, 13) }
+func TestUpgradeFrom014(t *testing.T) { testUpgrade(t, 14) }
 func testUpgrade(t *testing.T, version int) {
 	pg, f, _, _, _ := reviewed(t)
 	s := f.Gate.Store
@@ -97,7 +98,12 @@ func testUpgrade(t *testing.T, version int) {
 			}
 		}
 		if version >= 13 {
-			return applyMofang(ctx, tx)
+			if err := applyMofang(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if version >= 14 {
+			return applyOperationCheckpoint(ctx, tx, c.Connection.User)
 		}
 		return nil
 	}); err != nil {
@@ -134,6 +140,10 @@ func testUpgrade(t *testing.T, version int) {
 		if run.DB.QueryRow("SELECT (SELECT count(*) FROM accounts)=4 AND EXISTS(SELECT FROM products WHERE sku='LEGACY')").Scan(&ok) != nil || !ok {
 			t.Fatal("legacy catalog or wallets lost")
 		}
+	}
+	var hasCheckpointPriv bool
+	if err := run.DB.QueryRow("SELECT has_column_privilege(current_user, 'service_operations', 'checkpoint', 'UPDATE')").Scan(&hasCheckpointPriv); err != nil || !hasCheckpointPriv {
+		t.Fatalf("service_operations.checkpoint update privilege missing after upgrade from %d: ok=%v err=%v", version, hasCheckpointPriv, err)
 	}
 	var profileName, profileTZ, siteCurrency string
 	var profileRev int64

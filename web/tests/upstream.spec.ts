@@ -465,25 +465,47 @@ test('魔方账号切换、凭据保留和目录拉取', async ({ page }) => {
   const app = await bootSite('demo')
   const secret = randomBytes(16).toString('hex')
   const token = randomBytes(16).toString('hex')
+  const opPass = randomBytes(16).toString('hex')
+  let refundSubmitted = false
+  let payGateway = ''
   const server = createServer((req, res) => {
     const path = req.url?.split('?')[0]
-    const send = (data: unknown) => res.end(JSON.stringify({ status: 200, data }))
-    switch (path) {
-      case '/zjmf_api_login':
-      case '/api/v1/auth':
-        return send({ jwt: token })
-      case '/cart/all':
-        return send({ products: [{ id: 1, name: '示例分组', products: [] }] })
-      case '/cart/index':
-        return send({ products: [{ id: 2, name: '财务商品', monthly: '1.23' }] })
-      case '/console/v1/product/group/first':
-        return send({ list: [] })
-      case '/console/v1/product':
-        return send({ list: [{ id: 3, name: '云端商品', monthly: '1.23' }] })
-      default:
-        res.writeHead(404)
-        res.end()
-    }
+    let raw = ''
+    req.on('data', chunk => { raw += chunk })
+    req.on('end', () => {
+      const body = raw ? JSON.parse(raw) : {}
+      const send = (data: unknown) => res.end(JSON.stringify({ status: 200, data }))
+      switch (path) {
+        case '/zjmf_api_login':
+        case '/api/v1/auth':
+          return send({ jwt: token })
+        case '/cart/all':
+          return send({ products: [{ id: 1, name: '示例分组', products: [] }] })
+        case '/cart/index':
+          return send({ products: [{ id: 2, name: '财务商品', monthly: '1.23' }] })
+        case '/console/v1/product/group/first':
+          return send({ list: [] })
+        case '/console/v1/product':
+          return send({ list: [{ id: 3, name: '云端商品', monthly: '1.23' }] })
+        case '/console/v1/product/settle':
+          return send({ order_id: 41, status: 'Unpaid' })
+        case '/console/v1/pay':
+          payGateway = String(body.gateway ?? '')
+          return res.end(JSON.stringify({ status: 'success', code: 'Paid' }))
+        case '/console/v1/order/41':
+          return send({ status: 'Paid', hosts: [{ id: 91 }] })
+        case '/console/v1/host/91':
+          return send({ host: { status: 'Active', due_time: 2000000000 } })
+        case '/console/v1/refund/host/91/refund':
+          return send({ refund_record: refundSubmitted ? { status: 'Pending' } : null })
+        case '/console/v1/refund':
+          refundSubmitted = body.host_id === 91 && body.type === 'Immediate' && body.security_verify_method === 'operate_password' && body.security_verify_value === opPass
+          return send({ id: 501 })
+        default:
+          res.writeHead(404)
+          res.end()
+      }
+    })
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -517,7 +539,7 @@ test('魔方账号切换、凭据保留和目录拉取', async ({ page }) => {
     await click('关闭弹层')
     for (const finance of [true, false]) {
       await click('编辑账号')
-      await dialog.getByLabel('适配器类型').selectOption({ label: finance ? '魔方财务' : '魔方云 V10' })
+      await dialog.getByLabel('适配器类型').selectOption({ label: finance ? '魔方财务' : '魔方 V10' })
       await expect(dialog.getByLabel('已授权出站端点')).toHaveValue('member')
       await expect(field('请求超时（秒）')).toHaveValue('15')
       await expect(field(finance ? '接口密钥' : '接口令牌')).toHaveValue('')
@@ -526,17 +548,77 @@ test('魔方账号切换、凭据保留和目录拉取', async ({ page }) => {
         await expect(dialog.getByLabel('接口模式')).toHaveValue('auto')
       } else {
         await expect(field('会员账号')).toHaveValue('演示会员')
-        await field('操作密码').fill(randomBytes(16).toString('hex'))
+        await expect(field('支付网关')).toHaveValue('')
+        await expect(field('支付网关')).toHaveAttribute('placeholder', '默认余额')
+        await field('支付网关').fill('bad gateway')
+        expect(await field('支付网关').evaluate((e: HTMLInputElement) => e.validity.patternMismatch)).toBe(true)
+        await field('支付网关').fill('demo_credit-2')
+        await field('操作密码').fill(opPass)
       }
       await checkLayout(page)
       await click('保存配置')
-      await expect(page.locator('.upstream-card').getByText(finance ? '魔方财务' : '魔方云 V10', { exact: true })).toBeVisible()
+      await expect(page.locator('.upstream-card').getByText(finance ? '魔方财务' : '魔方 V10', { exact: true })).toBeVisible()
+      if (finance) {
+        await expect(page.locator('.upstream-card').getByText('不支持删除', { exact: true })).toBeVisible()
+      }
       await click('拉取商品')
       await expect(dialog.getByRole('checkbox', { name: finance ? '财务商品' : '云端商品' })).toBeVisible()
       expect(await page.content()).not.toContain(secret)
       expect(await page.content()).not.toContain(token)
       await click('关闭弹层')
     }
+    await expect(page.getByText('申请停用', { exact: true })).toBeVisible()
+    await click('编辑账号')
+    await expect(field('支付网关')).toHaveValue('demo_credit-2')
+    await expect(field('操作密码')).toHaveValue('')
+    await click('关闭弹层')
+    await click('新增账号')
+    await dialog.getByLabel('适配器类型').selectOption('mofang-v10')
+    await expect(field('支付网关')).toHaveValue('')
+    await expect(field('支付网关')).toHaveAttribute('placeholder', '默认余额')
+    await click('支付网关说明')
+    await expect(page.getByText(/留空默认使用余额（credit）/)).toBeVisible()
+    await click('关闭弹层')
+
+    // End-to-end V10 provision + admin termination request flow.
+    await page.evaluate(async () => {
+      const s = await (await fetch('/api/v1/auth/session')).json()
+      const post = async (url: string, body: unknown, key?: string) => {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-CSRF-Token': s.csrf }
+        if (key) headers['Idempotency-Key'] = key
+        const r = await fetch('/api/v1/' + url, { method: 'POST', headers, body: JSON.stringify(body) })
+        if (!r.ok) throw new Error(url + ':' + r.status)
+        return r.json()
+      }
+      const up = (await (await fetch('/api/v1/admin/upstreams')).json()).upstreams[0]
+      const dir = (await (await fetch('/api/v1/admin/catalog?accountId=' + up.id)).json()).directory
+      await post('admin/catalog/import', { accountId: up.id, revision: dir.revision, status: 'published', items: [{ remoteSku: '3', prices: { month: '123' } }] })
+      const prod = (await (await fetch('/api/v1/products')).json()).catalog.products[0]
+      await post('me/wallet/topup', { amountMinor: '5000' }, 'mf-topup')
+      const q = (await post('quotes', { productId: prod.id, cycle: 'month', options: {} })).quote
+      const o = (await post('orders', { quoteId: q.id }, 'mf-order')).order
+      await post('orders/balance', { id: o.id, version: o.version }, 'mf-pay')
+    })
+
+    await page.goto(app.origin + '/admin/services')
+    await expect.poll(async () => {
+      await click('刷新')
+      return page.locator('tbody tr').first().innerText().catch(() => '')
+    }, { timeout: 25_000 }).toContain('远端 91')
+    expect(payGateway).toBe('demo_credit-2')
+
+    const serviceNo = (await page.locator('tbody tr .id-line').first().innerText()).trim()
+    await click('管理实例')
+    await click('申请停用')
+    await expect(dialog.getByText('仅向上游申请停用。确认终止后更新本站状态，不自动退款。')).toBeVisible()
+    await checkLayout(page)
+    await field('输入「' + serviceNo + '」确认目标').fill(serviceNo)
+    await click('确认申请停用')
+    await expect(page.getByText('停用申请已入队，等待上游确认。')).toBeVisible()
+    await expect.poll(() => refundSubmitted, { timeout: 20_000 }).toBe(true)
+    await click('刷新')
+    await expect(page.locator('tbody tr').first()).toContainText('停用待确认')
+    await expect(page.locator('tbody tr').first()).not.toContainText('已终止')
   } finally {
     server.close()
     await app.stop()

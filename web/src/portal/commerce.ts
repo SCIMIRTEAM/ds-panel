@@ -142,7 +142,7 @@ export type MockState = {
 }
 export type CapabilitySet = {
   catalog?: boolean; power?: boolean; reinstall?: boolean; adapterVersion: string; cycles: string[]; provision: boolean; renew: boolean; suspend: boolean; resume: boolean
-  terminate: boolean; syncStatus: boolean; idempotent: boolean; asyncQuery: boolean
+  terminate: boolean; terminationRequest?: boolean; syncStatus: boolean; idempotent: boolean; asyncQuery: boolean
 }
 export type AuthorizedEndpoint = {
   id: string; name: string; baseUrl: string; status: 'enabled' | 'disabled'; allowLocal: boolean; createdAt: string
@@ -157,12 +157,12 @@ export type RestSummary = {
   secretConfigured: boolean; secretRotatedAt?: string; config: RestConfig
 }
 export const adapterNames: Record<string, string> = {
-  'generic-rest': '通用接口适配器', 'mofang-finance': '魔方财务', 'mofang-v10': '魔方云 V10',
+  'generic-rest': '通用接口适配器', 'mofang-finance': '魔方财务', 'mofang-v10': '魔方 V10',
   mock: '模拟适配器', placeholder: '占位账号',
 }
 export type UpstreamSummary = {
   mofang?: {
-    endpointId: string; endpointName: string; username: string; apiMode?: string; timeoutSeconds: number; secretConfigured: boolean
+    endpointId: string; endpointName: string; username: string; apiMode?: string; gateway?: string; timeoutSeconds: number; secretConfigured: boolean
   }
   id: string; name: string; pluginId: string; status: 'enabled' | 'disabled'; syncMinutes: number
   version: number; serviceCount: number; capabilities?: CapabilitySet; mock?: MockState; rest?: RestSummary
