@@ -12,15 +12,17 @@ import StatusBadge from '../ui/StatusBadge.vue'
 import { roles, type State } from './api'
 import type { Announcement } from './support'
 import AnnouncementList from './AnnouncementList.vue'
+import { currencySymbol, displaySiteName, siteInfo, siteLocale } from '../site/settings'
 
 const props = defineProps<{ state: State; announcements: Announcement[] }>()
 defineEmits<{ navigate: [tab: 'shop' | 'server'] }>()
 const user = computed(() => props.state.account)
 const displayName = computed(() => user.value.name || user.value.email.split('@')[0])
 const admin = computed(() => user.value.permissions.includes('overview.read'))
-const today = new Date().toLocaleDateString('zh-CN', {
-  timeZone: props.state.timezone, year: 'numeric', month: 'long', day: 'numeric', weekday: 'long',
-})
+const siteName = computed(() => displaySiteName(props.state.site))
+const today = computed(() => new Date().toLocaleDateString(siteLocale(), {
+  timeZone: siteInfo.value.timezone, year: 'numeric', month: 'long', day: 'numeric', weekday: 'long',
+}))
 function overview() { location.assign('/admin/overview') }
 </script>
 
@@ -34,7 +36,7 @@ function overview() { location.assign('/admin/overview') }
       <DotGlobe class="globe" />
       <div class="site row">
         <Icon name="cloud" :size="20" />
-        <strong>{{ state.site }}</strong>
+        <strong>{{ siteName }}</strong>
         <span class="chip">{{ state.mode === 'demo' ? '演示环境' : '正式环境' }}</span>
       </div>
       <div class="greeting stack">
@@ -82,7 +84,7 @@ function overview() { location.assign('/admin/overview') }
           <StatusBadge :status="user.mfa ? 'normal' : 'unpaid'" :label="user.mfa ? '已开启' : '未开启'" />
         </div>
         <div class="row spread">
-          <span><Icon name="wallet" :size="16" />结算币种</span><strong>{{ state.currency }}</strong>
+          <span><Icon name="wallet" :size="16" />结算币种</span><strong>{{ currencySymbol(state.currency) }} {{ state.currency }}</strong>
         </div>
       </div>
     </Card>

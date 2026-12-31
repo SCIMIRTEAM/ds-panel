@@ -19,9 +19,10 @@ import StatusBadge from './ui/StatusBadge.vue'
 import SpotlightNav, { tabs, type Tab } from './ui/SpotlightNav.vue'
 import SiteBrand from './ui/SiteBrand.vue'
 import ThemeSwitcher from './ui/ThemeSwitcher.vue'
+import { displaySiteName } from './site/settings'
 
 const diagnostic = document.documentElement.dataset.diagnostic
-if (diagnostic) document.title = '站点维护 · DS-Panel'
+if (diagnostic) document.title = '站点维护 · ' + displaySiteName()
 const installing = ['/install', '/install/'].includes(location.pathname)
 const account = accountPage(location.pathname)
 const baseline = !diagnostic && location.pathname === '/'

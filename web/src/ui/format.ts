@@ -1,8 +1,5 @@
-const amount = new Intl.NumberFormat('zh-CN', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-})
+import { formatNumber } from '../site/settings'
 
 export function formatAmount(value: number | null | undefined) {
-  return value == null || !Number.isFinite(value) ? '—' : amount.format(value)
+  return value == null || !Number.isFinite(value) ? '—' : formatNumber(value)
 }

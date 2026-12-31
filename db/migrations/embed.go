@@ -41,3 +41,6 @@ var CatalogImport string
 
 //go:embed 013_mofang.sql
 var Mofang string
+
+//go:embed 014_site_settings.sql
+var SiteSettings string

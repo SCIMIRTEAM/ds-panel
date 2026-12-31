@@ -11,6 +11,7 @@ import Sheet from '../ui/Sheet.vue'
 import StatusBadge, { type Status } from '../ui/StatusBadge.vue'
 import { api, message, session } from '../portal/api'
 import { localDate } from '../portal/commerce'
+import { siteInfo } from '../site/settings'
 
 type DomainItem = {
   id: string
@@ -65,7 +66,7 @@ function certBadge(d: DomainItem): { status: Status; label: string; icon?: 'shie
 function dateOnly(value: string) {
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return value.slice(0, 10)
-  return d.toLocaleDateString('sv-SE', { timeZone: session.value?.timezone })
+  return d.toLocaleDateString('sv-SE', { timeZone: siteInfo.value.timezone || session.value?.timezone })
 }
 
 const domains = ref<DomainItem[]>()

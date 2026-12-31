@@ -8,6 +8,8 @@ import PillButton from '../ui/PillButton.vue'
 import DotGlobe from '../ui/DotGlobe.vue'
 import SiteBrand from '../ui/SiteBrand.vue'
 import ThemeSwitcher from '../ui/ThemeSwitcher.vue'
+import SiteFooter from '../site/SiteFooter.vue'
+import { displaySiteName, siteInfo } from '../site/settings'
 import AnnouncementList from './AnnouncementList.vue'
 import { api, message, type State } from './api'
 import type { Announcement } from './support'
@@ -30,6 +32,7 @@ const busy = ref(false)
 const error = ref('')
 const result = ref('')
 const title = computed(() => register ? '创建账号' : recover ? '重设密码' : challenge.value ? '二步验证' : '登录')
+const brandName = computed(() => displaySiteName(props.state.site))
 
 async function submit() {
   if (busy.value) return
@@ -70,8 +73,8 @@ async function submit() {
         <span class="chip mode-chip">{{ state.mode === 'demo' ? '演示环境' : '正式环境' }}</span>
       </div>
       <div class="stack site-block">
-        <strong>{{ state.site }}</strong>
-        <p class="showcase-desc">云服务控制台</p>
+        <strong>{{ brandName }}</strong>
+        <p class="showcase-desc">{{ siteInfo.subtitle || '云服务控制台' }}</p>
       </div>
       <DotGlobe class="globe" />
       <div class="showcase-status">
@@ -86,7 +89,7 @@ async function submit() {
         <ThemeSwitcher />
       </div>
       <PageHeader :title="title">
-        <template #meta><span class="site-name">{{ state.site }}</span></template>
+        <template #meta><span class="site-name">{{ brandName }}</span></template>
       </PageHeader>
       <p v-if="result" role="status">{{ result }}</p>
       <p v-else-if="register && !state.registration">站点已关闭注册。</p>
@@ -124,6 +127,7 @@ async function submit() {
     <template #title><Icon name="megaphone" module />公开公告</template>
     <AnnouncementList :items="announcements" />
   </Card>
+  <SiteFooter />
 </template>
 
 <style scoped>

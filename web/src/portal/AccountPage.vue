@@ -31,14 +31,18 @@ import AdminServices from '../admin/Services.vue'
 import Upstreams from '../admin/Upstreams.vue'
 import Plugins from '../admin/Plugins.vue'
 import Domains from '../admin/Domains.vue'
+import SiteSettings from '../admin/SiteSettings.vue'
+import SiteFooter from '../site/SiteFooter.vue'
+import { adminPath, isAdminPath, siteDocumentTitle, syncSessionSite } from '../site/settings'
 import Upgrade from '../admin/Upgrade.vue'
 import Users from '../admin/Users.vue'
 import { api, message, refresh, session } from './api'
 import type { Announcement } from './support'
 
+const siteSettingsPath = adminPath('settings')
 const path = ref(location.pathname)
 const page = computed(() => accountPage(path.value))
-const admin = computed(() => path.value.startsWith('/admin'))
+const admin = computed(() => isAdminPath(path.value))
 const announcements = ref<Announcement[]>([])
 const wideScreen = matchMedia('(min-width: 768px)')
 const desktop = ref(wideScreen.matches)
@@ -86,6 +90,7 @@ async function load() {
   try {
     void refreshAppearance()
     await refresh()
+    if (session.value) syncSessionSite(session.value)
     if (session.value?.account.id && path.value === '/home') {
       announcements.value = (await api<{ announcements: Announcement[] }>('announcements')).announcements
     }
@@ -93,7 +98,7 @@ async function load() {
 }
 watchEffect(() => {
   if (!session.value) return
-  document.title = (page.value?.title ?? page.value?.label) + ' · ' + session.value.site
+  document.title = siteDocumentTitle(page.value?.title ?? page.value?.label ?? '', session.value.site)
 })
 async function logout() {
   if (busy.value) return
@@ -191,6 +196,8 @@ onUnmounted(() => {
         <Upstreams v-if="path === '/admin/upstreams'" />
         <Plugins v-if="path === '/admin/plugins'" />
         <Domains v-if="path === '/admin/domains'" />
+        <SiteSettings v-if="path === siteSettingsPath" />
+        <SiteFooter v-if="path === '/home'" />
         <Upgrade v-if="path === '/admin/upgrade'" />
         <AdminServices v-if="path === '/admin/services'" />
         <PortalServices v-if="path === '/services'" />

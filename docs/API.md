@@ -23,7 +23,7 @@
 | `POST install/checks` | 运行环境检查；请求体为空 |
 | `POST install/database` | 校验数据库配置并返回 `databaseId` |
 | `POST install/domain` | 检测域名 A/AAAA 解析并申请 ACME 证书，返回 HTTPS 站点地址 |
-| `POST install/site` | 提交站点和管理员信息以供确认 |
+| `POST install/site` | 提交站点和管理员信息以供确认（站点名称可选，留空默认 `DS-Panel`） |
 | `POST install/submit` | 使用 `requestId` 完成安装 |
 
 ## 账号
@@ -161,3 +161,18 @@
 | PUT | `admin/upgrade/settings` | 保存更新源 URL、渠道（`stable` / `prerelease`）、检查开关与额外可信公钥 |
 | POST | `admin/upgrade/apply` | 启动在线升级（`version`、`allowDowngrade`），返回 202 与初始任务状态 |
 | POST | `admin/upgrade/rollback` | 启动回滚至上一版本二进制备份（`force` 可选），返回 202 与初始任务状态 |
+
+## 站点设置
+
+公开接口仅返回允许公开的品牌与展示字段；管理接口需要 `site.manage` 权限，写操作需携带同源 `Origin`、会话 Cookie 与 `X-CSRF-Token`，并记录审计日志。详细说明见 [SITE.md](SITE.md)。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `site` | 公开读取站点基础设置（安装前返回默认值） |
+| GET | `admin/site-settings` | 管理员读取当前站点设置（含乐观锁 `revision`） |
+| PUT | `admin/site-settings` | 更新可写设置字段；结算币种 `currency` 不可改，传入不一致的 `revision` 返回 409 |
+| POST | `admin/site-settings/assets/{kind}` | `multipart/form-data`（字段 `file`）上传 `logo-light`、`logo-dark` 或 `favicon`（最大 2 MiB，仅 PNG/JPEG/WebP/清洗后的 SVG），返回更新后的设置 |
+| DELETE | `admin/site-settings/assets/{kind}` | 恢复指定图片为默认并清理旧文件，返回更新后的设置 |
+| GET | `admin/site-settings/mail-preview?template=…` | 预览邮件模板（`welcome`、`password_reset`、`order_notice`），返回 `subject`、`text`、`html` |
+
+品牌图片静态读取路径位于站点根路径 `GET /site-assets/{kind}?v=…`（无 `/api/v1/` 前缀），附带版本参数防止旧图缓存，并设置 `X-Content-Type-Options: nosniff` 与沙箱 CSP。

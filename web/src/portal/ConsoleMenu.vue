@@ -4,9 +4,11 @@ import Icon from '../ui/Icon.vue'
 import PillButton from '../ui/PillButton.vue'
 import { roles, type State } from './api'
 import { groups } from './navigation'
+import { displaySiteName } from '../site/settings'
 
 const props = defineProps<{ state: State; path: string; busy: boolean }>()
 defineEmits<{ logout: [] }>()
+const siteName = computed(() => displaySiteName(props.state.site))
 const user = computed(() => props.state.account)
 const role = computed(() => user.value.roles.find(role => role !== 'user') ?? 'user')
 const sections = computed(() => groups.map(group => ({
@@ -24,9 +26,9 @@ onMounted(() => {
 
 <template>
   <div class="menu">
-    <div class="site" :title="state.site">
+    <div class="site" :title="siteName">
       <Icon name="layers" :size="16" />
-      <span>{{ state.site }}</span>
+      <span>{{ siteName }}</span>
     </div>
     <nav ref="nav" aria-label="账号导航">
       <div v-for="group in sections" :key="group.label" class="group">
