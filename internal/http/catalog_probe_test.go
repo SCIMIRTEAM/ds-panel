@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -33,7 +34,7 @@ func (b *lockedLogBuf) String() string {
 
 func TestCatalogPullFailurePersistenceAndLogRedaction(t *testing.T) {
 	owner, db := installed(t)
-	secretVal := "mf-api-secret-9f8e7d"
+	secretVal := rand.Text()
 	jwtVal := "eyJhbGciOiJIUzI1NiJ9.secret-jwt-payload"
 	var failMode atomic.Int32 // 0=ok, 1=http502, 2=slow timeout
 
@@ -178,8 +179,8 @@ func upstreamCatTimeout() string { return "timeout" }
 
 func TestUpstreamConnectionTestEndpoint(t *testing.T) {
 	owner, db := installed(t)
-	goodSecret := "good-api-secret-123"
-	badSecret := "wrong-api-secret-999"
+	goodSecret := rand.Text()
+	badSecret := rand.Text()
 	var mode atomic.Int32 // 0=ok, 1=all html, 2=bad products type
 	var mutations, configCalls atomic.Int32
 
