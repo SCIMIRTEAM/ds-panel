@@ -1,6 +1,7 @@
 package extensions
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,14 +15,74 @@ import (
 	"ds-panel/web/theme"
 )
 
+type ThemeHighlight struct {
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	Icon        string `json:"icon,omitempty"`
+}
+
+type ThemeQuickLink struct {
+	Label string `json:"label"`
+	Href  string `json:"href"`
+	Icon  string `json:"icon,omitempty"`
+}
+
+type HomePageTheme struct {
+	Variant           string           `json:"variant,omitempty"`
+	Headline          string           `json:"headline,omitempty"`
+	Subtitle          string           `json:"subtitle,omitempty"`
+	FormTitle         string           `json:"formTitle,omitempty"`
+	Notice            string           `json:"notice,omitempty"`
+	ShowGlobe         *bool            `json:"showGlobe,omitempty"`
+	ShowStatus        *bool            `json:"showStatus,omitempty"`
+	ShowAnnouncements *bool            `json:"showAnnouncements,omitempty"`
+	Sections          []string         `json:"sections,omitempty"`
+	Highlights        []ThemeHighlight `json:"highlights,omitempty"`
+}
+
+type PortalPageTheme struct {
+	DashboardVariant  string           `json:"dashboardVariant,omitempty"`
+	NavStyle          string           `json:"navStyle,omitempty"`
+	WelcomeTitle      string           `json:"welcomeTitle,omitempty"`
+	WelcomeSubtitle   string           `json:"welcomeSubtitle,omitempty"`
+	Notice            string           `json:"notice,omitempty"`
+	ShowGlobe         *bool            `json:"showGlobe,omitempty"`
+	ShowStatus        *bool            `json:"showStatus,omitempty"`
+	ShowAnnouncements *bool            `json:"showAnnouncements,omitempty"`
+	ShowSecurity      *bool            `json:"showSecurity,omitempty"`
+	Sections          []string         `json:"sections,omitempty"`
+	QuickLinks        []ThemeQuickLink `json:"quickLinks,omitempty"`
+}
+
+type AdminPageTheme struct {
+	ShellVariant    string   `json:"shellVariant,omitempty"`
+	OverviewVariant string   `json:"overviewVariant,omitempty"`
+	HeaderBadge     string   `json:"headerBadge,omitempty"`
+	BannerTitle     string   `json:"bannerTitle,omitempty"`
+	BannerSubtitle  string   `json:"bannerSubtitle,omitempty"`
+	Notice          string   `json:"notice,omitempty"`
+	ShowHero        *bool    `json:"showHero,omitempty"`
+	ShowBadges      *bool    `json:"showBadges,omitempty"`
+	Sections        []string `json:"sections,omitempty"`
+}
+
+type ThemePages struct {
+	Home   *HomePageTheme   `json:"home,omitempty"`
+	Portal *PortalPageTheme `json:"portal,omitempty"`
+	Admin  *AdminPageTheme  `json:"admin,omitempty"`
+}
+
 type Theme struct {
+	Areas  []string          `json:"areas,omitempty"`
 	Light  map[string]string `json:"light"`
 	Dark   map[string]string `json:"dark"`
 	Layout map[string]int    `json:"layout,omitempty"`
 	Mark   map[string]string `json:"mark,omitempty"`
+	Pages  *ThemePages       `json:"pages,omitempty"`
 }
 
 var rules struct {
+	Areas          []string
 	Tokens, Opaque []string
 	Fixed          map[string]map[string]string
 	Layout         map[string][2]int
@@ -29,12 +90,80 @@ var rules struct {
 		Ink, Base, Layer string
 		Min              float64
 	}
+	Pages struct {
+		Icons       []string
+		PortalHrefs []string
+		Home        struct {
+			Variants      []string
+			Sections      []string
+			MaxHighlights int
+		}
+		Portal struct {
+			DashboardVariants []string
+			NavStyles         []string
+			Sections          []string
+			MaxQuickLinks     int
+		}
+		Admin struct {
+			ShellVariants    []string
+			OverviewVariants []string
+			Sections         []string
+		}
+	}
 }
 
 func init() {
 	if err := json.Unmarshal(theme.Contract, &rules); err != nil {
 		panic(err)
 	}
+}
+
+func ValidThemeArea(area string) bool {
+	return slices.Contains(rules.Areas, area)
+}
+
+func ValidThemeAreas(areas []string) bool {
+	if len(areas) == 0 || len(areas) > len(rules.Areas) {
+		return false
+	}
+	seen := map[string]struct{}{}
+	for _, a := range areas {
+		if !ValidThemeArea(a) {
+			return false
+		}
+		if _, dup := seen[a]; dup {
+			return false
+		}
+		seen[a] = struct{}{}
+	}
+	return true
+}
+
+func NormalizeAreas(areas []string) []string {
+	if len(areas) == 0 {
+		return slices.Clone(rules.Areas)
+	}
+	out := make([]string, 0, len(areas))
+	for _, a := range rules.Areas {
+		if slices.Contains(areas, a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func SameAreaSet(a, b []string) bool {
+	return slices.Equal(NormalizeAreas(a), NormalizeAreas(b))
+}
+
+func EffectiveThemeAreas(m Manifest, t *Theme) []string {
+	if t != nil && len(t.Areas) > 0 {
+		return NormalizeAreas(t.Areas)
+	}
+	if len(m.Areas) > 0 {
+		return NormalizeAreas(m.Areas)
+	}
+	return slices.Clone(rules.Areas)
 }
 
 type paint [4]float64
@@ -226,18 +355,315 @@ func validMark(d string) bool {
 	return true
 }
 
+func isJSONNull(raw json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+}
+
+func decodeObject(raw json.RawMessage) (map[string]json.RawMessage, error) {
+	if isJSONNull(raw) {
+		return nil, errTheme
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil || m == nil {
+		return nil, errTheme
+	}
+	return m, nil
+}
+
+func decodeSafeText(raw json.RawMessage, limit int) (string, error) {
+	if isJSONNull(raw) {
+		return "", errTheme
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil || !safeText(s, limit) {
+		return "", errTheme
+	}
+	return s, nil
+}
+
+func decodeEnum(raw json.RawMessage, allowed []string) (string, error) {
+	if isJSONNull(raw) {
+		return "", errTheme
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil || !slices.Contains(allowed, s) {
+		return "", errTheme
+	}
+	return s, nil
+}
+
+func decodeStrictBool(raw json.RawMessage) (*bool, error) {
+	if isJSONNull(raw) {
+		return nil, errTheme
+	}
+	var b bool
+	if json.Unmarshal(raw, &b) != nil {
+		return nil, errTheme
+	}
+	return &b, nil
+}
+
+func decodeUniqueEnums(raw json.RawMessage, allowed []string, required string) ([]string, error) {
+	if isJSONNull(raw) {
+		return nil, errTheme
+	}
+	var list []string
+	if json.Unmarshal(raw, &list) != nil || len(list) == 0 || len(list) > len(allowed) {
+		return nil, errTheme
+	}
+	seen := map[string]struct{}{}
+	hasReq := required == ""
+	for _, item := range list {
+		if !slices.Contains(allowed, item) {
+			return nil, errTheme
+		}
+		if _, dup := seen[item]; dup {
+			return nil, errTheme
+		}
+		seen[item] = struct{}{}
+		if item == required {
+			hasReq = true
+		}
+	}
+	if !hasReq {
+		return nil, errTheme
+	}
+	return list, nil
+}
+
+func validateHomePage(raw json.RawMessage) (*HomePageTheme, error) {
+	fields, err := decodeObject(raw)
+	if err != nil {
+		return nil, errTheme
+	}
+	h := &HomePageTheme{}
+	for k, v := range fields {
+		switch k {
+		case "variant":
+			h.Variant, err = decodeEnum(v, rules.Pages.Home.Variants)
+		case "headline":
+			h.Headline, err = decodeSafeText(v, 48)
+		case "subtitle":
+			h.Subtitle, err = decodeSafeText(v, 96)
+		case "formTitle":
+			h.FormTitle, err = decodeSafeText(v, 32)
+		case "notice":
+			h.Notice, err = decodeSafeText(v, 120)
+		case "showGlobe":
+			h.ShowGlobe, err = decodeStrictBool(v)
+		case "showStatus":
+			h.ShowStatus, err = decodeStrictBool(v)
+		case "showAnnouncements":
+			h.ShowAnnouncements, err = decodeStrictBool(v)
+		case "sections":
+			h.Sections, err = decodeUniqueEnums(v, rules.Pages.Home.Sections, "access")
+		case "highlights":
+			if isJSONNull(v) {
+				return nil, errTheme
+			}
+			var rawItems []json.RawMessage
+			if json.Unmarshal(v, &rawItems) != nil || len(rawItems) == 0 || len(rawItems) > rules.Pages.Home.MaxHighlights {
+				return nil, errTheme
+			}
+			h.Highlights = make([]ThemeHighlight, 0, len(rawItems))
+			for _, itemRaw := range rawItems {
+				obj, oerr := decodeObject(itemRaw)
+				if oerr != nil {
+					return nil, errTheme
+				}
+				var item ThemeHighlight
+				for ik, iv := range obj {
+					switch ik {
+					case "title":
+						item.Title, oerr = decodeSafeText(iv, 32)
+					case "description":
+						item.Description, oerr = decodeSafeText(iv, 80)
+					case "icon":
+						item.Icon, oerr = decodeEnum(iv, rules.Pages.Icons)
+					default:
+						return nil, errTheme
+					}
+					if oerr != nil {
+						return nil, errTheme
+					}
+				}
+				if item.Title == "" || item.Description == "" {
+					return nil, errTheme
+				}
+				h.Highlights = append(h.Highlights, item)
+			}
+		default:
+			return nil, errTheme
+		}
+		if err != nil {
+			return nil, errTheme
+		}
+	}
+	return h, nil
+}
+
+func validatePortalPage(raw json.RawMessage) (*PortalPageTheme, error) {
+	fields, err := decodeObject(raw)
+	if err != nil {
+		return nil, errTheme
+	}
+	p := &PortalPageTheme{}
+	for k, v := range fields {
+		switch k {
+		case "dashboardVariant":
+			p.DashboardVariant, err = decodeEnum(v, rules.Pages.Portal.DashboardVariants)
+		case "navStyle":
+			p.NavStyle, err = decodeEnum(v, rules.Pages.Portal.NavStyles)
+		case "welcomeTitle":
+			p.WelcomeTitle, err = decodeSafeText(v, 48)
+		case "welcomeSubtitle":
+			p.WelcomeSubtitle, err = decodeSafeText(v, 96)
+		case "notice":
+			p.Notice, err = decodeSafeText(v, 120)
+		case "showGlobe":
+			p.ShowGlobe, err = decodeStrictBool(v)
+		case "showStatus":
+			p.ShowStatus, err = decodeStrictBool(v)
+		case "showAnnouncements":
+			p.ShowAnnouncements, err = decodeStrictBool(v)
+		case "showSecurity":
+			p.ShowSecurity, err = decodeStrictBool(v)
+		case "sections":
+			p.Sections, err = decodeUniqueEnums(v, rules.Pages.Portal.Sections, "")
+		case "quickLinks":
+			if isJSONNull(v) {
+				return nil, errTheme
+			}
+			var rawItems []json.RawMessage
+			if json.Unmarshal(v, &rawItems) != nil || len(rawItems) == 0 || len(rawItems) > rules.Pages.Portal.MaxQuickLinks {
+				return nil, errTheme
+			}
+			p.QuickLinks = make([]ThemeQuickLink, 0, len(rawItems))
+			for _, itemRaw := range rawItems {
+				obj, oerr := decodeObject(itemRaw)
+				if oerr != nil {
+					return nil, errTheme
+				}
+				var item ThemeQuickLink
+				for ik, iv := range obj {
+					switch ik {
+					case "label":
+						item.Label, oerr = decodeSafeText(iv, 24)
+					case "href":
+						item.Href, oerr = decodeEnum(iv, rules.Pages.PortalHrefs)
+					case "icon":
+						item.Icon, oerr = decodeEnum(iv, rules.Pages.Icons)
+					default:
+						return nil, errTheme
+					}
+					if oerr != nil {
+						return nil, errTheme
+					}
+				}
+				if item.Label == "" || item.Href == "" {
+					return nil, errTheme
+				}
+				p.QuickLinks = append(p.QuickLinks, item)
+			}
+		default:
+			return nil, errTheme
+		}
+		if err != nil {
+			return nil, errTheme
+		}
+	}
+	return p, nil
+}
+
+func validateAdminPage(raw json.RawMessage) (*AdminPageTheme, error) {
+	fields, err := decodeObject(raw)
+	if err != nil {
+		return nil, errTheme
+	}
+	a := &AdminPageTheme{}
+	for k, v := range fields {
+		switch k {
+		case "shellVariant":
+			a.ShellVariant, err = decodeEnum(v, rules.Pages.Admin.ShellVariants)
+		case "overviewVariant":
+			a.OverviewVariant, err = decodeEnum(v, rules.Pages.Admin.OverviewVariants)
+		case "headerBadge":
+			a.HeaderBadge, err = decodeSafeText(v, 20)
+		case "bannerTitle":
+			a.BannerTitle, err = decodeSafeText(v, 48)
+		case "bannerSubtitle":
+			a.BannerSubtitle, err = decodeSafeText(v, 96)
+		case "notice":
+			a.Notice, err = decodeSafeText(v, 120)
+		case "showHero":
+			a.ShowHero, err = decodeStrictBool(v)
+		case "showBadges":
+			a.ShowBadges, err = decodeStrictBool(v)
+		case "sections":
+			a.Sections, err = decodeUniqueEnums(v, rules.Pages.Admin.Sections, "")
+		default:
+			return nil, errTheme
+		}
+		if err != nil {
+			return nil, errTheme
+		}
+	}
+	return a, nil
+}
+
+func validateThemePages(raw json.RawMessage, allowedAreas []string) (*ThemePages, error) {
+	fields, err := decodeObject(raw)
+	if err != nil {
+		return nil, errTheme
+	}
+	pages := &ThemePages{}
+	for area, v := range fields {
+		if !slices.Contains(allowedAreas, area) {
+			return nil, errTheme
+		}
+		switch area {
+		case "home":
+			pages.Home, err = validateHomePage(v)
+		case "portal":
+			pages.Portal, err = validatePortalPage(v)
+		case "admin":
+			pages.Admin, err = validateAdminPage(v)
+		default:
+			return nil, errTheme
+		}
+		if err != nil {
+			return nil, errTheme
+		}
+	}
+	return pages, nil
+}
+
 func ValidateTheme(raw []byte) (*Theme, error) {
 	if len(raw) > 32768 || CheckStrictJSON(raw) != nil {
 		return nil, errTheme
 	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil {
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
 		return nil, errTheme
 	}
 	var t Theme
+	var rawPages json.RawMessage
+	var hasPages bool
 	for key, v := range fields {
 		switch key {
+		case "areas":
+			if isJSONNull(v) {
+				return nil, errTheme
+			}
+			var areas []string
+			if json.Unmarshal(v, &areas) != nil || !ValidThemeAreas(areas) {
+				return nil, errTheme
+			}
+			t.Areas = NormalizeAreas(areas)
 		case "light", "dark":
+			if isJSONNull(v) {
+				return nil, errTheme
+			}
 			var palette map[string]string
 			if json.Unmarshal(v, &palette) != nil {
 				return nil, errTheme
@@ -251,6 +677,9 @@ func ValidateTheme(raw []byte) (*Theme, error) {
 				t.Dark = palette
 			}
 		case "layout":
+			if isJSONNull(v) {
+				return nil, errTheme
+			}
 			var layout map[string]float64
 			if json.Unmarshal(v, &layout) != nil || layout == nil {
 				return nil, errTheme
@@ -264,6 +693,9 @@ func ValidateTheme(raw []byte) (*Theme, error) {
 				t.Layout[name] = int(n)
 			}
 		case "mark":
+			if isJSONNull(v) {
+				return nil, errTheme
+			}
 			if json.Unmarshal(v, &t.Mark) != nil || len(t.Mark) != 3 || !validMark(t.Mark["path"]) {
 				return nil, errTheme
 			}
@@ -274,12 +706,23 @@ func ValidateTheme(raw []byte) (*Theme, error) {
 				}
 				t.Mark[attr] = p.hex()
 			}
+		case "pages":
+			rawPages = v
+			hasPages = true
 		default:
 			return nil, errTheme
 		}
 	}
 	if t.Light == nil || t.Dark == nil {
 		return nil, errTheme
+	}
+	if hasPages {
+		allowedAreas := NormalizeAreas(t.Areas)
+		pages, err := validateThemePages(rawPages, allowedAreas)
+		if err != nil {
+			return nil, err
+		}
+		t.Pages = pages
 	}
 	return &t, nil
 }

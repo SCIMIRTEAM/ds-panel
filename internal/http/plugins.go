@@ -25,18 +25,40 @@ func (a *auth) pluginHost(run *install.Runtime) *extensions.Host {
 	}
 }
 
+const adminAPIPrefix = "admin/"
+
+func adminAPIRoute(method, sub string) string {
+	return method + " " + adminAPIPrefix + sub
+}
+
+func canViewAdminAppearance(viewer access.Account) bool {
+	for _, perm := range []string{
+		"overview.read", "order.summary", "extensions.manage", "users.read",
+		"ledger.reconcile", "catalog.manage", "refund.review", "content.manage",
+		"site.manage", "delivery.read", "ticket.reply", "ticket.manage",
+	} {
+		if viewer.Has(perm) {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *auth) plugins(w http.ResponseWriter, r *http.Request, run *install.Runtime, token string) bool {
 	route := r.Method + " " + strings.TrimPrefix(r.URL.Path, "/api/v1/")
 	switch route {
-	case "GET appearance", "GET admin/appearance":
+	case "GET home/appearance", "GET appearance", adminAPIRoute("GET", "appearance"):
 		viewer, err := identity.Session(r.Context(), run.DB, token)
 		if err != nil {
 			reject(w, 503, "unavailable")
 			return true
 		}
 		area := "portal"
-		if route == "GET admin/appearance" {
-			if !viewer.Has("overview.read") && !viewer.Has("order.summary") && !viewer.Has("extensions.manage") {
+		switch route {
+		case "GET home/appearance":
+			area = "home"
+		case adminAPIRoute("GET", "appearance"):
+			if !canViewAdminAppearance(viewer) {
 				reject(w, 403, "forbidden")
 				return true
 			}
@@ -44,12 +66,12 @@ func (a *auth) plugins(w http.ResponseWriter, r *http.Request, run *install.Runt
 		}
 		h := a.pluginHost(run)
 		slots, _ := h.Slots(r.Context(), viewer, area)
-		respond(w, 200, payload{"theme": h.ActiveTheme(r.Context(), area), "slots": slots})
+		respond(w, 200, payload{"area": area, "theme": h.ActiveTheme(r.Context(), area), "slots": slots})
 		return true
-	case "POST admin/plugins/market/refresh", "POST admin/plugins/market/review":
-		a.marketFetch(w, r, run, token, route == "POST admin/plugins/market/review")
+	case adminAPIRoute("POST", "plugins/market/refresh"), adminAPIRoute("POST", "plugins/market/review"):
+		a.marketFetch(w, r, run, token, route == adminAPIRoute("POST", "plugins/market/review"))
 		return true
-	case "POST admin/plugins/test", "POST admin/plugins/enable", "POST admin/plugins/disable", "POST admin/plugins/upgrade":
+	case adminAPIRoute("POST", "plugins/test"), adminAPIRoute("POST", "plugins/enable"), adminAPIRoute("POST", "plugins/disable"), adminAPIRoute("POST", "plugins/upgrade"):
 		a.pluginLifecycle(w, r, run, token, route)
 		return true
 	}
@@ -67,6 +89,7 @@ func (a *auth) plugins(w http.ResponseWriter, r *http.Request, run *install.Runt
 		settingsIn extensions.SettingsInput
 		restoreIn  extensions.RestoreSettingsInput
 		lifeIn     extensions.LifecycleInput
+		bindIn     extensions.ThemeBindInput
 		replayIn   struct {
 			EventID  string `json:"eventId"`
 			PluginID string `json:"pluginId"`
@@ -78,37 +101,41 @@ func (a *auth) plugins(w http.ResponseWriter, r *http.Request, run *install.Runt
 	)
 
 	switch route {
-	case "GET admin/plugins/market":
+	case adminAPIRoute("GET", "themes"):
+		event = "admin.themes.read"
+	case adminAPIRoute("POST", "themes/bind"):
+		event, recent, form = "admin.theme.bind", true, &bindIn
+	case adminAPIRoute("GET", "plugins/market"):
 		event = "admin.market.read"
-	case "POST admin/plugins/market/config":
+	case adminAPIRoute("POST", "plugins/market/config"):
 		event, recent, form = "admin.market.config", true, &configIn
-	case "POST admin/plugins/market/install":
+	case adminAPIRoute("POST", "plugins/market/install"):
 		event, recent, form, maxLen = "admin.market.install", true, &packageIn, 15<<20
-	case "POST admin/plugins/preview":
+	case adminAPIRoute("POST", "plugins/preview"):
 		event, form = "admin.theme.preview.read", &lifeIn
-	case "GET admin/plugins":
+	case adminAPIRoute("GET", "plugins"):
 		event = "admin.plugins.read"
-	case "GET admin/plugins/events":
+	case adminAPIRoute("GET", "plugins/events"):
 		event = "admin.plugins.events.read"
-	case "POST admin/plugins/keys":
+	case adminAPIRoute("POST", "plugins/keys"):
 		event, recent, form = "admin.plugin.key.add", true, &keyIn
-	case "POST admin/plugins/keys/revoke":
+	case adminAPIRoute("POST", "plugins/keys/revoke"):
 		event, recent, form = "admin.plugin.key.revoke", true, &revokeIn
-	case "POST admin/plugins/endpoints":
+	case adminAPIRoute("POST", "plugins/endpoints"):
 		event, recent, form = "admin.plugin.endpoint.save", true, &epIn
-	case "POST admin/plugins/import":
+	case adminAPIRoute("POST", "plugins/import"):
 		event, recent, form, maxLen = "admin.plugin.import", true, &importIn, 15<<20
-	case "POST admin/plugins/grants":
+	case adminAPIRoute("POST", "plugins/grants"):
 		event, recent, form = "admin.plugin.grants", true, &grantIn
-	case "POST admin/plugins/settings":
+	case adminAPIRoute("POST", "plugins/settings"):
 		event, recent, form = "admin.plugin.settings", true, &settingsIn
-	case "POST admin/plugins/settings/restore":
+	case adminAPIRoute("POST", "plugins/settings/restore"):
 		event, recent, form = "admin.plugin.settings.restore", true, &restoreIn
-	case "POST admin/plugins/isolate":
+	case adminAPIRoute("POST", "plugins/isolate"):
 		event, recent, form = "admin.plugin.isolate", true, &lifeIn
-	case "POST admin/plugins/uninstall":
+	case adminAPIRoute("POST", "plugins/uninstall"):
 		event, recent, form = "admin.plugin.uninstall", true, &lifeIn
-	case "POST admin/plugins/events/replay":
+	case adminAPIRoute("POST", "plugins/events/replay"):
 		event, recent, form = "admin.plugin.event.replay", true, &replayIn
 	default:
 		return false
@@ -124,7 +151,34 @@ func (a *auth) plugins(w http.ResponseWriter, r *http.Request, run *install.Runt
 
 	out, err := identity.Audited(ctx, run.DB, token, event, "extensions.manage", recent, func(tx *sql.Tx, actor access.Account, audit identity.Audit) (payload, string, error) {
 		switch route {
-		case "GET admin/plugins/market":
+		case adminAPIRoute("GET", "themes"):
+			bindings, err := host.ThemeBindings(ctx, tx)
+			if err != nil {
+				return nil, "", err
+			}
+			all, err := host.ListPlugins(ctx, tx, "")
+			if err != nil {
+				return nil, "", err
+			}
+			themes := []extensions.PluginView{}
+			for _, p := range all {
+				if p.Kind == "theme" {
+					themes = append(themes, p)
+				}
+			}
+			return payload{"bindings": bindings, "themes": themes}, "", nil
+		case adminAPIRoute("POST", "themes/bind"):
+			bindings, err := host.BindThemeArea(ctx, tx, actor.ID, bindIn)
+			if err == nil {
+				audit.Metadata["area"] = bindIn.Area
+				audit.Metadata["pluginId"] = bindIn.PluginID
+			}
+			target := bindIn.Area
+			if bindIn.PluginID != "" {
+				target = bindIn.Area + ":" + bindIn.PluginID
+			}
+			return payload{"bindings": bindings}, target, err
+		case adminAPIRoute("GET", "plugins/market"):
 			cfg, err := host.MarketConfig(ctx, tx)
 			if err != nil {
 				return nil, "", err
@@ -171,7 +225,11 @@ func (a *auth) plugins(w http.ResponseWriter, r *http.Request, run *install.Runt
 			if err != nil {
 				return nil, "", err
 			}
-			return payload{"plugins": list, "trustKeys": keys, "endpoints": eps, "demoMode": run.Settings.Mode == "demo"}, "", nil
+			bindings, err := host.ThemeBindings(ctx, tx)
+			if err != nil {
+				return nil, "", err
+			}
+			return payload{"plugins": list, "trustKeys": keys, "endpoints": eps, "themeBindings": bindings, "demoMode": run.Settings.Mode == "demo"}, "", nil
 
 		case "GET admin/plugins/events":
 			q, err := url.ParseQuery(r.URL.RawQuery)
@@ -315,8 +373,8 @@ func (a *auth) pluginLifecycle(w http.ResponseWriter, r *http.Request, run *inst
 		res, durMs, err := host.TestConnection(ctx, in.PluginID, in.Version)
 		opErr = err
 		body = payload{"result": res, "durationMs": durMs}
-	case "POST admin/plugins/enable":
-		opErr = host.EnableFor(ctx, actorID, in.PluginID, in.Version, in.Area)
+	case adminAPIRoute("POST", "plugins/enable"):
+		opErr = host.EnableForAreas(ctx, actorID, in.PluginID, in.Version, in.Area, in.Areas)
 		body = payload{"enabled": true, "version": in.Version}
 	case "POST admin/plugins/disable":
 		opErr = host.Disable(ctx, actorID, in.PluginID)

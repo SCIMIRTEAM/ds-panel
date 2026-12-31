@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import PluginSlots from '../ui/PluginSlots.vue'
-import { refreshAppearance, observeAppearance } from '../themes/appearance'
+import { refreshAppearance, observeAppearance, siteTheme } from '../themes/appearance'
+import { resolveAdminTheme, resolvePortalTheme } from '../themes/defaults'
 import { mode } from '../themes/mode'
+import { currentThemeArea, isAdminPath } from './adminPath'
 import Card from '../ui/Card.vue'
 import Icon from '../ui/Icon.vue'
 import LoadState from '../ui/LoadState.vue'
@@ -47,7 +49,9 @@ const serviceDetailID = computed(() => {
   const m = path.value.match(/^\/services\/([a-f0-9-]{36})$/)
   return m ? m[1] : ''
 })
-const admin = computed(() => path.value.startsWith('/admin'))
+const admin = computed(() => isAdminPath(path.value))
+const portalTheme = computed(() => !admin.value ? resolvePortalTheme(siteTheme.value) : undefined)
+const adminTheme = computed(() => admin.value ? resolveAdminTheme(siteTheme.value) : undefined)
 const announcements = ref<Announcement[]>([])
 const wideScreen = matchMedia('(min-width: 768px)')
 const desktop = ref(wideScreen.matches)
@@ -65,6 +69,7 @@ function show(url: string) {
 function popstate() {
   drawer.value = false
   show(location.pathname)
+  void refreshAppearance(currentThemeArea(path.value))
 }
 function navigate(tab: Tab) {
   if (admin.value) {
@@ -93,7 +98,7 @@ const busy = ref(false)
 async function load() {
   error.value = ''
   try {
-    void refreshAppearance()
+    void refreshAppearance(currentThemeArea(path.value))
     await refresh()
     if (session.value) syncSessionSite(session.value)
     if (session.value?.account.id && path.value === '/home') {
@@ -165,7 +170,11 @@ onUnmounted(() => {
     <PublicAccess :state="session" />
     <p v-if="error" role="alert">{{ error }}</p>
   </main>
-  <div v-else class="console" :class="{ backoffice: admin }">
+  <div v-else class="console" :class="[
+    { backoffice: admin },
+    !admin && portalTheme ? 'portal-nav-' + portalTheme.navStyle : '',
+    admin && adminTheme ? 'admin-shell-' + adminTheme.shellVariant : '',
+  ]">
     <aside v-if="desktop" class="sidebar">
       <SiteBrand />
       <ConsoleMenu :state="session" :path="path" :busy="busy" @logout="logout" />
@@ -181,6 +190,7 @@ onUnmounted(() => {
           <span>{{ admin ? '管理后台' : '用户中心' }}</span>
           <Icon name="right" :size="16" />
           <strong>{{ path === '/admin' ? '用户管理' : page.label }}</strong>
+          <span v-if="admin && adminTheme?.headerBadge" class="chip shell-badge">{{ adminTheme.headerBadge }}</span>
         </div>
         <div v-else class="mobile-brand">
           <button class="icon-action" type="button" aria-label="打开菜单" aria-haspopup="dialog"
@@ -189,6 +199,11 @@ onUnmounted(() => {
         </div>
         <ThemeSwitcher />
       </header>
+      <div v-if="!desktop && admin && adminTheme?.headerBadge" class="mobile-shell-strip row">
+        <Icon name="shield" :size="16" />
+        <span>管理后台</span>
+        <span class="chip shell-badge">{{ adminTheme.headerBadge }}</span>
+      </div>
       <main class="account workspace page stack">
         <p v-if="error" role="alert">{{ error }}</p>
         <Dashboard v-if="path === '/home'" :state="session" :announcements="announcements" @navigate="navigate" />
@@ -251,6 +266,17 @@ onUnmounted(() => {
 }
 .breadcrumb { font: var(--label); color: var(--text-secondary) }
 .breadcrumb strong { font: var(--body-strong); color: var(--text-primary) }
+.shell-badge { padding: 2px 9px }
+.mobile-shell-strip {
+  padding: var(--space-xs) var(--gutter);
+  background: var(--surface-subtle);
+  border-bottom: var(--line) solid var(--border);
+  font: var(--caption);
+  color: var(--text-secondary);
+}
+.admin-shell-tinted .console-bar {
+  border-top: 3px solid var(--brand-primary);
+}
 .mobile-brand { display: flex; align-items: center; min-width: 0; margin-left: -10px; gap: 2px }
 .mobile-brand .site-brand { width: 152px }
 .workspace {
@@ -268,6 +294,32 @@ onUnmounted(() => {
     display: grid;
     grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   }
+  .console.portal-nav-sidebar-right {
+    grid-template-columns: minmax(0, 1fr) var(--sidebar-width);
+  }
+  .console.portal-nav-sidebar-right .sidebar {
+    order: 2;
+    border-right: 0;
+    border-left: var(--line) solid var(--border);
+  }
+  .console.portal-nav-compact-sidebar {
+    --sidebar-width: 204px;
+  }
+  .console.portal-nav-compact-sidebar .sidebar,
+  .console.admin-shell-tinted .sidebar {
+    background: var(--surface-subtle);
+  }
+  .console.portal-nav-compact-sidebar .sidebar :deep(.menu),
+  .console.admin-shell-tinted .sidebar :deep(.menu) {
+    background: var(--surface-subtle);
+  }
+  .console.admin-shell-compact {
+    --sidebar-width: 208px;
+  }
+  .console.admin-shell-compact .workspace {
+    --gutter: 20px;
+    --section-gap: 16px;
+  }
   .sidebar {
     position: sticky;
     top: 0;
@@ -282,6 +334,8 @@ onUnmounted(() => {
 }
 @media (min-width: 1280px) {
   .console { --sidebar-width: 252px }
+  .console.portal-nav-compact-sidebar { --sidebar-width: 212px }
+  .console.admin-shell-compact { --sidebar-width: 216px }
 }
 </style>
 

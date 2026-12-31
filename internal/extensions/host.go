@@ -132,6 +132,7 @@ type RestoreSettingsInput struct {
 
 type LifecycleInput struct {
 	Area                string   `json:"area"`
+	Areas               []string `json:"areas,omitempty"`
 	PluginID            string   `json:"pluginId"`
 	Version             string   `json:"version"`
 	ApproveCapabilities []string `json:"approveCapabilities"`
@@ -143,6 +144,7 @@ type VersionView struct {
 	Version           string         `json:"version"`
 	Digest            string         `json:"digest"`
 	Manifest          Manifest       `json:"manifest"`
+	SupportedAreas    []string       `json:"supportedAreas,omitempty"`
 	SettingsSchema    map[string]any `json:"settingsSchema,omitempty"`
 	SettingsVersion   int            `json:"settingsVersion"`
 	KeyID             string         `json:"keyId,omitempty"`
@@ -180,6 +182,7 @@ type InvocationView struct {
 
 type PluginView struct {
 	ThemeAreas          []string               `json:"themeAreas,omitempty"`
+	SupportedAreas      []string               `json:"supportedAreas,omitempty"`
 	PluginID            string                 `json:"pluginId"`
 	Name                string                 `json:"name"`
 	Kind                string                 `json:"kind"`
@@ -385,12 +388,12 @@ func (h *Host) ListPlugins(ctx context.Context, tx *sql.Tx, filterID string) ([]
 
 func (h *Host) hydratePlugin(ctx context.Context, tx *sql.Tx, p *PluginView, detail bool) error {
 	if p.Kind == "theme" {
-		if err := tx.QueryRowContext(ctx, `SELECT ARRAY(SELECT audience FROM theme_bindings WHERE plugin_id=$1 ORDER BY audience)`, p.PluginID).Scan(pq.Array(&p.ThemeAreas)); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT ARRAY(SELECT audience FROM theme_bindings WHERE plugin_id=$1 ORDER BY array_position(ARRAY['home','portal','admin'], audience))`, p.PluginID).Scan(pq.Array(&p.ThemeAreas)); err != nil {
 			return err
 		}
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT version,digest,manifest,settings_schema,settings_version,
- coalesce(key_id,''),signature_verified,package_size,installed_at,removed_at,
+ coalesce(key_id,''),signature_verified,package_size,storage_path,installed_at,removed_at,
  NOT EXISTS(SELECT FROM trusted_keys k WHERE k.key_id=v.key_id AND k.status='active')
  OR EXISTS(SELECT FROM market_entries e WHERE e.publisher=v.manifest->>'publisher' AND e.plugin_id=v.plugin_id AND e.version=v.version AND e.revoked)
  FROM plugin_versions v WHERE plugin_id=$1 AND removed_at IS NULL ORDER BY installed_at DESC,version DESC`, p.PluginID)
@@ -401,14 +404,22 @@ func (h *Host) hydratePlugin(ctx context.Context, tx *sql.Tx, p *PluginView, det
 	for rows.Next() {
 		var v VersionView
 		var mRaw, sRaw []byte
+		var storagePath string
 		var rem sql.NullTime
 		if err = rows.Scan(&v.Version, &v.Digest, &mRaw, &sRaw, &v.SettingsVersion,
-			&v.KeyID, &v.SignatureVerified, &v.PackageSize, &v.InstalledAt, &rem, &v.Revoked); err != nil {
+			&v.KeyID, &v.SignatureVerified, &v.PackageSize, &storagePath, &v.InstalledAt, &rem, &v.Revoked); err != nil {
 			return err
 		}
 		_ = json.Unmarshal(mRaw, &v.Manifest)
 		if len(sRaw) > 0 {
 			_ = json.Unmarshal(sRaw, &v.SettingsSchema)
+		}
+		if p.Kind == "theme" {
+			var themeDoc *Theme
+			if len(v.Manifest.Areas) == 0 && storagePath != "" && h.DataDir != "" {
+				themeDoc, _ = h.readTheme(storagePath, v.Digest)
+			}
+			v.SupportedAreas = EffectiveThemeAreas(v.Manifest, themeDoc)
 		}
 		v.InstalledAt = v.InstalledAt.UTC()
 		if rem.Valid {
@@ -420,6 +431,17 @@ func (h *Host) hydratePlugin(ctx context.Context, tx *sql.Tx, p *PluginView, det
 	}
 	if err = rows.Err(); err != nil {
 		return err
+	}
+	if p.Kind == "theme" {
+		for _, v := range p.Versions {
+			if p.ActiveVersion != "" && v.Version == p.ActiveVersion {
+				p.SupportedAreas = v.SupportedAreas
+				break
+			}
+		}
+		if len(p.SupportedAreas) == 0 && len(p.Versions) > 0 {
+			p.SupportedAreas = p.Versions[0].SupportedAreas
+		}
 	}
 	for i := range p.Versions {
 		grants, err := loadActiveGrants(ctx, tx, p.PluginID, p.Versions[i].Version, "site")
@@ -931,6 +953,7 @@ type preparedModule struct {
 	version         string
 	digest          string
 	manifest        Manifest
+	theme           *Theme
 	settingsSchema  map[string]any
 	settingsVersion int
 	wasmBytes       []byte
@@ -980,8 +1003,10 @@ func (h *Host) loadModuleForCall(ctx context.Context, tx *sql.Tx, pluginID, vers
 	}
 
 	var wasmBytes []byte
+	var themeDoc *Theme
 	if m.Kind == "theme" {
-		if _, err := h.readTheme(storagePath, digest); err != nil {
+		themeDoc, err = h.readTheme(storagePath, digest)
+		if err != nil {
 			return nil, err
 		}
 	} else {
@@ -991,7 +1016,7 @@ func (h *Host) loadModuleForCall(ctx context.Context, tx *sql.Tx, pluginID, vers
 		}
 	}
 	return &preparedModule{keyID: keyID,
-		pluginID: pluginID, version: version, digest: digest, manifest: m,
+		pluginID: pluginID, version: version, digest: digest, manifest: m, theme: themeDoc,
 		settingsSchema: schema, settingsVersion: sVer, wasmBytes: wasmBytes,
 		grants: grants, settingsVals: vals, secretRefs: metas, settingsRev: rev,
 	}, nil
@@ -1112,10 +1137,14 @@ func (h *Host) TestConnection(ctx context.Context, pluginID, version string) (sd
 // Enable checks dependencies, settings and executes validateSettings,
 // healthCheck and onEnable outside DB transactions before atomically enabling.
 func (h *Host) Enable(ctx context.Context, actor, pluginID, version string) error {
-	return h.EnableFor(ctx, actor, pluginID, version, "both")
+	return h.EnableForAreas(ctx, actor, pluginID, version, "", nil)
 }
 
 func (h *Host) EnableFor(ctx context.Context, actor, pluginID, version, area string) error {
+	return h.EnableForAreas(ctx, actor, pluginID, version, area, nil)
+}
+
+func (h *Host) EnableForAreas(ctx context.Context, actor, pluginID, version, area string, areas []string) error {
 	if !pluginIDPattern.MatchString(pluginID) {
 		return ErrInvalidInput
 	}
@@ -1156,6 +1185,14 @@ func (h *Host) EnableFor(ctx context.Context, actor, pluginID, version, area str
 	if err := checkRelease(ctx, tx, mod.manifest, mod.keyID, false); err != nil {
 		tx.Rollback()
 		return err
+	}
+	var targetAreas []string
+	if mod.manifest.Kind == "theme" {
+		targetAreas, err = resolveTargetAreas(area, areas, EffectiveThemeAreas(mod.manifest, mod.theme))
+		if err != nil {
+			tx.Rollback()
+			return err
+		}
 	}
 	// Verify all dependencies are enabled with compatible versions.
 	for depID, depRange := range mod.manifest.Dependencies {
@@ -1218,7 +1255,7 @@ func (h *Host) EnableFor(ctx context.Context, actor, pluginID, version, area str
 		return ErrConflict
 	}
 	if mod.manifest.Kind == "theme" {
-		if err = bindTheme(ctx, wtx, pluginID, area); err != nil {
+		if err = bindTheme(ctx, wtx, pluginID, targetAreas); err != nil {
 			return err
 		}
 	}
@@ -1384,6 +1421,18 @@ func (h *Host) Upgrade(ctx context.Context, actor, pluginID, targetVersion strin
 	// Compare capability differences; any added capability requires explicit approval.
 	if err = checkRelease(ctx, tx, newMod.manifest, newMod.keyID, false); err != nil {
 		return err
+	}
+	if newMod.manifest.Kind == "theme" {
+		var boundAreas []string
+		if err = tx.QueryRowContext(ctx, `SELECT ARRAY(SELECT audience FROM theme_bindings WHERE plugin_id=$1)`, pluginID).Scan(pq.Array(&boundAreas)); err != nil {
+			return err
+		}
+		supported := EffectiveThemeAreas(newMod.manifest, newMod.theme)
+		for _, a := range boundAreas {
+			if !slices.Contains(supported, a) {
+				return ErrThemeAreaUnsupported
+			}
+		}
 	}
 	added, removed := diffCapabilities(oldGrants, newMod.manifest.Capabilities)
 	unapproved := []string{}

@@ -192,3 +192,66 @@ test('stage 12 · validate complete theme, reject unsafe literals, layouts, mark
   }, { theme, validator })
   expect(accepted).toEqual([])
 })
+
+test('validate areas and declarative pages, rejecting unsafe overrides and missing login access', async ({ page }) => {
+  const base = JSON.parse(readFileSync('../extensions/samples/theme.json', 'utf8'))
+  const declarative = {
+    ...base,
+    areas: ['home', 'portal', 'admin'],
+    pages: {
+      home: {
+        variant: 'stacked',
+        headline: '极光门户',
+        subtitle: '云服务控制台',
+        formTitle: '账号登录',
+        notice: '欢迎访问',
+        showGlobe: true,
+        showStatus: true,
+        showAnnouncements: true,
+        sections: ['notice', 'access', 'highlights', 'announcements'],
+        highlights: [{ title: '节点', description: '多区域接入', icon: 'globe' }],
+      },
+      portal: {
+        dashboardVariant: 'banner',
+        navStyle: 'compact-sidebar',
+        welcomeTitle: '星云工作台',
+        notice: '快捷入口已就绪',
+        sections: ['hero', 'status', 'announcements'],
+        quickLinks: [{ label: '商城', href: '/shop', icon: 'shop' }],
+      },
+      admin: {
+        shellVariant: 'tinted',
+        overviewVariant: 'two-col',
+        headerBadge: '青瓷运维',
+        bannerTitle: '运营总控台',
+        sections: ['operations', 'tickets', 'orders'],
+      },
+    },
+  }
+  await page.goto('/')
+  const accepted = await page.evaluate(async ({ declarative, validator }) => {
+    const { validateTheme }: Validator = await import(validator)
+    const ok = validateTheme(declarative)
+    if (ok.areas?.join(',') !== 'home,portal,admin' || ok.pages?.home?.variant !== 'stacked') throw new Error('unexpected parse')
+    const invalid = [
+      (t: Record<string, any>) => { t.areas = [] },
+      (t: Record<string, any>) => { t.areas = ['home', 'unknown'] },
+      (t: Record<string, any>) => { t.areas = ['home'] }, // pages still has portal/admin
+      (t: Record<string, any>) => { t.pages.home.variant = 'floating' },
+      (t: Record<string, any>) => { t.pages.home.sections = ['notice', 'announcements'] },
+      (t: Record<string, any>) => { t.pages.home.headline = '<img src=x onerror=alert(1)>' },
+      (t: Record<string, any>) => { t.pages.home.notice = 'javascript:alert(1)' },
+      (t: Record<string, any>) => { t.pages.home.showGlobe = null },
+      (t: Record<string, any>) => { t.pages.home.extra = 'x' },
+      (t: Record<string, any>) => { t.pages.portal.quickLinks = [{ label: '后台', href: '/admin/plugins' }] },
+      (t: Record<string, any>) => { t.pages.admin.headerBadge = '字'.repeat(21) },
+      (t: Record<string, any>) => { t.pages.admin.shellVariant = 'glass' },
+    ]
+    return invalid.flatMap((change, i) => {
+      const t = structuredClone(declarative)
+      change(t)
+      try { validateTheme(t); return [i] } catch { return [] }
+    })
+  }, { declarative, validator })
+  expect(accepted).toEqual([])
+})

@@ -135,7 +135,9 @@
 | POST | `admin/plugins/events/replay` | 重新投递事件 |
 | GET | `admin/plugins/market` | 市场配置和目录条目 |
 | POST | `admin/plugins/market/config`、`admin/plugins/market/refresh`、`admin/plugins/market/review`、`admin/plugins/market/install` | 配置、刷新、审核并从市场安装 |
-| GET | `appearance`、`admin/appearance` | 站点外观 |
+| GET | `home/appearance`、`appearance`、`admin/appearance` | 首页、用户中心与管理后台外观 |
+| GET | `admin/themes` | 查询三区域主题绑定与已安装主题 |
+| POST | `admin/themes/bind` | 按区域（`home`/`portal`/`admin`）绑定主题或传空 `pluginId` 恢复内置默认 |
 
 ## 工单与公告
 

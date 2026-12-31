@@ -19,6 +19,7 @@ export const roles: Record<string, string> = {
 
 const messages: Record<string, string> = {
   invalid_theme: '主题令牌、布局或配色不符合要求，已保留当前外观。',
+  theme_area_unsupported: '该主题不支持所选区域，请确认主题适用区域后重试。',
   catalog_invalid: '目录格式或包内清单与签名目录不一致，请核对版本和权限。',
   market_off: '市场已关闭或来源已切换，请刷新。',
   market_unavailable: '市场暂不可达，已保留上次核验的目录。请检查授权端点后重试。',

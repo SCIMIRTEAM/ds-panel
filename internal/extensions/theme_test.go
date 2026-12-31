@@ -88,6 +88,173 @@ func TestSlotAllowlist(t *testing.T) {
 	if (ManifestSlot{Slot: AllowedSlots[2], View: "action", Label: "按钮", Action: "eval"}).valid() {
 		t.Fatal("unsafe action")
 	}
+	if !(ManifestSlot{Slot: "home.access.footer", View: "card", Label: "服务承诺", Value: "全天候在线支持"}).valid() {
+		t.Fatal("valid home slot rejected")
+	}
+	if (ManifestSlot{Slot: "home.access.footer", View: "link", Label: "钱包", Href: "/wallet"}).valid() {
+		t.Fatal("private portal link allowed on home slot")
+	}
+}
+
+func TestThemeAreasAndDeclarativePages(t *testing.T) {
+	raw, err := os.ReadFile("../../extensions/samples/theme.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var base map[string]any
+	if err := json.Unmarshal(raw, &base); err != nil {
+		t.Fatal(err)
+	}
+	full := map[string]any{
+		"areas":  []string{"admin", "home", "portal"},
+		"light":  base["light"],
+		"dark":   base["dark"],
+		"layout": base["layout"],
+		"mark":   base["mark"],
+		"pages": map[string]any{
+			"home": map[string]any{
+				"variant":           "stacked",
+				"headline":          "极光门户",
+				"subtitle":          "高可用云服务入口",
+				"formTitle":         "账号登录",
+				"notice":            "欢迎使用极光门户",
+				"showGlobe":         false,
+				"showStatus":        true,
+				"showAnnouncements": true,
+				"sections":          []string{"notice", "access", "highlights", "announcements"},
+				"highlights": []map[string]any{
+					{"title": "多区节点", "description": "稳定接入核心机房", "icon": "globe"},
+				},
+			},
+			"portal": map[string]any{
+				"dashboardVariant":  "banner",
+				"navStyle":          "compact-sidebar",
+				"welcomeTitle":      "星云工作台",
+				"welcomeSubtitle":   "查看服务器与订单状态",
+				"notice":            "支持快捷续费",
+				"showGlobe":         false,
+				"showStatus":        true,
+				"showAnnouncements": true,
+				"showSecurity":      true,
+				"sections":          []string{"hero", "announcements", "status"},
+				"quickLinks": []map[string]any{
+					{"label": "商城", "href": "/shop", "icon": "shop"},
+				},
+			},
+			"admin": map[string]any{
+				"shellVariant":    "tinted",
+				"overviewVariant": "two-col",
+				"headerBadge":     "青瓷运维",
+				"bannerTitle":     "运营总控台",
+				"bannerSubtitle":  "关注待处置操作与工单",
+				"notice":          "定期核对账本",
+				"showHero":        true,
+				"showBadges":      false,
+				"sections":        []string{"operations", "tickets", "orders"},
+			},
+		},
+	}
+	encoded, _ := json.Marshal(full)
+	parsed, err := ValidateTheme(encoded)
+	if err != nil {
+		t.Fatalf("valid declarative theme rejected: %v", err)
+	}
+	if len(parsed.Areas) != 3 || parsed.Areas[0] != "home" || parsed.Areas[1] != "portal" || parsed.Areas[2] != "admin" {
+		t.Fatalf("areas not normalized: %v", parsed.Areas)
+	}
+	roundTrip, _ := json.Marshal(parsed)
+	if _, err := ValidateTheme(roundTrip); err != nil {
+		t.Fatalf("round-trip failed: %v", err)
+	}
+
+	clone := func() map[string]any {
+		var m map[string]any
+		_ = json.Unmarshal(encoded, &m)
+		return m
+	}
+	badCases := []struct {
+		name string
+		edit func(map[string]any)
+	}{
+		{"empty areas", func(m map[string]any) { m["areas"] = []string{} }},
+		{"unknown area", func(m map[string]any) { m["areas"] = []string{"home", "other"} }},
+		{"duplicate area", func(m map[string]any) { m["areas"] = []string{"home", "home"} }},
+		{"null areas", func(m map[string]any) { m["areas"] = nil }},
+		{"pages outside declared areas", func(m map[string]any) { m["areas"] = []string{"home"} }},
+		{"unknown home variant", func(m map[string]any) { m["pages"].(map[string]any)["home"].(map[string]any)["variant"] = "custom" }},
+		{"home missing access section", func(m map[string]any) { m["pages"].(map[string]any)["home"].(map[string]any)["sections"] = []string{"notice", "announcements"} }},
+		{"home duplicate section", func(m map[string]any) { m["pages"].(map[string]any)["home"].(map[string]any)["sections"] = []string{"access", "access"} }},
+		{"home html headline", func(m map[string]any) { m["pages"].(map[string]any)["home"].(map[string]any)["headline"] = "<script>alert(1)</script>" }},
+		{"home css url notice", func(m map[string]any) { m["pages"].(map[string]any)["home"].(map[string]any)["notice"] = "url(https://evil.invalid)" }},
+		{"home unknown field", func(m map[string]any) { m["pages"].(map[string]any)["home"].(map[string]any)["css"] = "body{color:red}" }},
+		{"home null showGlobe", func(m map[string]any) { m["pages"].(map[string]any)["home"].(map[string]any)["showGlobe"] = nil }},
+		{"home too many highlights", func(m map[string]any) {
+			m["pages"].(map[string]any)["home"].(map[string]any)["highlights"] = []map[string]any{
+				{"title": "一", "description": "说明一"},
+				{"title": "二", "description": "说明二"},
+				{"title": "三", "description": "说明三"},
+				{"title": "四", "description": "说明四"},
+			}
+		}},
+		{"portal bad href", func(m map[string]any) {
+			m["pages"].(map[string]any)["portal"].(map[string]any)["quickLinks"] = []map[string]any{
+				{"label": "后台", "href": "/admin/plugins"},
+			}
+		}},
+		{"portal bad icon", func(m map[string]any) {
+			m["pages"].(map[string]any)["portal"].(map[string]any)["quickLinks"] = []map[string]any{
+				{"label": "商城", "href": "/shop", "icon": "evil-svg"},
+			}
+		}},
+		{"admin bad shellVariant", func(m map[string]any) { m["pages"].(map[string]any)["admin"].(map[string]any)["shellVariant"] = "floating" }},
+		{"admin overlong headerBadge", func(m map[string]any) { m["pages"].(map[string]any)["admin"].(map[string]any)["headerBadge"] = strings.Repeat("徽", 21) }},
+		{"admin bad section", func(m map[string]any) { m["pages"].(map[string]any)["admin"].(map[string]any)["sections"] = []string{"unknown"} }},
+	}
+	for _, tc := range badCases {
+		m := clone()
+		tc.edit(m)
+		b, _ := json.Marshal(m)
+		if _, err := ValidateTheme(b); err == nil {
+			t.Errorf("accepted invalid theme case: %s", tc.name)
+		}
+	}
+
+	// Verify manifest areas validation and manifest/theme mismatch rejection.
+	pub, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(id string) (TrustedKey, bool, error) {
+		return TrustedKey{KeyID: id, Publisher: "Example", PublicKey: pub, Status: "active"}, true, nil
+	}
+	checkPkg := func(m Manifest, themeRaw []byte) error {
+		mb, _ := json.Marshal(m)
+		z := buildZip(t, map[string][]byte{"manifest.json": mb, "theme.json": themeRaw})
+		env := SignPackage(z, m, "local", key)
+		_, err := InspectPackage(z, &env, "production", lookup)
+		return err
+	}
+	m := Manifest{ManifestVersion: 1, ID: "org.example.home", Name: "首页主题", Version: "1.0.0", Core: "^1.0.0", API: "^1.0.0", Kind: "theme", Entry: "theme.json", Areas: []string{"home"}, Publisher: "Example", License: "Apache-2.0"}
+	if err := checkPkg(m, raw); err != nil {
+		t.Fatalf("manifest-only areas rejected: %v", err)
+	}
+	mMismatch := m
+	mMismatch.Areas = []string{"admin"}
+	homeOnly := clone()
+	homeOnly["areas"] = []string{"home"}
+	delete(homeOnly["pages"].(map[string]any), "portal")
+	delete(homeOnly["pages"].(map[string]any), "admin")
+	homeOnlyRaw, _ := json.Marshal(homeOnly)
+	if checkPkg(mMismatch, homeOnlyRaw) == nil {
+		t.Fatal("accepted mismatched manifest.areas and theme.areas")
+	}
+	nonTheme := m
+	nonTheme.Kind = "extension"
+	nonTheme.Entry = "module.wasm"
+	mb, _ := json.Marshal(nonTheme)
+	if _, err := ParseManifest(mb); err == nil {
+		t.Fatal("accepted areas on non-theme manifest")
+	}
 }
 
 func TestSignedThemePackageBoundary(t *testing.T) {

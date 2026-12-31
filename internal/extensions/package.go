@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -181,8 +182,19 @@ func InspectPackage(
 		if len(files) != 2 {
 			return nil, fmt.Errorf("%w: unexpected theme assets", ErrInvalidPackage)
 		}
-		if _, err := ValidateTheme(entryBytes); err != nil {
+		themeDoc, err := ValidateTheme(entryBytes)
+		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrInvalidPackage, err)
+		}
+		if len(manifest.Areas) > 0 && len(themeDoc.Areas) > 0 && !SameAreaSet(manifest.Areas, themeDoc.Areas) {
+			return nil, fmt.Errorf("%w: manifest areas mismatch theme.json areas", ErrInvalidPackage)
+		}
+		if len(manifest.Areas) > 0 && themeDoc.Pages != nil {
+			if (themeDoc.Pages.Home != nil && !slices.Contains(manifest.Areas, "home")) ||
+				(themeDoc.Pages.Portal != nil && !slices.Contains(manifest.Areas, "portal")) ||
+				(themeDoc.Pages.Admin != nil && !slices.Contains(manifest.Areas, "admin")) {
+				return nil, fmt.Errorf("%w: theme pages outside declared manifest areas", ErrInvalidPackage)
+			}
 		}
 	}
 	var schemaRaw []byte

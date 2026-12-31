@@ -1,6 +1,10 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { themeStyle } from '../themes/appearance'
+import {
+  adminOverviewLabels, adminShellLabels, formatThemeAreas,
+  homeVariantLabels, portalDashboardLabels, portalNavLabels,
+} from '../themes/defaults'
 import type { Theme } from '../themes/validate'
 import BrandMark from '../ui/BrandMark.vue'
 import Card from '../ui/Card.vue'
@@ -11,13 +15,13 @@ import PillButton from '../ui/PillButton.vue'
 import Segments from '../ui/Segments.vue'
 import StatusBadge from '../ui/StatusBadge.vue'
 
-defineProps<{ theme: Theme }>()
+const props = defineProps<{ theme: Theme }>()
 defineEmits<{ exit: [] }>()
 const scheme = ref<'light' | 'dark'>('light')
 const samples = [
-  ['安装', '配置数据库', '验证并继续'], ['登录', '邮箱', '登录'], ['概览', '可用余额', '查看钱包'],
+  ['安装', '配置数据库', '验证并继续'], ['首页登录', '邮箱', '登录'], ['用户中心', '可用余额', '查看钱包'],
   ['商品', '云主机标准型', '获取报价'], ['订单', '应付金额', '确认付款'], ['实例', '服务器状态', '查看详情'],
-  ['工单', '技术支持', '提交工单'], ['设置', '外观偏好', '保存设置'], ['后台', '订单概览', '订单管理'],
+  ['工单', '技术支持', '提交工单'], ['设置', '外观偏好', '保存设置'], ['管理后台', '订单概览', '订单管理'],
 ]
 const swatches = {
   background: '页面背景', surface: '卡片背景', 'surface-subtle': '次级背景', border: '边框',
@@ -27,7 +31,47 @@ const swatches = {
 const layoutTokens = {
   'radius-card': '卡片圆角', 'radius-control': '控件圆角', 'space-md': '中间距', 'space-lg': '大间距',
 }
-const page = ref(2)
+const defaultPage = props.theme.areas?.length === 1
+  ? (props.theme.areas[0] === 'home' ? 1 : props.theme.areas[0] === 'admin' ? 8 : 2)
+  : 2
+const page = ref(defaultPage)
+
+const pageSummary = computed(() => {
+  const rows: { label: string; value: string }[] = []
+  const pages = props.theme.pages
+  if (!pages) return rows
+  if (pages.home) {
+    const parts: string[] = []
+    if (pages.home.variant) parts.push(homeVariantLabels[pages.home.variant])
+    if (pages.home.headline) parts.push(`标题「${pages.home.headline}」`)
+    if (pages.home.highlights?.length) parts.push(`${pages.home.highlights.length} 项亮点`)
+    if (pages.home.notice) parts.push('含提示条')
+    rows.push({ label: '首页覆盖', value: parts.join(' · ') || '已定制' })
+  }
+  if (pages.portal) {
+    const parts: string[] = []
+    if (pages.portal.dashboardVariant) parts.push(portalDashboardLabels[pages.portal.dashboardVariant])
+    if (pages.portal.navStyle) parts.push(portalNavLabels[pages.portal.navStyle])
+    if (pages.portal.quickLinks?.length) parts.push(`${pages.portal.quickLinks.length} 项快捷入口`)
+    rows.push({ label: '用户中心覆盖', value: parts.join(' · ') || '已定制' })
+  }
+  if (pages.admin) {
+    const parts: string[] = []
+    if (pages.admin.shellVariant) parts.push(adminShellLabels[pages.admin.shellVariant])
+    if (pages.admin.overviewVariant) parts.push(adminOverviewLabels[pages.admin.overviewVariant])
+    if (pages.admin.headerBadge) parts.push(`标识「${pages.admin.headerBadge}」`)
+    rows.push({ label: '管理后台覆盖', value: parts.join(' · ') || '已定制' })
+  }
+  return rows
+})
+
+const previewNote = computed(() => {
+  const pages = props.theme.pages
+  if (page.value === 1 && pages?.home) return pages.home.notice || pages.home.subtitle || pages.home.headline || ''
+  if (page.value === 2 && pages?.portal) return pages.portal.notice || pages.portal.welcomeSubtitle || pages.portal.welcomeTitle || ''
+  if (page.value === 8 && pages?.admin) return pages.admin.notice || pages.admin.bannerSubtitle || pages.admin.bannerTitle || ''
+  return ''
+})
 </script>
 
 <template>
@@ -54,9 +98,16 @@ const page = ref(2)
           <h2 class="row">
             <BrandMark :style="{ colorScheme: scheme }" />
             {{ samples[page][0] }}
+            <span v-if="page === 8 && theme.pages?.admin?.headerBadge" class="chip preview-chip">{{ theme.pages.admin.headerBadge }}</span>
           </h2>
-          <Card :paper="page === 2">
-            <template #title>{{ samples[page][1] }}</template>
+          <p v-if="previewNote" class="preview-note small">{{ previewNote }}</p>
+          <Card :paper="page === 2 || (page === 1 && theme.pages?.home?.variant === 'stacked') || (page === 8 && theme.pages?.admin?.showHero !== false)">
+            <template #title>
+              {{ page === 1 && theme.pages?.home?.headline ? theme.pages.home.headline
+                : page === 2 && theme.pages?.portal?.welcomeTitle ? theme.pages.portal.welcomeTitle
+                : page === 8 && theme.pages?.admin?.bannerTitle ? theme.pages.admin.bannerTitle
+                : samples[page][1] }}
+            </template>
             <span v-if="[2, 3, 4].includes(page)" class="amount">¥ 1,280.00</span>
             <div v-else-if="[0, 1, 6, 7].includes(page)" class="input">示例内容</div>
             <StatusBadge v-else status="normal" label="运行中" />
@@ -64,11 +115,21 @@ const page = ref(2)
               <i v-for="(n, i) in [4, 7, 6, 8, 5, 9, 6]" :key="i" :style="{ height: n * 6 + 'px' }" />
             </div>
           </Card>
-          <PillButton>{{ samples[page][2] }}</PillButton>
+          <PillButton>{{ page === 1 && theme.pages?.home?.formTitle ? theme.pages.home.formTitle : samples[page][2] }}</PillButton>
         </section>
       </Card>
       <Card class="span-12">
         <template #title><Icon name="sliders" module />主题参数</template>
+        <div class="layout-tokens meta-rows">
+          <div class="row spread">
+            <span>适用区域</span>
+            <strong>{{ formatThemeAreas(theme.areas) }}</strong>
+          </div>
+          <div v-for="row in pageSummary" :key="row.label" class="row spread">
+            <span>{{ row.label }}</span>
+            <span class="secondary">{{ row.value }}</span>
+          </div>
+        </div>
         <ul class="swatches">
           <li v-for="(label, key) in swatches" :key="key">
             <span class="dot" :style="{ backgroundColor: theme[scheme][key] }" aria-hidden="true" />
@@ -121,6 +182,7 @@ const page = ref(2)
   border-top: var(--line) solid var(--divider);
   font: var(--body-small);
 }
+.meta-rows { padding-top: 0; border-top: 0; padding-bottom: var(--space-sm); border-bottom: var(--line) solid var(--divider) }
 .preview {
   padding: var(--card-padding);
   border-radius: var(--radius-card);
@@ -128,12 +190,20 @@ const page = ref(2)
   color: var(--text-primary);
   border: var(--line) solid var(--border);
 }
+.preview-chip { padding: 2px 9px }
+.preview-note {
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-control);
+  background: var(--brand-soft);
+  color: var(--link);
+}
 .input {
   display: flex;
   align-items: center;
   min-height: var(--control-height);
   padding-inline: var(--field-padding);
   background: var(--well);
+  color: var(--text-primary);
   border-radius: var(--radius-control);
 }
 .chart { display: flex; gap: var(--space-sm); align-items: end }

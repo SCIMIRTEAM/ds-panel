@@ -53,3 +53,6 @@ var InstanceDisplay string
 
 //go:embed 017_site_settings.sql
 var SiteSettings string
+
+//go:embed 018_theme_areas.sql
+var ThemeAreas string
